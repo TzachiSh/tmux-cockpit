@@ -94,7 +94,7 @@ impl Raw<Option<Asked>> {
     }
 }
 
-/// The first question of an ask, all of it, as the board's part at the bottom and the info screen show it.
+/// The first question of an ask, all of it, as the board and the info screen show it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     pub text: String,

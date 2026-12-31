@@ -44,11 +44,6 @@ pub const UNRESOLVED: &str = "unresolved";
 /// counts land at a later read.
 pub const GIT_SLOW: &str = "git slow";
 
-/// The `±` string of a folder with no counts yet whose scan is under `GIT_WAIT`
-/// old, as on the board's first read, which waits for no scan. Its stat is
-/// blank: it turns [`GIT_SLOW`] once the scan is that old, or its counts land.
-pub const GIT_PENDING: &str = "git pending";
-
 /// The `±` string, and the stat the row shows, of a folder whose git ran past its limit and
 /// was killed (#2367): its rev-parse past [`PROBE_WAIT`], with no loc, or its diff scan past
 /// `SCAN_WAIT` (gitsafe), with the loc rev-parse found. It replaces the counts the folder had,

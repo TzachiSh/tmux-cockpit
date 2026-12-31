@@ -149,11 +149,11 @@ fn set(ps: &mut [Pane], id: &str, state: &str) {
 }
 
 /// Claim 7, #3281: who waits for you stands on top when the board opens. While it is open no row changes its
-/// place, and one under the done line that starts to wait comes in above that line.
+/// place, a digit stays with its agent, and one under the done line that starts to wait comes in above that line.
 #[test]
 fn who_waits_is_on_top_and_no_row_moves() {
     let mut last = None;
-    let ps = board::arrange(&[], fleet(), &mut last);
+    let mut ps = board::arrange(&[], fleet(), &mut last);
     let opened = [
         "%3", "%7", "%11", "Gap", "%4", "%5", "%12", "%14", "%8", "Gap", "Rest", "%6", "%13", "%15", "%9", "%10",
     ];
@@ -164,6 +164,23 @@ fn who_waits_is_on_top_and_no_row_moves() {
     nav.reveal(&ps, "%9".into());
     nav.settle(&ps, board::Room { rows: 30 });
     assert_eq!((nav.pane(&ps).unwrap().id.as_str(), nav.open(), nav.done), ("%9", true, false));
+    // the tiles draw the digits, and the done ones get theirs there, but not while a sort is due
+    let tiles = |ps: &[Pane]| -> Vec<(u8, String)> { ps.iter().map(|p| (p.num, p.id.clone())).collect() };
+    let nums = |ps: &[Pane]| ps.iter().map(|p| p.num).collect::<Vec<_>>();
+    let before = tiles(&ps);
+    board::number_done(&mut ps, &mut None);
+    assert_eq!(tiles(&ps), before);
+    board::number_done(&mut ps, &mut last);
+    assert_eq!(nums(&ps), [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0]);
+    let digits = tiles(&ps);
+    // on the list a digit goes to the agent on that row
+    let pick = |ps: &[Pane], n: u8| {
+        let mut nav = board::Nav::new(String::new());
+        nav.act(board::Act::Tile(n), ps, board::Room { rows: 30 });
+        nav.sel
+    };
+    let rows: Vec<String> = (1..=8).map(|n| pick(&ps, n)).collect();
+    assert_eq!(rows, ["%3", "%7", "%11", "%4", "%5", "%12", "%14", "%8"]);
     // the next read: one that waited goes on, one that ran is done, a done one waits, and one is new
     let mut read = fleet();
     set(&mut read, "%3", "running");
@@ -176,6 +193,10 @@ fn who_waits_is_on_top_and_no_row_moves() {
     ];
     assert_eq!(shown(&ps, true), later);
     assert_eq!(shown(&ps, false), later[..13]);
+    // each agent has the digit it had, and the new one gets none, as nine are given
+    assert!(digits.iter().all(|d| tiles(&ps).contains(d)), "{:?}", tiles(&ps));
+    assert!(tiles(&ps).contains(&(0, "%20".into())));
+    assert_eq!((1..=8).map(|n| pick(&ps, n)).collect::<Vec<_>>(), rows);
     // a wheel shows the last row and then the first one again, however little of the list fits
     for done in [true, false] {
         let all = board::Room { rows: 99 };
@@ -256,10 +277,11 @@ fn who_waits_is_on_top_and_no_row_moves() {
     let room = board::Room { rows: 30 };
     nav.act(board::Act::Tile(4), &ps, room);
     assert_eq!(nav.sel, ps[3].id);
-    // ^L sorts again
+    // ^L sorts again, and only then a digit goes to another agent
     last = None;
     let ps = board::arrange(&ps, read, &mut last);
     assert_eq!(shown(&ps, true)[..3], ["%6", "%7", "%11"]);
+    assert_eq!(tiles(&ps)[0], (1, "%6".into()));
     let one = board::arrange(
         &[],
         vec![pane("%1", "a:0", "one", "running"), pane("%2", "a:1", "two", "running")],
@@ -271,6 +293,8 @@ fn who_waits_is_on_top_and_no_row_moves() {
         &mut Some(2),
     );
     assert_eq!(shown(&two, true), ["%1", "%3"]);
+    // the digit of one that is gone goes to nobody
+    assert_eq!(nums(&two), [1, 3]);
     // #3369: the last agents under the done line hide with the chosen one on a lower row, or a word finds none: no agent is
     // left for a key, until one is listed again
     let mut read = vec![

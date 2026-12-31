@@ -2434,8 +2434,7 @@ const GIT_FLIP_GAP: Duration = Duration::from_secs(3);
 /// waits for the git scans it starts. Its output is final, with no next read to
 /// fill in counts. A normal scan takes well under a second (gitsafe's `STALE`).
 /// The board's reads do not wait, so its "tmux is not answering" card, at `HUNG`
-/// (board.rs), counts no git time. A dir with no counts yet reads blank there
-/// while its scan is under this old, and `git slow` past it ([`no_counts`]).
+/// (board.rs), counts no git time. A dir whose scan is still running then reads [`fleet::GIT_SLOW`] for its counts.
 const GIT_WAIT: Duration = Duration::from_secs(1);
 
 /// What [`fill_git_at`] runs for each dir that needs facts: where rev-parse
@@ -2452,11 +2451,15 @@ struct GitScan {
 type CountFn = dyn Fn(&str, &str) -> fleet::Counted + Send + Sync;
 
 impl GitScan {
-    /// `work`: with the [`fleet::Work`] that only the board draws, so only a read that waits for no scan asks for it.
+    /// `work`: the [`fleet::Work`] that the board draws, in place of the `±` string that every other read prints. Only the
+    /// board's reads wait for no scan.
     fn real(work: bool) -> Self {
         let count = move |root: &str, gitdir: &str| {
-            let read = work.then(|| Arc::new(fleet::work_of(root, gitdir)));
-            (fleet::stat_of(root, gitdir), read)
+            if work {
+                (String::new(), Some(Arc::new(fleet::work_of(root, gitdir))))
+            } else {
+                (fleet::stat_of(root, gitdir), None)
+            }
         };
         GitScan {
             locate: Arc::new(fleet::probe),
@@ -2477,7 +2480,7 @@ struct GitEntry {
     /// a pane here changed state since `at`
     flip: bool,
     /// its counts have landed; false while it holds only rev-parse's loc, whose
-    /// row reads [`no_counts`] for its counts, and its `due` is not read, as its
+    /// row reads [`fleet::GIT_SLOW`] for its counts, and its `due` is not read, as its
     /// dir is in flight
     counted: bool,
     facts: fleet::Facts,
@@ -2502,7 +2505,7 @@ struct GitCache {
 }
 
 thread_local! {
-    /// Five git forks per repo are worth paying every 10 s, not every tick, and
+    /// The git forks for a repo are worth paying every 10 s, not every tick, and
     /// less often for a repo whose scan is slow ([`git_life`]);
     /// a pane changing state is when its diff most likely moved, so it refetches.
     static GIT: std::cell::RefCell<GitCache> = std::cell::RefCell::default();
@@ -2554,7 +2557,7 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
 /// diff scan per dir. The read waits for the scans it started up to `wait`:
 /// [`GIT_WAIT`] for a one-shot read, none for the board's. A dir whose scan is
 /// still running then keeps the facts it had. One with no counts yet reads
-/// [`no_counts`], with its repo and branch once rev-parse answered and with no
+/// [`fleet::GIT_SLOW`], with its repo and branch once rev-parse answered and with no
 /// loc while it has not. The read never kills that scan: its facts land at a
 /// later read, and no second scan of the dir starts while it runs.
 fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant, wait: Duration, scan: &GitScan) {
@@ -2656,22 +2659,11 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
             got => {
                 // no counts yet: its loc and root once rev-parse answered
                 let (loc, _, root) = got.map(|e| e.facts.clone()).unwrap_or_default();
-                (loc, no_counts(c, d).into(), root)
+                (loc, fleet::GIT_SLOW.into(), root)
             }
         };
         p.work = c.facts.get(d).and_then(|e| e.work.clone());
         p.dir = d.clone();
-    }
-}
-
-/// What the row of a dir with no counts yet reads for them: [`fleet::GIT_PENDING`],
-/// a blank stat, while its scan is under [`GIT_WAIT`] old, then [`fleet::GIT_SLOW`].
-/// The age is on the real clock, as the wait's is, so a read that waited
-/// [`GIT_WAIT`] for a scan never shows it blank.
-fn no_counts(c: &GitCache, d: &str) -> &'static str {
-    match c.flight.get(d) {
-        Some(t) if t.elapsed() < GIT_WAIT => fleet::GIT_PENDING,
-        _ => fleet::GIT_SLOW,
     }
 }
 

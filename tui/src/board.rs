@@ -312,10 +312,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         let list = v.list.is_some();
         let (ks, marks) = match v.confirm {
             Some(c) => (confirm_help_rows(c.all.is_some()), vec![]),
-            None => (
-                help_rows(v.th, list, v.go),
-                legend(v.th, list).into_iter().map(|(mark, _)| mark.style).collect(),
-            ),
+            None => help_rows(v.th, list, v.go).into_iter().unzip(),
         };
         return chrome::help_marks(f, area, v.th, &ks, &marks, top).2;
     }
@@ -1190,13 +1187,16 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
     drawn
 }
 
+/// A row of `?`: the key or the mark with what it says, and the style of a mark, none for a key.
+type HelpRow = ((String, String), Option<Style>);
+
 /// The `?` rows for the layout on screen (D2): what each sign means, then the key table by group.
-pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<(String, String)> {
+pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<HelpRow> {
     let g = &th.g;
     let head = |t: &str| (String::new(), t.to_string());
-    let mut out = vec![head(if list { "signs" } else { "on a tile" })];
     let signs = legend(th, list).into_iter();
-    out.extend(signs.map(|(k, v)| (k.content.trim().to_string(), v.to_string())));
+    let signs = signs.map(|(k, v)| ((k.content.trim().to_string(), v.to_string()), Some(k.style)));
+    let mut out = vec![];
     for (grp, title) in [(Grp::Move, "move"), (Grp::Act, "act on the selected agent"), (Grp::View, "view")] {
         out.push((String::new(), String::new()));
         out.push(head(title));
@@ -1234,11 +1234,13 @@ pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<(
         out.push((format!("{key} 2 5"), "open window 5 of session 2".into()));
         out.push((format!("{key} 2"), "open session 2".into()));
     }
-    out
+    let title = head(if list { "signs" } else { "on a tile" });
+    let keys = out.into_iter().map(|row| (row, None));
+    std::iter::once((title, None)).chain(signs).chain(keys).collect()
 }
 
-/// What each mark of a row or a tile means, the last rows of [`help_rows`]. Each mark comes from what draws it there, with
-/// its color.
+/// What each mark of a row, or of a tile without `list`, means, for [`help_rows`]. Each mark comes from what draws it there,
+/// with its color.
 fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
     let mark = |(mark, color): (&'static str, _)| Span::styled(mark, Style::new().fg(color));
     let state = |s| (mark(th.glyph(s)), state_word(s));
@@ -1260,23 +1262,25 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         ),
         (Span::styled(th.g.ended, Style::new().fg(th.meta)), "ended"),
         (mark(th.review_mark("pending")), "changes for you to review"),
-        (
+    ];
+    if !list {
+        let open = Pane {
+            panel: "open".into(),
+            ..Default::default()
+        };
+        all.push((
             mark(th.review_mark("sent")),
             "it has your review. If it's still in its box, press Enter",
-        ),
-    ];
-    let open = Pane {
-        panel: "open".into(),
-        ..Default::default()
-    };
-    all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
+        ));
+        all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
+        all.push((pane_mark(th), "the pane you came from"));
+    }
     all.push((age(300, th), "for how long, such as waiting or working"));
     all.extend([
         (
             chrome::lit(th, true),
             if list { "the row you are on" } else { "the tile you are on" },
         ),
-        (pane_mark(th), "the pane you came from"),
         (not_updated(th), "tmux does not answer, so what you see is old"),
     ]);
     all
@@ -1685,7 +1689,7 @@ pub enum Row {
     Agent(usize),
 }
 
-/// The agent's row nearest `r`: that of a line under it, and under a part's line the first agent. `None` when the list
+/// The agent's row nearest `r`: the first one from there on, else the last one before it. `None` when the list
 /// has no agent, as when all are done and hidden.
 fn near(rows: &[Row], r: usize) -> Option<usize> {
     let r = r.min(rows.len().saturating_sub(1));
@@ -1702,8 +1706,8 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// The view of `room` rows from `top`, which no agent leaves half in sight at the foot. A window too low for one
-    /// agent of two lines between the two edge lines has none of them.
+    /// The view of `room` rows from `top`, under the line at its top where it has one. A window lower than [`EDGES_MIN`]
+    /// has no line at either edge.
     fn at(rows: &[Row], top: usize, room: usize) -> Shown {
         let left = rows.len().saturating_sub(top);
         if room < EDGES_MIN {
@@ -1720,8 +1724,7 @@ impl Shown {
         Shown { top, last }
     }
 
-    /// [`Shown::at`] the row of the list nearest `top`: never a line under an agent, so each stands under its own, and
-    /// never past the top that shows the last row.
+    /// [`Shown::at`] the row of the list nearest `top`, never past the top that shows the last row.
     fn from(rows: &[Row], top: usize, room: usize) -> Shown {
         let edge = usize::from(room >= EDGES_MIN);
         let end = if rows.len() <= room { 0 } else { rows.len() - (room - edge) };
@@ -1773,7 +1776,7 @@ impl Shown {
     }
 }
 
-/// The least rows of a list that can say what is above and below: both lines, and an agent of two lines between.
+/// The least rows of a list that can say what is above and below: both lines, and two agents between.
 const EDGES_MIN: usize = 4;
 
 /// The row that a tap on the line at the top or at the foot of the list has: [`Nav::tap`] scrolls there.
@@ -2091,8 +2094,7 @@ impl Nav {
         top::Plan::of(at.height, list, !chrome::roomy(area), !commits_in_rows(at.width))
     }
 
-    /// The rows on screen: those the filter keeps, and the open trees in the room of the last
-    /// placement.
+    /// The rows on screen: those the filter keeps, in the room of the last placement.
     pub fn rows(&self, ps: &[Pane]) -> Vec<Row> {
         self.rows_in(ps, self.room)
     }
@@ -2133,12 +2135,16 @@ impl Nav {
         self.settle(ps, room);
     }
 
-    /// Scrolls the page of `i` a screenful on a board of `area`.
-    fn turn(&mut self, down: bool, area: Rect) {
-        let by = chrome::room(area).rows().saturating_sub(usize::from(WHO) + 1).max(1);
-        if let Some(top) = &mut self.page {
-            *top = if down { *top + by } else { top.saturating_sub(by) };
-        }
+    /// Scrolls the page of `i`, on a board of `area`, a screenful, or a `notch` of the wheel. It stops at its last row.
+    fn turn(&mut self, down: bool, notch: bool, ps: &[Pane], area: Rect, th: &Theme) {
+        let (Some(top), Some(p)) = (self.page, self.pane(ps)) else { return };
+        let (_, text) = under_who(chrome::room(area).body);
+        let h = usize::from(text.height);
+        let rows = top::details(p, ps, self.clock, text.width.into(), th).len();
+        let end = rows.saturating_sub(h);
+        let by = if notch { WHEEL } else { h.saturating_sub(1).max(1) };
+        let top = top.min(end);
+        self.page = Some(if down { (top + by).min(end) } else { top.saturating_sub(by) });
     }
 
     /// The agents under the done line show.
@@ -2287,8 +2293,8 @@ impl Nav {
         }
     }
 
-    /// A tap on row `i` of the list selects it, a tree line its agent. The done line shows or hides its agents,
-    /// another part's line does nothing, and the line that says what is out of sight scrolls there and leaves the selection. True when
+    /// A tap on row `i` of the list selects it. The done line shows or hides its agents, an empty
+    /// line does nothing, and the line that says what is out of sight scrolls there and leaves the selection. True when
     /// it was selected already.
     pub fn tap(&mut self, i: usize, ps: &[Pane], room: Room) -> bool {
         self.room = self.fit(room);
@@ -2496,8 +2502,8 @@ const SIGN_W: usize = 2;
 const NAME_W: usize = 26;
 /// The task has 60 characters at most (`cockpit-tui name`), so none is cut there.
 const TASK_W: usize = 62;
-/// The last action's column and that of the time.
-const ACTION_W: usize = 8;
+/// The last action's column and that of the time. The longest action is `Message`, and two spaces stand after it.
+const ACTION_W: usize = 9;
 const TIME_W: usize = 5;
 /// From this width a row has the last action, and from this one the last commit too.
 const ACTION_FROM: usize = 72;
@@ -5485,7 +5491,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     continue;
                 }
                 dirty = true;
-                if list {
+                if list && nav.page.is_some() {
+                    nav.turn(down, true, &panes, here, &th);
+                } else if list {
                     nav.wheel(down, &panes, room);
                 } else {
                     (sel, top) = wheel(down, sel, panes.len(), &grid(here, panes.len()), top);
@@ -5508,7 +5516,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // key but a scroll key closes it
             let ks = match &confirm {
                 Some(c) => confirm_help_rows(c.all.is_some()),
-                None => help_rows(&th, list, go.as_ref()),
+                None => help_rows(&th, list, go.as_ref()).into_iter().map(|(row, _)| row).collect(),
             };
             help = chrome::help_scroll(k.code, t, &ks, screen(here));
             continue;
@@ -5676,7 +5684,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             // `i` on its page closes it
             (Act::Info, Some(_)) if list => nav.page = nav.page.is_none().then_some(0),
-            (Act::PageUp | Act::PageDown, _) if list && nav.page.is_some() => nav.turn(a == Act::PageDown, here),
+            (Act::PageUp | Act::PageDown, _) if list && nav.page.is_some() => {
+                nav.turn(a == Act::PageDown, false, &panes, here, &th);
+            }
             (Act::Layout, _) => {
                 // the selection crosses over by identity
                 if list {

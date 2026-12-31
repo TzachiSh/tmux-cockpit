@@ -72,12 +72,14 @@ impl Plan {
 }
 
 /// Whether agent `p` shares its folder or its branch with another of `ps`: then nothing tells whose a change or a commit is.
+/// Two repos can have one name, so they are the same only until git has said for both which folder they are.
 pub(super) fn shares(p: &Pane, ps: &[Pane]) -> bool {
     let branch = |p: &Pane| (fleet::repo(&p.loc).to_string(), fleet::branch(&p.loc).to_string());
     let own = branch(p);
+    let other_repo = |o: &Pane| matches!((&p.work, &o.work), (Some(a), Some(b)) if a.main != b.main);
     ps.iter()
         .filter(|o| o.id != p.id && !o.ended)
-        .any(|o| !p.root.is_empty() && o.root == p.root || !own.1.is_empty() && branch(o) == own)
+        .any(|o| !p.root.is_empty() && o.root == p.root || !own.1.is_empty() && branch(o) == own && !other_repo(o))
 }
 
 /// The newest commit of agent `p`: its age and its subject, none where it can't be tied to it.

@@ -70,10 +70,10 @@ The list, shown here 97 columns wide, with the first agent selected:
 │───────────────────────────────────────────────────────────────────────────────────────────────│
 │▎ ! Server                    Adds a rate limit to the API                                 4m  │
 │                                                                                               │
-│  ▶ Tests                     Runs the API suite on the new limiter             Run        1m  │
-│  ▶ Docs                      Writes the page about limits                      Edit      22s  │
-│  ▶ Builder · shop            Card form: labels for screen readers              Thinks     9s  │
-│  ‖ Builder · infra           Moves the DNS records                      ‖ 14m  Run       41m  │
+│  ▶ Tests                     Runs the API suite on the new limiter            Run         1m  │
+│  ▶ Docs                      Writes the page about limits                     Edit       22s  │
+│  ▶ Builder · shop            Card form: labels for screen readers             Search      9s  │
+│  ‖ Builder · infra           Moves the DNS records                     ‖ 14m  Run        41m  │
 │                                                                                               │
 │  ◑ Site                      Finished, still running: dev server                          1h  │
 │                                                                                               │
@@ -257,7 +257,7 @@ columns leaves it out ([accounts.md](accounts.md#auto-mode)).
 ## All details (`i`)
 
 `i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back, and the page keys
-scroll it. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
+and the wheel scroll it. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
 subagents with what it does and for how long, its branch, its folder, its changes with the files that changed most, its
 newest commits, and the last text it wrote, up to 2000 characters. A subagent that failed says `failed:`, one that you stopped `stopped:`, and a teammate
 between turns `waits:`. The ones that are done are counted in one row.
@@ -327,7 +327,7 @@ area, not the terminal's.
 │❯ 1. Yes   2. Yes, don't ask again   3. No                │┃                                                          ┃
 └─────────────────────────────────────── main · opus · 46k ┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ main · opus · 84k ┛
 ┌ 3 ▶ Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
-│Helper  Review of phase 1                               4m││Said  Pushed the branch and opened the pull request.   12m│
+│Agent   Review of phase 1                               4m││Said  Pushed the branch and opened the pull request.   12m│
 │The review agent runs. I wait for its report.             ││  ✓ pushed to origin/fix/left-click                       │
 │⏺ Agent (fleet-gate-review)                               ││❯                                                         │
 │  Read tests/fleet.sh, 214 lines                          ││                                                          │
@@ -727,11 +727,8 @@ signs
 82%       in a tab: the agent's context is that full, from 80%
 –         ended
 ◆         changes for you to review
-↵         it has your review. If it's still in its box, press Enter
-▣         a panel is open. ? means that it asks you something
 5m        for how long, such as waiting or working
 ▎         the row you are on
-◂         the pane you came from
 not updated  tmux does not answer, so what you see is old
 
 move
@@ -742,6 +739,7 @@ g G       first / last
 u         next one that waits for you
 [ ]       scroll a screenful
 n p       next / previous session
+/         find: filter the list as you type
 
 act on the selected agent
 Enter     open this pane, close the board
@@ -768,7 +766,8 @@ The rows on the numbers stand there only while a key of the prefix table is boun
 ([Session numbers](status-bar.md#session-numbers)), and name your own prefix and key. Each mark has the color that it has on a row.
 
 The tiles' help lists `h l ← →` as columns, `1-9` as tiles by number, `[ ]` as
-pages.
+pages. It has three marks more, which only a tile draws: `↵` for a review that the agent has, `▣` for an open panel, and
+`◂` for the pane you came from.
 
 ## The triage overlay
 
