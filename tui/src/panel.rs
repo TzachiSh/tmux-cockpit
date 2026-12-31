@@ -245,3 +245,19 @@ fn claude_usage() -> i32 {
     crate::out::err_line("usage: cockpit-tui panel-claude %N [<seen>]");
     2
 }
+
+/// `cockpit-tui panel-typed %N`: exit 1 when the box of the claude in that pane holds words that nobody sent
+/// ([`last::typed`]), which an Enter would send along, else 0. 3 when tmux did not answer, 2 for a usage error.
+pub fn typed_main(args: &[String]) -> i32 {
+    let pane = match args {
+        [p] if crate::board::is_pane_id(p) => p,
+        _ => {
+            crate::out::err_line("usage: cockpit-tui panel-typed %N");
+            return 2;
+        }
+    };
+    match capture::colored(pane) {
+        Some(screen) => i32::from(last::typed(&screen)),
+        None => 3,
+    }
+}

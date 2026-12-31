@@ -109,6 +109,11 @@ pub fn capture_within(pane: &str, budget: Duration) -> Result<Capture, String> {
     })
 }
 
+/// What `pane` shows now, with its color codes.
+pub fn colored(pane: &str) -> Option<String> {
+    tmux(&["capture-pane", "-p", "-e", "-t", pane])
+}
+
 impl Capture {
     /// `pane` read again (#1352): its screen, path, work folder, the board's agent
     /// facts (#1353) and a new repo block under [`REPO_BUDGET`], so a later model

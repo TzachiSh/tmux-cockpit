@@ -87,6 +87,23 @@ send_check() {                # <pane> <claude, or ''> <command> <folder>
     key="old|$now|$nrc|$nwd"
 }
 
+# Before a send with an Enter, after send_check: whether words that nobody sent stand in the box of the claude in
+# <pane>, as the Enter would send them along. It adds to what send_check set, and sets the caller's `typed`.
+# shellcheck disable=SC2034  # the caller reads them
+send_typed() {                # <pane> <claude, or ''>
+    local rc
+    [ "${#reasons[@]}" -eq 0 ] || return 0
+    [ -n "$2" ] || [ "${front##*/}" = claude ] || return 0
+    bound "$PANEL_CLAUDE_BOUND" "$COCKPIT_TUI_BIN" panel-typed "$1" </dev/null 2>/dev/null; rc=$?
+    case $rc in
+        0) return 0 ;;
+        1) typed=1 reasons+=("Claude's box already has text in it") ;;
+        *) reasons+=("$(claude_no "$rc")") ;;
+    esac
+    logs+=("${reasons[0]}") key="$key|$rc"
+    [ -n "$front" ] || front=$(tmux display -p -t "$1" '#{pane_current_command}' 2>/dev/null)
+}
+
 # Stripped again on the way: the binary already did, but this is what reaches the pane. The line ends
 # after the text go too, with the blanks between them: a program that does not bracket a paste would
 # run its last line (#3215).
