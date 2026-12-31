@@ -116,21 +116,17 @@ impl Fit {
 
 /// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email
 /// `email_w`: the email's column, cut at its end to fit but [`EMAIL_MIN`] wide at least, beside
-/// bars of 10 cells, with the times where they fit too. Then, the email in the title, the times beside bars of 10
-/// or of 5, the bars alone, and none, the floor, whatever `w` is. It never asks which window is low, so no column
-/// moves when one turns low.
+/// bars of 10 cells and the times. Then, the email in the title, the times beside bars of 10 or of 5, the bars
+/// alone, and none, the floor, whatever `w` is. It never asks which window is low, so no column moves when one
+/// turns low.
 pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
     let of = |bar, times| Fit { email: 0, bar, times };
-    let none = [0; 2];
-    for f in [of(10, TIMES), of(10, none)] {
-        let email = email_w.min(w.saturating_sub(f.cells(name_w) + GAP.len()));
-        // the email is not cut for the times
-        let least = if f.times == none { EMAIL_MIN } else { email_w };
-        if email > 0 && email >= email_w.min(least) {
-            return Fit { email, ..f };
-        }
+    let (wide, none) = (of(10, TIMES), [0; 2]);
+    let email = email_w.min(w.saturating_sub(wide.cells(name_w) + GAP.len()));
+    if email > 0 && email >= email_w.min(EMAIL_MIN) {
+        return Fit { email, ..wide };
     }
-    let all = [of(10, TIMES), of(5, TIMES), of(10, none), of(5, none)];
+    let all = [wide, of(5, TIMES), of(10, none), of(5, none)];
     all.into_iter().find(|f| f.cells(name_w) <= w).unwrap_or(of(0, none))
 }
 
