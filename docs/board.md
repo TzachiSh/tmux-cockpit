@@ -121,7 +121,8 @@ its rows first and asks git after that, so these two come in a moment later.
 
 A short text leaves free rows over the name, so the list never moves, whatever the agent says and whichever agent you are
 on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
-shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
+shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists, with
+at least six rows for the list, as agents that come later must find room.
 
 **A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its

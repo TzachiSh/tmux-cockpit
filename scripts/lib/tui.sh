@@ -374,12 +374,13 @@ tui_failed() {
 }
 
 # popup_fit SCREEN TARGET CLIENT_WIDTH CLIENT_HEIGHT [SESSIONS]: the columns and rows of SCREEN's popup, its border
-# counted, into w and h, by cockpit-tui popup-size, the one size rule (#3238). A popup keeps its size from the opening, so
-# each launcher asks here before popup_open. The user's two options are read now, never at the load, so
+# counted, into w and h, and the client's free rows into free, by cockpit-tui popup-size, the one size rule
+# (#3238). A popup keeps its size from the opening, so each launcher asks here before popup_open. The user's two options are read now, never at the load, so
 # a new size counts at once (#3114). The rows of the status bar in TARGET's session are left out: tmux master
 # refuses a popup higher than the window (cmd-display-menu.c:495 at a73616d7), so there a popup as high as
 # a phone would not open. 1, with the reason in REPLY, when the client has no size, the
 # board can't be asked, or an option is no size: then no popup opens, and the caller says REPLY.
+# shellcheck disable=SC2034  # key-popup reads free
 popup_fit() {
     local said rc v
     popup_client_size "$3" "$4" || return 1
@@ -388,7 +389,7 @@ popup_fit() {
     said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" popup-size "$1" "$2" "$3" "$4" ${5:+"$5"} 2>&1)
     rc=$?
     case $rc in
-        0) read -r w h v <<< "$said"
+        0) read -r w h free v <<< "$said"
            semver_ge "$v" "$TUI_MIN" && return 0
            tui_refusal 2 "$v" ;;
         1) REPLY="the window didn't open: $said" ;;

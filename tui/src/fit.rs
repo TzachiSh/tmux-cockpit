@@ -1,5 +1,5 @@
 //! The one size rule of cockpit's popups (#3238): `cockpit-tui popup-size SCREEN TARGET W H [ROWS]` prints
-//! the columns and the rows of SCREEN's popup, its border counted, on a client of W by H, and cockpit-tui's version. The status bar of
+//! the columns and the rows of SCREEN's popup, its border counted, on a client of W by H, the rows that are free there, and cockpit-tui's version. The status bar of
 //! TARGET's session is left out. ROWS is the sessions that the sessions screen lists, or the rows a kill's question takes.
 //! `@cockpit_popup_width`, `_height` and the board's agents are read here, in one tmux call. A popup keeps its size from the opening, so
 //! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh.
@@ -110,11 +110,12 @@ pub fn main(args: &[String]) -> i32 {
             "off" => 0,
             n => n.parse().unwrap_or(1),
         };
-        fit(screen, (w, h.saturating_sub(bar)), (&read.width, &read.height), rows)
+        let free = h.saturating_sub(bar);
+        fit(screen, (w, free), (&read.width, &read.height), rows).map(|size| (size, free))
     });
     match size {
-        Ok((w, h)) => {
-            out::line(format_args!("{w} {h} {}", env!("CARGO_PKG_VERSION")));
+        Ok(((w, h), free)) => {
+            out::line(format_args!("{w} {h} {free} {}", env!("CARGO_PKG_VERSION")));
             0
         }
         Err(why) => {
@@ -132,7 +133,7 @@ mod tests {
     fn each_popup_fits_its_screen_and_the_users_size_is_its_most() {
         let at = |screen, size, most, rows| fit(screen, size, most, rows).unwrap();
         for (screen, wide, high) in [
-            ("board", (201, 18), (98, 19)),
+            ("board", (201, 21), (98, 22)),
             ("review", (146, 34), (92, 35)),
             ("files", (146, 26), (92, 26)),
             ("settings", (152, 24), (92, 34)),
