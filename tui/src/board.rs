@@ -710,10 +710,13 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
     }
 }
 
-/// [`glyph`] in the list, where the sign of an agent that works blinks: at the read of each odd second it is faint. Only
-/// its color changes, so nothing moves.
-fn blinking(th: &Theme, p: &Pane, now: u64) -> (&'static str, ratatui::style::Color) {
-    let (sign, color) = glyph(th, p);
+/// [`glyph`] in the list: a done agent with changes for you to review has their mark in its place, and the sign of one that
+/// works blinks. At the read of each odd second it is faint, so only its color changes and nothing moves.
+fn row_sign(th: &Theme, p: &Pane, now: u64) -> (&'static str, ratatui::style::Color) {
+    let (sign, color) = match p.state {
+        State::Done if !p.ended && p.review == "pending" => th.review_mark("pending"),
+        _ => glyph(th, p),
+    };
     (sign, if blinks(p) && now % 2 == 1 { th.faint } else { color })
 }
 
@@ -1243,7 +1246,7 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         state(State::NeedsInput),
         state(State::Error),
         state(State::Running),
-        (mark(th.sign(State::Running, true, None)), "running, but nothing new for 12 minutes"),
+        (mark(th.sign(State::Running, true, None)), "works, but nothing new for 12 minutes"),
         (
             mark(th.glyph(State::Behind)),
             "the turn ended and something still runs. It fills after 30m, 1h, 3h and 5h",
@@ -1267,7 +1270,7 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         ..Default::default()
     };
     all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
-    all.push((age(300, th), "for how long, such as waiting or running"));
+    all.push((age(300, th), "for how long, such as waiting or working"));
     all.extend([
         (
             chrome::lit(th, true),
@@ -1785,7 +1788,7 @@ pub fn state_word(s: State) -> &'static str {
     match s {
         State::NeedsInput => WAITS_FOR_YOU,
         State::Error => "failed",
-        State::Running => "running",
+        State::Running => "works",
         State::Behind => "still running",
         State::Done => "done",
         State::Unknown => "idle",
@@ -2521,7 +2524,7 @@ struct Look<'a> {
 /// at the same place in each row, whatever is in it.
 fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
-    let (sign, sign_c) = blinking(th, p, look.now);
+    let (sign, sign_c) = row_sign(th, p, look.now);
     let wide = w >= ACTION_FROM;
     let name_w = if wide { NAME_W } else { (w * 2 / 5).min(NAME_W) };
     let end_w = if wide { ACTION_W } else { 0 } + TIME_W;

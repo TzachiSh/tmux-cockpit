@@ -2,7 +2,7 @@
 //! that says what it does or asks, and the facts of its folder. Its height comes from the window and the list alone, never
 //! from the agent, so the list stays where it is while the agent's words change and while the selection moves.
 
-use super::{blinking, dimmed, lasts, left_running, needs, pane_word, runs};
+use super::{dimmed, lasts, left_running, needs, pane_word, row_sign, runs};
 use crate::behind::Kind;
 use crate::data::subagents::{Sub, SubState};
 use crate::data::{Pane, State, fleet, fmt_age};
@@ -309,7 +309,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
 /// The first line: the sign, the name, whether it waits for you, and the branch at the right, which is cut first.
 pub(super) fn first(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
     let g = &th.g;
-    let (sign, color) = blinking(th, p, now);
+    let (sign, color) = row_sign(th, p, now);
     let waits = if needs(p) {
         format!(" {} waits for you", g.dot)
     } else {
@@ -340,12 +340,11 @@ const FILES: usize = 5;
 /// The first line of the page of `i`: the sign, the name, the project, and what the agent is, with for how long.
 pub(super) fn title(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
     let g = &th.g;
-    let (sign, color) = blinking(th, p, now);
+    let (sign, color) = row_sign(th, p, now);
     let state = match p.state {
         _ if p.ended => pane_word(p),
         State::NeedsInput => "waits for you",
         State::Running if p.quiet_at.is_some() => "quiet",
-        State::Running => "works",
         State::Behind => "finished",
         _ => pane_word(p),
     };
@@ -434,12 +433,19 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     }
     let dir = if p.root.is_empty() { &p.dir } else { &p.root };
     if !dir.is_empty() {
-        let tree = if fleet::worktree(&p.loc).is_empty() { "" } else { "  worktree" };
-        let dir = Span::styled(g.trunc_left(&short(dir), room.saturating_sub(tree.len())), value);
+        let dir = short(dir);
+        let main = p.work.as_ref().map(|w| short(&w.main)).unwrap_or_default();
+        let of = format!("  worktree of {main}");
+        let tree = match fleet::worktree(&p.loc) {
+            "" => "",
+            _ if main.is_empty() || dir.width() + of.width() > room => "  worktree",
+            _ => of.as_str(),
+        };
+        let dir = Span::styled(g.trunc_left(&dir, room.saturating_sub(tree.width())), value);
         part(
             &mut out,
             head("Folder", meta),
-            vec![Line::from(vec![dir, Span::styled(tree, meta)])],
+            vec![Line::from(vec![dir, Span::styled(tree.to_string(), meta)])],
         );
     }
     let work = p.work.as_ref().filter(|_| !shares(p, ps));

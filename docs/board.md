@@ -123,9 +123,9 @@ A short text leaves free rows over the name, so the list never moves, whatever t
 on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
 shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
 
-**A row** has the agent's sign, its name, its task, its last action and its time. The time counts from the start of the
-turn, or for an agent that waits from its question. An agent that did nothing new for 12 minutes has `‖` with the time since its last
-sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
+**A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
+review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
+question. An agent that did nothing new for 12 minutes has `‖` with the time since its last sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
 question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and
 the part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
@@ -165,7 +165,7 @@ place is selected.
 **Digits.** `1`-`9` go to the agent on that row, counted from the first one in sight. The rows don't show them.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
-`↓ 2 more · ✓ 4 done (◆ 1 to review)`, and after a scroll its first row says what is above. Who waits comes first:
+`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
 `↑ 2 waiting for you · 1 more`. Agents under the done line count as done where that line is out of sight too. A click on
 such a row scrolls a screenful that way, and the last agent you saw stays in sight.
 
@@ -175,7 +175,7 @@ as fit under the done line, and the selected agent too where there is room for b
 
 **Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
-name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `failed`, `running`, `done`, `idle`, `no known state`) and its
+name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `failed`, `works`, `still running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case, and in the state word from the start of one of its words. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
@@ -719,8 +719,8 @@ Keys
 signs
 !         waiting for you
 ✕         failed
-▶         running
-‖         running, but nothing new for 12 minutes
+▶         works
+‖         works, but nothing new for 12 minutes
 ○         the turn ended and something still runs. It fills after 30m, 1h, 3h and 5h
 ✓         done
 ·         idle
@@ -729,7 +729,7 @@ signs
 ◆         changes for you to review
 ↵         it has your review. If it's still in its box, press Enter
 ▣         a panel is open. ? means that it asks you something
-5m        for how long, such as waiting or running
+5m        for how long, such as waiting or working
 ▎         the row you are on
 ◂         the pane you came from
 not updated  tmux does not answer, so what you see is old

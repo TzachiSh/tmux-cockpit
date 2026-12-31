@@ -111,11 +111,12 @@ pub enum Landing {
 pub type Counted = (String, Option<Arc<Work>>);
 
 /// What the board shows of the work in a tree: its changes since the commit `prefix r` reviews from, none when git gave no
-/// answer, and its last commits, newest first.
+/// answer, its last commits, newest first, and the folder it is a worktree of, or its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Work {
     pub changes: Option<Changes>,
     pub commits: Vec<(u64, String)>,
+    pub main: String,
 }
 
 /// How many commits [`Work`] holds: the info screen's.
@@ -129,9 +130,12 @@ pub fn work_of(root: &str, gitdir: &str) -> Work {
         _ => None,
     };
     let commits = own_commits(root, &branch).and_then(|range| last_commits(root, &range, COMMITS).ok());
+    let main = project_at(root).unwrap_or_default();
     Work {
         changes,
         commits: commits.unwrap_or_default(),
+        // a bare repo has no folder but its own
+        main: main.strip_suffix("/.git").unwrap_or(&main).into(),
     }
 }
 
