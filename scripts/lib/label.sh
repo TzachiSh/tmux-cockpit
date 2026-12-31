@@ -20,8 +20,8 @@ tui_state || true
 # says nothing about the pane (#2116), or 124 when it gave no answer within the bound (GNU
 # timeout's code). Any other exit is the call itself failing. label takes about 12 ms; the
 # bound is a hang guard, as workdir_ask's (#746).
-label_run() {                 # <pane> -> its label, and the binary's exit
-    bound 3 "$COCKPIT_TUI_BIN" label "$1" </dev/null 2>/dev/null
+label_run() {                 # <pane> [--row] -> its label, and the binary's exit
+    bound 3 "$COCKPIT_TUI_BIN" label ${2:+"$2"} "$1" </dev/null 2>/dev/null
 }
 
 # The pane's label on one line, or "the pane" when the binary cannot say: a gone pane
@@ -29,10 +29,11 @@ label_run() {                 # <pane> -> its label, and the binary's exit
 # no label, and its id tells a person nothing. A board tui_state refuses is not asked, and
 # nothing is written about it here: a caller that says why gives tui_refusal's line from its
 # own tui_state (#2146).
-label_ask() {                 # <pane> -> its label
+label_ask() {                 # <pane> [--row] -> its label, or the name its row has on the board
     local out=''
     if is_pane "${1-}" && tui_state; then
-        out=$(label_run "$1") || out=''
+        # a name of the board has its signs, which the caller read with tui_glyphs
+        out=$(TUI_GLYPHS=${TUI_GLYPHS:-}; tui_glyphs_export; label_run "$1" "${2:-}") || out=''
     fi
     printf '%s\n' "${out:-the pane}"
 }

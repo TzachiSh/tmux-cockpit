@@ -368,7 +368,7 @@ runs no claude or has no account (`?`), and a folder tmux could not enter.
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only on a
 claude the switch would not refuse by that rule, and a refusal stays on the footer until a key.
 The pane keeps its id, and the board comes back with it selected. The board's note is the last
-line the switch wrote on stderr, with the pane's label in place of its id:
+line the switch wrote on stderr, with the name of the agent's row in place of the pane's id:
 
 - `✓ cockpit: <label> is billed to <b> through the account mod` after a bill.
 - `✓ cockpit: <label> is billed to its login account <b> again` for a pick that is the pane's

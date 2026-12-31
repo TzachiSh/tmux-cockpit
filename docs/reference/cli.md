@@ -18,7 +18,7 @@ cockpit-tui board [--select %N] [--said <file> | --failed <file>] | pick | choos
 `info %N` is the info screen, `info --text %N` its facts as text for a script, in words that stay (`base` for `changes`, `session` for `chat id`), and `info --json %N` the work dir
 as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the folder of any
 pane, and exits 4 for a pane that is gone and 3 when tmux fails the read, and `label %N` how a
-message names it. `bar-branch %N` writes the pane's branch label into `@cockpit_branch`, which
+message names it. `label --row %N` is the name that an agent's row has on the board, for the board's own notes. `bar-branch %N` writes the pane's branch label into `@cockpit_branch`, which
 the status bar reads ([Status bar](../status-bar.md)): the hooks run it, exit 0 whatever came of
 it, and 2 with its usage for a missing or malformed id. `kill-menu` asks in a popup on `<client>`
 whether to kill a pane or a session, naming the agents in it, and kills it at the yes when what it said is

@@ -274,7 +274,7 @@ pub fn pane_main(args: &[String]) -> i32 {
 }
 
 fn label_usage() -> i32 {
-    crate::out::err_line("cockpit-tui: label needs one pane id like %3");
+    crate::out::err_line("cockpit-tui: label takes [--row] and one pane id like %3");
     2
 }
 
@@ -285,11 +285,20 @@ fn label_usage() -> i32 {
 /// `·`, as the shell's own notes spell it. Nothing on stdout but the label: exit 1 when the pane
 /// is gone or tmux is not reachable, 3 when tmux does not answer the read of the agent list,
 /// which the agent test needs and which says nothing about the pane ([`crate::data::NoLabel`]),
-/// and 2 for a missing or malformed id, or a second argument.
+/// and 2 for a missing or malformed id, or another argument. `label --row %N` is the name an agent's row has on
+/// the board ([`crate::board::row_name`]), and the label above for a pane that has no row.
 pub fn label_main(args: &[String]) -> i32 {
-    let [pane] = args else { return label_usage() };
+    let (row, pane) = match args {
+        [pane] => (false, pane),
+        [row, pane] if row == "--row" => (true, pane),
+        _ => return label_usage(),
+    };
     if !crate::board::is_pane_id(pane) {
         return label_usage();
+    }
+    if row && let Some(name) = crate::board::row_name(pane) {
+        crate::out::line(name);
+        return 0;
     }
     match crate::data::label_of(pane) {
         Ok(l) => {

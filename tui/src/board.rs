@@ -3079,22 +3079,34 @@ fn subs_missing(why: String) -> Refused {
     Refused::see_log(why, "some subagents may be missing here")
 }
 
-/// The failure note for `no`, `p`'s refusal at a key press: its sentence with the agent's name in place of
-/// its pane id. The exact reason goes to the log.
+/// The failure note for `no`, `p`'s refusal at a key press, its exact reason in the log. It names a pane by its
+/// id until [`named`].
 fn told(p: &Pane, no: &Refused) -> String {
     log(&format!("cockpit-tui: board: {} {}: {no}", p.id, p.wher));
-    format!("cockpit: {}", named(&no.shown(), &p.id, &p.called()))
+    format!("cockpit: {}", no.shown())
 }
 
-/// `text` with `name` for each whole pane id `id`, as `pane_as` in scripts/cockpit-board: %1 in %12 stays.
-fn named(text: &str, id: &str, name: &str) -> String {
-    let mut parts = text.split(id);
+/// `text` with each pane id of `ps` as its row names it ([`row_label`]).
+fn named(text: &str, ps: &[Pane], g: &Glyphs) -> String {
+    let mut parts = text.split('%');
     let mut out = parts.next().unwrap_or_default().to_string();
-    for rest in parts {
-        out.push_str(if rest.starts_with(|c: char| c.is_ascii_digit()) { id } else { name });
+    for part in parts {
+        let (id, rest) = part.split_at(part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len()));
+        match ps.iter().find(|p| !id.is_empty() && p.id.strip_prefix('%') == Some(id)) {
+            Some(p) => out.push_str(&row_label(p, ps, g)),
+            None => out.push_str(&format!("%{id}")),
+        }
         out.push_str(rest);
     }
     out
+}
+
+/// `cockpit-tui label --row`: agent `id` as its row names it, for a note of `scripts/cockpit-board`. `None` for a pane
+/// that is no agent's, and when tmux gives no list.
+pub(crate) fn row_name(id: &str) -> Option<String> {
+    let ps = crate::data::list_panes().ok()?;
+    let p = ps.iter().find(|p| p.id == id)?;
+    Some(row_label(p, &ps, &Theme::load().g))
 }
 
 /// A key pressed under a note: `(the note goes, the key still runs)`. A sticky
@@ -4253,7 +4265,7 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         Ok(None) if under.is_some() && under == o.targets.first().map(|t| t.pane.as_str()) => Landed::Exit(o.exit()),
         Ok(None) => Landed::Note(format!(
             "cockpit: nothing done, the list moved. Select {}, then try again",
-            o.target
+            o.targets.first().map_or(o.target.as_str(), |t| &t.pane)
         )),
         Err(why) => Landed::Note(why),
     };
@@ -4327,8 +4339,7 @@ pub fn confirm_help_rows(both: bool) -> Vec<(String, String)> {
 /// target that is gone closes the confirm: `Err` is the note to show.
 pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String> {
     if let Some(t) = c.targets.iter().find(|t| !new.iter().any(|p| p.id == t.pane)) {
-        let who = old.iter().find(|p| p.id == t.pane).map_or(t.pane.clone(), Pane::called);
-        return Err(format!("cockpit: nothing done, {who} is closed already"));
+        return Err(format!("cockpit: nothing done, {} is closed already", t.pane));
     }
     Ok(old
         .iter()
@@ -5265,7 +5276,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                     break;
                 }
-                Landed::Note(msg) => note = Some(Note::failed(msg, Instant::now())),
+                Landed::Note(msg) => note = Some(Note::failed(named(&msg, &panes, &th.g), Instant::now())),
                 Landed::Asks | Landed::Dropped => {}
             }
         }
@@ -5305,7 +5316,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     Some(Ok(ps)) => panes = arrange(&was, ps, &mut last_num),
                     Some(Err(msg)) => {
                         confirm = None;
-                        note = Some(Note::failed(msg, Instant::now()));
+                        note = Some(Note::failed(named(&msg, &was, &th.g), Instant::now()));
                         panes = arrange(&was, s.panes, &mut last_num);
                         dirty = true;
                     }
@@ -5819,7 +5830,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let value = match expected(e, p) {
                     Ok(value) => value,
                     Err(msg) => {
-                        note = Some(Note::failed(msg, Instant::now()));
+                        note = Some(Note::failed(named(&msg, &panes, &th.g), Instant::now()));
                         continue;
                     }
                 };
@@ -5830,7 +5841,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                         break;
                     }
-                    Err(msg) => note = Some(Note::failed(msg, Instant::now())),
+                    Err(msg) => note = Some(Note::failed(named(&msg, &panes, &th.g), Instant::now())),
                 }
             }
             (Act::Jump, Some(_)) => {

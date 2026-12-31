@@ -375,7 +375,7 @@ while :; do
             # The notes name the pane by its label (#1407), read before the kill: a pane that
             # is gone has none. Only the log keeps the %N and the @W.
             lbl=
-            [ -z "$have" ] || lbl=$(label_ask "$target")
+            [ -z "$have" ] || lbl=$(label_ask "$target" --row)
             if [ "$rc" != 0 ]; then
                 printf 'cockpit: the pane is still open: %s. Try again\n' "$(unread_why "$rc")" > "$failed_f"
             elif [ -z "$have" ]; then
@@ -448,13 +448,13 @@ while :; do
                 old_board 'not resumed'
             elif [ "${have#=}" != "$want" ]; then
                 printf 'cockpit: not resumed, %s has another conversation now. Look, then press o again\n' \
-                    "$(label_ask "$target")" > "$failed_f"
+                    "$(label_ask "$target" --row)" > "$failed_f"
             elif [ -n "$unread" ]; then
                 home_path "$LOG"
                 printf 'cockpit: not resumed, it may still run somewhere. Why: %s\n' "$REPLY" > "$failed_f"
             elif [ -n "$live" ]; then
                 printf 'cockpit: not resumed, this conversation runs in %s already. Go there\n' \
-                    "$(label_ask "$live")" > "$failed_f"
+                    "$(label_ask "$live" --row)" > "$failed_f"
             elif [ -z "$dir" ]; then
                 printf "cockpit: not resumed, its folder isn't known. Go to it, then run claude --resume\n" \
                     > "$failed_f"
@@ -483,7 +483,7 @@ while :; do
                 cat -- "$d/why" >> "$LOG" 2>/dev/null
                 if [ "$orc" = 1 ]; then
                     printf 'cockpit: %s\n' "$(pane_as "$(tail -n 1 -- "$d/why" 2>/dev/null)" \
-                        "$target" "$(label_ask "$target")")" > "$failed_f"
+                        "$target" "$(label_ask "$target" --row)")" > "$failed_f"
                 else
                     old_board 'not resumed'
                 fi
@@ -532,7 +532,7 @@ while :; do
                 if ! tui_panes id,made; then
                     log "resume of $want: the split exited $split, and the listing failed: $REPLY"
                     printf 'cockpit: it may have resumed. Look for a new pane beside %s, then try again\n' \
-                        "$(label_ask "$target")" > "$failed_f"
+                        "$(label_ask "$target" --row)" > "$failed_f"
                 else
                     # Two ids with the token need a reused pid, the same count and a leftover mark:
                     # the last.
@@ -554,7 +554,7 @@ while :; do
                             > "$failed_f"
                     elif [[ $REPLY == *'no space for'* ]]; then
                         printf 'cockpit: not resumed, there is no room beside %s. Make the window larger\n' \
-                            "$(label_ask "$target")" > "$failed_f"
+                            "$(label_ask "$target" --row)" > "$failed_f"
                     else
                         printf 'cockpit: not resumed: %s. Try again\n' \
                             "${REPLY:-tmux gave no reason}" > "$failed_f"
@@ -580,7 +580,7 @@ while :; do
         # An account name is letters, digits, - and _, and the claude adds : and /; any other value,
         # or none, is refused.
         switch)
-            lbl=$(label_ask "$target")
+            lbl=$(label_ask "$target" --row)
             want=
             [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 256 -- "$f.expect" 2>/dev/null | head -n 1)
             case $want in *[!A-Za-z0-9_:/-]*) want= ;; esac
@@ -631,7 +631,7 @@ while :; do
             tgs=("$target" ${more[@]+"${more[@]}"})
             n=${#tgs[@]}
             lbls=()
-            for t in "${tgs[@]}"; do lbls+=("$(label_ask "$t")"); done
+            for t in "${tgs[@]}"; do lbls+=("$(label_ask "$t" --row)"); done
             wants=()
             if [ -f "$f.expect" ] && [ ! -L "$f.expect" ]; then
                 read -ra wants <<< "$(head -c "$EXPECT_MAX" -- "$f.expect" 2>/dev/null | head -n 1)"
