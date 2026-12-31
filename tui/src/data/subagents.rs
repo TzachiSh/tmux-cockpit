@@ -707,6 +707,15 @@ pub fn dir_of(roots: &[PathBuf], transcript: &str, sess: &str, cwd: &str) -> Opt
     Some(t.with_extension("").join("subagents"))
 }
 
+/// The second in which a subagent of the session at `opt`, a pane's `@cockpit_transcript` under one of `roots`,
+/// wrote to its transcript last. None for a session with no subagent.
+pub fn written(roots: &[PathBuf], opt: &str) -> Option<u64> {
+    let t = roots.iter().find_map(|r| super::transcript::under(r, opt))?;
+    let files = std::fs::read_dir(t.with_extension("").join("subagents")).ok()?.flatten();
+    let at = |e: std::fs::DirEntry| e.metadata().ok()?.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok();
+    files.filter_map(at).map(|d| d.as_secs()).max()
+}
+
 /// What the hook files say of one agent: its newest event and that event's epoch, after a
 /// teammate's TaskStop, a `finished` meta newer than the start and the `.live` set are weighed.
 /// None when they say nothing, and the meta decides. `meta_at` is the meta file's mtime,

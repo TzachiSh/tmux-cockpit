@@ -1105,7 +1105,7 @@ is "the move menu lists a session named #(touch ...) as written, and opening it 
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
 for _ in 1 2 3 4; do "$TMUX_REAL" -L "$MI" new-window -d -t t: 'exec sleep 300' >/dev/null 2>&1; done
 "$TMUX_REAL" -L "$MI" select-window -t 't:^' \; set -w -t 't:$' @cockpit_win_state needs-input >/dev/null 2>&1
-until_cap "$MO" o '*▲>*'; miwait=$?
+until_cap "$MO" o '*!>*'; miwait=$?
 "$TMUX_REAL" -L "$MI" set -w -t 't:$' @cockpit_win_state error >/dev/null 2>&1
 until_cap "$MO" o '*✕>*'
 is "#3101: where tmux cuts the tab row, its sign says that an agent past it waits, or failed" "0|0" "$miwait|$?"
@@ -1168,9 +1168,9 @@ echo "== agent-state: recorded hook payloads walk the state by event table (#156
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
 # Code pipes it. A table row is one hook: its payload, the agent-state verb that
 # examples/claude-hooks.json runs for it, and the state it leaves from idle, running,
-# needs-input, error and done. A Stop that lists a running shell or monitor holds the pane as one
-# with a subagent does (#1561), and the idle prompt that follows it 60 s later leaves it as it
-# is. stop-shell-of-subagent's shell is a subagent's, which no field tells apart: it holds too.
+# needs-input, error and done. A Stop that lists a shell, a monitor or a subagent leaves the pane
+# behind (#1561), and the idle prompt that follows it 60 s later leaves it as it is.
+# stop-watched-page and pre-tool-of-subagent are made after recorded ones.
 if need_tmux "recorded hook payloads"; then :; else
 SX="cockpit-sx-$$"; SOCKS="$SOCKS $SX"
 SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
@@ -1189,7 +1189,8 @@ sxs() {                       # the pane's state, idle when it has none
     printf %s "${s:-idle}"; }
 # The recorded run of one background shell, in the order its hooks fired: the turn ends with
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
-# with a UserPromptSubmit. The pane reads running until the Stop after that wake (#1561).
+# with a UserPromptSubmit. Then a page that Claude Code watches is no work, and a subagent's call
+# after the turn lifts no pane to running.
 sxh session session-start; sxn=0
 while read -r sxv sxf sxw <&3; do
     sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
@@ -1198,11 +1199,16 @@ done 3<<'EOT'
 session user-prompt running
 pre-tool pre-tool-bash-background running
 post-tool post-tool-bash-background running
-sub-reconcile stop-shell-running running
-notify notify-idle running
+sub-reconcile stop-shell-running behind
+notify notify-idle behind
 session wake-shell-finished running
 sub-reconcile stop-empty done
 notify notify-idle done
+session user-prompt running
+sub-reconcile stop-watched-page done
+session user-prompt running
+sub-reconcile stop-subagent-running behind
+pre-tool pre-tool-of-subagent behind
 EOT
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
 unset -f sxh sxs

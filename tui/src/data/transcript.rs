@@ -385,6 +385,13 @@ pub fn task_notes(roots: &[PathBuf], opt: &str, last: Option<&Notes>) -> Option<
     Some(Notes { modified, len, tasks })
 }
 
+/// The second in which the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`, was written last.
+pub fn written(roots: &[PathBuf], opt: &str) -> Option<u64> {
+    let path = roots.iter().find_map(|r| under(r, opt))?;
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(modified.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs())
+}
+
 /// The task id and status of each queued task notification in `tail` (#1565). Claude Code calls
 /// its transcript format internal (code.claude.com/docs/en/sessions), and documents no such
 /// line. Measured once on 2.1.358 for a background Bash and a Monitor stopped in /tasks, which

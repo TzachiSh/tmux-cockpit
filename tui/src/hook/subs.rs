@@ -23,6 +23,7 @@
 //! typed from those members ([`super::event`], #2119). An id is a plain one ([`plain_id`]), a
 //! description the JSON string's body with its escapes ([`desc`]).
 use super::event::{PostToolUse, Stop};
+use crate::behind::{self, Behind, Kind};
 use serde_json::value::RawValue;
 
 /// The hook's folder in [`crate::store::state_root`]: the log and its `.live` files.
@@ -387,7 +388,7 @@ pub fn set<'a>(e: &Stop<'a>) -> Result<Set<'a>, &'static str> {
         let m = Members::of(t.as_bytes());
         match m.get("type").map(RawValue::get) {
             Some(SUBAGENT) => set.ids.push(m.id("id").ok_or("id")?),
-            Some(r#""teammate""#) => set.descs.push(m.get("description").and_then(desc).ok_or("desc")?),
+            Some(TEAMMATE) => set.descs.push(m.get("description").and_then(desc).ok_or("desc")?),
             Some(t) if TYPES.iter().any(|&(w, _)| w == t) => {}
             _ => return Err("type"),
         }
@@ -398,80 +399,122 @@ pub fn set<'a>(e: &Stop<'a>) -> Result<Set<'a>, &'static str> {
 /// A subagent's type, as its JSON string.
 const SUBAGENT: &str = r#""subagent""#;
 
-/// A background shell's and a monitor's types, as their JSON strings: the kinds whose stop in
-/// /tasks the poller reads (#1565).
-const SHELL: &str = r#""shell""#;
-const MONITOR: &str = r#""monitor""#;
-
-/// The most ids [`Held::ids`] keeps: a Stop that holds more shells and monitors records none, so
-/// the ids stay well inside the 16384 bytes tmux's client takes for the held Stop's call, which
-/// holds them four times, and the poller's (`panestate::held_ended`), which holds them twice.
-pub const IDS_MAX: usize = 16;
+/// A teammate's.
+const TEAMMATE: &str = r#""teammate""#;
 
 /// The types a Stop's `background_tasks` names, each as its JSON string, the ones
-/// code.claude.com/docs/en/hooks (Stop input) lists, and whether a task of it holds the pane
-/// (#1561). A task holds when Claude Code wakes the session as it ends or speaks: a subagent's
-/// report-back, a shell's end and a monitor's event each arrive as a UserPromptSubmit, so that
-/// Stop ends the turn, not the work. A workflow holds by the same rule, though no payload of one is
-/// recorded yet. A teammate does not: an idle one stays running in claude's registry for the life
-/// of its team (#403). A cloud session and an MCP task do not either, until the owner rules on them
-/// (D2 on #1560).
-const TYPES: [(&str, bool); 7] = [
-    (SUBAGENT, true),
-    (r#""teammate""#, false),
-    (SHELL, true),
-    (MONITOR, true),
-    (r#""workflow""#, true),
-    (r#""cloud session""#, false),
-    (r#""MCP task""#, false),
+/// code.claude.com/docs/en/hooks (Stop input) lists, and what a task of it is in the record (#1561). A task
+/// is in it when Claude Code wakes the session as it ends or speaks: a subagent's report-back, a shell's end and
+/// a monitor's event each arrive as a UserPromptSubmit. A workflow is by the same rule, though no payload of one
+/// is recorded yet. For a teammate see [`held`]. A cloud session and an MCP task are not, until the owner rules
+/// on them (D2 on #1560).
+const TYPES: [(&str, Option<Kind>); 7] = [
+    (SUBAGENT, Some(Kind::Agent)),
+    (TEAMMATE, None),
+    (r#""shell""#, Some(Kind::Shell)),
+    (r#""monitor""#, Some(Kind::Monitor)),
+    (r#""workflow""#, Some(Kind::Workflow)),
+    (r#""cloud session""#, None),
+    (r#""MCP task""#, None),
 ];
 
-/// What a Stop's `background_tasks` lists in flight (#310, #313, #1561): its subagents, the
-/// tasks that hold the pane ([`TYPES`]), and `ids`, the held tasks' ids `.` apart when each
-/// entry is a shell or a monitor with a plain id ([`plain_id`]) or of a type that holds nothing,
-/// at most [`IDS_MAX`], else empty (#1565). A stop of such a task in /tasks fires no hook, and the
-/// poller ends the hold once the transcript says each of them was killed (`panestate::held_ended`).
-/// Any other entry, a subagent, a workflow, a type [`TYPES`] does not name or no type, may still
-/// run once the shells are killed, so it records none, and that pane waits for its next prompt as
-/// before.
+/// What a Stop leaves running (#310, #313, #1561): its subagents' number, and [`crate::behind::BEHIND`]'s value.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Held {
     pub subs: u32,
-    pub held: u32,
-    pub ids: String,
+    pub record: String,
 }
 
-/// The count of a Stop's `background_tasks`, by each entry's own `type`. Unlike [`set`] it reads
-/// every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must still hold its
-/// pane. An entry that is no object, or of a type [`TYPES`] does not hold, counts nothing. An array
-/// the walk did not keep whole, such as one cut by the read's wait (10 s), counts none, and the
-/// Stop is done, as a read that failed is (#320).
-pub fn held(e: &Stop) -> Held {
+/// How the description of a monitor starts that Claude Code itself runs for an open page. Nobody waits for one.
+const WATCHES: [&str; 2] = ["live updates for artifact", "presence on artifact"];
+
+/// What runs behind a Stop, by each entry's own `type`, with the starts that `was`, the pane's record of the turn,
+/// saw. Unlike [`set`] it reads every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must
+/// still hold its pane. An entry that is no object, or of a type [`TYPES`] does not hold, counts nothing. An array
+/// the walk did not keep whole, such as one cut by the read's wait (10 s), counts none, and the Stop is done, as a
+/// read that failed is (#320).
+///
+/// Claude Code lists a teammate for the life of its team, idle or not (#403). So one works only while `was` holds
+/// an agent that is no subagent of the list: it started and did not stop.
+pub fn held(e: &Stop, was: &str) -> Held {
     let entries: Vec<&RawValue> = e
         .background_tasks
         .and_then(|a| serde_json::from_str(a.get()).ok())
         .unwrap_or_default();
-    let mut h = Held::default();
-    let mut ids = Some(Vec::new());
+    let mut was = behind::parse(was);
+    let (mut subs, mut mates, mut all) = (0, 0, Vec::new());
     for t in entries {
         let m = Members::of(t.get().as_bytes());
         let ty = m.get("type").map(RawValue::get);
-        let holds = TYPES.iter().find(|&&(w, _)| Some(w) == ty).map(|&(_, holds)| holds);
-        if holds == Some(true) {
-            h.held += 1;
-            h.subs += u32::from(ty == Some(SUBAGENT));
+        mates += usize::from(ty == Some(TEAMMATE));
+        let Some(kind) = TYPES.iter().find(|&&(w, _)| Some(w) == ty).and_then(|&(_, k)| k) else {
+            continue;
+        };
+        let text = |k: &str| {
+            m.get(k)
+                .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
+                .unwrap_or_default()
+        };
+        let words = text("description");
+        if kind == Kind::Monitor && WATCHES.iter().any(|w| words.trim_start().to_lowercase().starts_with(w)) {
+            continue;
         }
-        // #1565: only a type known to hold nothing leaves the ids as they are
-        if holds != Some(false) {
-            let id = m.id("id").filter(|_| matches!(ty, Some(SHELL | MONITOR)));
-            ids = ids.zip(id).map(|(mut v, i)| {
-                v.push(i);
-                v
-            });
+        subs += u32::from(kind == Kind::Agent);
+        let id = m.id("id").unwrap_or("-").to_string();
+        let start = was.iter().position(|b| b.id == id).and_then(|at| was.remove(at).start);
+        let words = match behind::words(&words) {
+            w if w.is_empty() => program(m.get("command")).unwrap_or_default(),
+            w => w,
+        };
+        all.push(Behind { kind, start, id, words });
+    }
+    let agent = |b: &Behind| matches!(b.kind, Kind::Agent | Kind::Teammate);
+    let mates = was.into_iter().rev().filter(agent).take(mates);
+    all.extend(mates.map(|b| Behind { kind: Kind::Teammate, ..b }));
+    Held {
+        subs,
+        record: behind::record(all),
+    }
+}
+
+/// The background shell that a Bash call started at `now`, off its PostToolUse.
+pub fn shell(e: &PostToolUse, now: u64) -> Option<Behind> {
+    let id = e.tool_response.as_ref()?.background_task_id?;
+    Some(Behind {
+        kind: Kind::Shell,
+        start: Some(now),
+        id: id.to_string(),
+        words: String::new(),
+    })
+}
+
+/// The longest program name [`program`] gives.
+const PROGRAM_MAX: usize = 32;
+
+/// The program a Bash call's command runs (#1330, #1334): its first word, path dropped, cut to
+/// [`PROGRAM_MAX`] bytes, and only when that whole word is ASCII letters, digits and `._/+-`. A
+/// word with `=`, a quote, `(`, `;` or `$` may carry a value, an argument or a path, which the
+/// board shows to anyone at the screen, so it names none, and `FOO=1 git` names none either
+/// (#1334). The command is read as written in the JSON, up to its first quote: an escaped newline,
+/// tab or return is a blank, and any other escape leaves a backslash, which names no program.
+pub fn program(command: Option<&RawValue>) -> Option<String> {
+    let s = command?.get().strip_prefix('"')?;
+    let s = &s[..s.find('"').unwrap_or(s.len())];
+    let mut t = String::with_capacity(s.len());
+    let mut cs = s.chars().peekable();
+    while let Some(c) = cs.next() {
+        if c == '\\' && cs.next_if(|n| matches!(n, 'n' | 't' | 'r')).is_some() {
+            t.push(' ');
+        } else {
+            t.push(c);
         }
     }
-    h.ids = ids.filter(|v| v.len() <= IDS_MAX).map(|v| v.join(".")).unwrap_or_default();
-    h
+    let w = t.trim_start_matches([' ', '\t']).split([' ', '\t']).next()?;
+    if !w.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/+-".contains(&b)) {
+        return None;
+    }
+    let w = w.rsplit('/').next()?;
+    (!w.is_empty()).then(|| w[..w.len().min(PROGRAM_MAX)].to_string())
 }
 
 #[cfg(test)]
