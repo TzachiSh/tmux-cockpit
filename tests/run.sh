@@ -2419,18 +2419,31 @@ signal.signal(signal.SIGINT, signal.SIG_IGN)
 open(os.environ["FAKE_RD_DIR"] + "/up", "w").close()
 time.sleep(120)
 CUTRD
-printf 'a\nB2\nD4\n' > "$KCT/r/b.txt"; mkdir -p "$KCS"
-printf '## b.txt:2 (+)\n> B2\nthe user deletes it\n\n' > "$KCS/comments.md"
-KCW=$("$TMUX_REAL" -L "$KC" new-window -d -t t: -P -F '#{pane_id}' 'exec bash'); pane_runs "$KC" "$KCW" bash bash
-"$TMUX_REAL" -L "$KC" send-keys -t "$KCW" "PATH=$(printf '%q' "$KCT/b"):\$PATH FAKE_RD_DIR=$(printf '%q' "$KCT/w") \
-XDG_STATE_HOME=$(printf '%q' "$KCT/s") '$DIR/scripts/tmux-review' -p $KCP -c kcc" Enter
-until_out 0 sh -c 'test -e "$1"; echo $?' sh "$KCT/w/up"
-"$TMUX_REAL" -L "$KC" send-keys -t "$KCW" C-c; sleep 0.5    # as in an editor opened from revdiff
-"$TMUX_REAL" -L "$KC" kill-pane -t "$KCW"
-until_file "$KCS/comments.md" '*typed*'
-is "a review whose terminal closes keeps what was typed in it, and what the user deleted in it goes" \
-    '## b.txt:3 (+)|> D4|typed||---|| ## Diff||' "$(tr '\n' '|' < "$KCS/comments.md")"
-"$TMUX_REAL" -L "$KC" kill-server >/dev/null 2>&1; rm -rf "$KCT"; unset -f kc_again
+printf 'a\nB2\nD4\n' > "$KCT/r/b.txt"
+kc_cut() {                    # <title> <command>
+    rm -rf -- "$KCS" "$KCT/w/up"; mkdir -p "$KCS"
+    printf '## b.txt:2 (+)\n> B2\nthe user deletes it\n\n' > "$KCS/comments.md"
+    KCW=$("$TMUX_REAL" -L "$KC" new-window -d -t t: -P -F '#{pane_id}' 'exec bash'); pane_runs "$KC" "$KCW" bash bash
+    local i sid; sid=$("$TMUX_REAL" -L "$KC" display -p -t "$KCW" '#{pane_pid}')
+    "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" "export PATH=$(printf '%q' "$KCT/b"):\$PATH FAKE_RD_DIR=$(printf '%q' "$KCT/w") \
+XDG_STATE_HOME=$(printf '%q' "$KCT/s"); $2" Enter
+    case $2 in *cockpit-board*)
+        until_cap "$KC" "$KCW" '*Board  1 running*'; "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" r ;;
+    esac
+    until_out 0 sh -c 'test -e "$1"; echo $?' sh "$KCT/w/up"
+    "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" C-c; sleep 0.5    # as in an editor opened from revdiff
+    "$TMUX_REAL" -L "$KC" kill-pane -t "$KCW"
+    until_file "$KCS/comments.md" '*typed*'
+    for ((i = 0; i < POLLS; i++)); do pgrep -s "$sid" >/dev/null || break; sleep 0.1; done
+    is "$1" '## b.txt:3 (+)|> D4|typed||---|| ## Diff|| left: 0' \
+        "$(tr '\n' '|' < "$KCS/comments.md") left: $(pgrep -s "$sid" | grep -c .)"
+}
+kc_cut "a review whose terminal closes keeps what was typed in it, what the user deleted in it goes, and no process stays" \
+    "'$DIR/scripts/tmux-review' -p $KCP -c kcc"
+# exec: the board is the terminal's first process, as in a popup, and the kernel tells only that one
+"$TMUX_REAL" -L "$KC" set -p -t "$KCP" @panestate running
+kc_cut "#3370: and the same for a review opened from the board" "exec '$DIR/scripts/cockpit-board' -c kcc"
+"$TMUX_REAL" -L "$KC" kill-server >/dev/null 2>&1; rm -rf "$KCT"; unset -f kc_again kc_cut
 fi
 
 echo "== repo git config cannot run commands through a review =="
