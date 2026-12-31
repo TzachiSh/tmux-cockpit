@@ -2221,6 +2221,10 @@ pub struct Nav {
     pub seen: Seen,
     /// the list's room at the last placement, net of the field
     room: Room,
+    /// the part at the bottom, for the screen of this width and height
+    part: Option<(u16, u16, Foot)>,
+    /// the rows the list gets back when it needs them ([`Nav::grow`])
+    spare: usize,
 }
 
 /// A wheel notch on the list, in rows.
@@ -2245,6 +2249,18 @@ fn cycle(ks: &[usize], r: usize, fwd: bool) -> Option<usize> {
     } else {
         ks.iter().rev().find(|&&k| k < r).or(ks.last()).copied()
     }
+}
+
+/// Whether `p` takes two lines, in a list too narrow for one: not under the done line.
+fn has_two(p: &Pane, narrow: bool) -> bool {
+    narrow && p.part != Part::Done
+}
+
+/// The lines that the rows `base` take, and the empty ones over the parts, which only a wide list has.
+fn heights(base: &[Row], ps: &[Pane], narrow: bool) -> (usize, usize) {
+    let second = base.iter().filter(|r| matches!(r, Row::Agent(i) if has_two(&ps[*i], narrow)));
+    let over = base.iter().skip(1).filter(|r| !narrow && matches!(r, Row::Part(_)));
+    (base.len() + second.count(), over.count())
 }
 
 impl Nav {
@@ -2281,6 +2297,8 @@ impl Nav {
             held: None,
             seen: Seen::default(),
             room: Room::default(),
+            part: None,
+            spare: 0,
         }
     }
 
@@ -2289,32 +2307,78 @@ impl Nav {
         list_w(w).filter(|_| self.live)
     }
 
-    /// The room the list has on a screen of `area`.
-    pub fn list_room(&self, area: Rect) -> Room {
+    /// The room the list has on a screen of `area`. The first one with agents settles the part at the bottom, and so does
+    /// another size of the window. In between it only gives way ([`Nav::grow`]).
+    pub fn list_room(&mut self, ps: &[Pane], area: Rect, g: &Glyphs) -> Room {
+        let size = (area.width, area.bottom());
+        if !ps.is_empty() && self.part.is_none_or(|(w, h, _)| (w, h) != size) {
+            self.part = Some((size.0, size.1, self.settle_foot(ps, screen(area), g)));
+        }
+        let foot = self.foot(area);
+        self.spare = usize::from(foot.takes - foot.least);
+        self.room_in(area)
+    }
+
+    /// [`Nav::list_room`] beside the part as it is.
+    fn room_in(&self, area: Rect) -> Room {
         Room {
-            rows: chrome::room(area).rows() - usize::from(self.foot(area)),
+            rows: chrome::room(area).rows() - usize::from(self.foot(area).takes),
             two: self.list_w(area.width).unwrap_or(area.width) < ONE_LINE_W,
         }
     }
 
-    /// The rows that the part at the bottom takes from the list on a board of `area`: its text between two rules, the
-    /// lower one in the empty row over the key line where there is one. None beside the live side, in a low window, or where
-    /// it would leave the list no room for [`FOOT_AGENTS`] once the line above the list shows. The window's size alone says so,
-    /// so it does not come and go, with that line neither.
-    fn foot(&self, area: Rect) -> u16 {
+    /// The part at the bottom on a board of `area`. None beside the live side.
+    fn foot(&self, area: Rect) -> Foot {
+        match self.part {
+            Some((w, h, foot)) if (w, h) == (area.width, area.bottom()) && self.list_w(w).is_none() => foot,
+            _ => Foot::default(),
+        }
+    }
+
+    /// The part at the bottom for the agents `ps` as they are now: its text between two rules, the lower one in the empty
+    /// row over the key line where there is one. By the window's size alone it has [`FOOT`] rows, or none in a low window
+    /// and where the list would have no room for [`FOOT_AGENTS`]. On rows that the whole list leaves empty it stands in any
+    /// window, as high as the longest text of an agent that waits for you needs. The line above the list comes and goes, so
+    /// its row always counts for the size.
+    fn settle_foot(&self, ps: &[Pane], screen: Rect, g: &Glyphs) -> Foot {
+        let at = chrome::room(under_line(screen, true));
+        let rules = 1 + u16::from(at.keys.y == at.body.bottom());
+        let two = screen.width < ONE_LINE_W;
         let border = if chrome::popup().is_some() { 2 } else { 0 };
-        if self.list_w(area.width).is_some() || area.bottom() + border < FOOT_MIN {
-            return 0;
+        let agents = FOOT_AGENTS * if two { 2 } else { 1 } + 3;
+        let low = screen.height + border < FOOT_MIN || at.body.height < FOOT + rules + agents;
+        let least = if low { 0 } else { FOOT + rules };
+        let (lines, gaps) = heights(&self::rows(ps, "", self.open()), ps, two);
+        let empty = chrome::room(screen).rows().saturating_sub(lines + gaps + usize::from(rules));
+        if empty < usize::from(FOOT) {
+            return Foot {
+                takes: least,
+                least,
+                rules,
+            };
         }
-        let at = chrome::room(under_line(screen(area), true));
-        let takes = FOOT + 1 + u16::from(at.keys.y == at.body.bottom());
-        let each = if area.width < ONE_LINE_W { 2 } else { 1 };
-        // the lines over two parts and the one that says what is below
-        if at.body.height < takes + FOOT_AGENTS * each + 3 {
-            0
-        } else {
-            takes
+        let waits = ps.iter().filter(|p| needs(p)).map(|p| foot_text(p, at.cols(), g).rows());
+        let text = waits.max().unwrap_or(0).max(FOOT.into()).min(empty);
+        let takes = u16::try_from(text).unwrap_or(FOOT) + rules;
+        Foot { takes, least, rules }
+    }
+
+    /// `room`, or what it is once the part at the bottom gave way: the list, as it would be without the rows that the part
+    /// has only as they were empty, no longer fits beside them. They do not come back while the window keeps its size. The
+    /// list hangs from the top, so none of its rows moves. The field of find is there for a moment, so it does not count.
+    fn grow(&mut self, ps: &[Pane], room: Room) -> Room {
+        let whole = Room {
+            rows: room.rows + self.spare,
+            ..room
+        };
+        if self.spare == 0 || self.field || self.rows_in(ps, whole).len() <= room.rows {
+            return room;
         }
+        self.spare = 0;
+        if let Some((.., foot)) = &mut self.part {
+            foot.takes = foot.least;
+        }
+        whole
     }
 
     /// The rows on screen: those the filter keeps, and the open trees in the room of the last
@@ -2324,11 +2388,15 @@ impl Nav {
     }
 
     /// Whether agent `id`'s tree gets a line, open, in the room of the last
-    /// placement: not in a list with no slack (#313).
+    /// placement and what the part at the bottom gives back: not in a list with no slack (#313).
     pub fn shows(&self, ps: &[Pane], id: &str) -> bool {
         let mut trees = self.trees.clone();
         trees.insert(id.to_string());
-        self.rows_for(ps, self.room, &trees)
+        let room = Room {
+            rows: self.room.rows + self.spare,
+            ..self.room
+        };
+        self.rows_for(ps, room, &trees)
             .iter()
             .any(|r| matches!(r, Row::Sub(i, _) | Row::Done(i, ..) | Row::Quiet(i, _) | Row::More(i, _) if ps[*i].id == id))
     }
@@ -2345,10 +2413,9 @@ impl Nav {
     /// [`Nav::rows_in`] with `trees` open.
     fn rows_for(&self, ps: &[Pane], room: Room, trees: &BTreeSet<String>) -> Vec<Row> {
         let base = self::rows(ps, &self.filter, self.open());
-        let two = |i: usize| room.two && ps[i].part != Part::Done;
-        let mut lines = base.len() + base.iter().filter(|r| matches!(r, Row::Agent(i) if two(*i))).count();
+        let two = |i: usize| has_two(&ps[i], room.two);
+        let (mut lines, gaps) = heights(&base, ps, room.two);
         // the empty lines come where the list is wide and all of it still fits
-        let gaps = base.iter().skip(1).filter(|r| matches!(r, Row::Part(_))).count();
         let spaced = !room.two && lines + gaps <= room.rows;
         lines += if spaced { gaps } else { 0 };
         let budget = room.rows.saturating_sub(lines).min(room.rows / 2);
@@ -2483,6 +2550,7 @@ impl Nav {
     /// viewport moves and the cursor does not (D5).
     pub fn settle(&mut self, ps: &[Pane], room: Room) {
         self.seen.observe(ps);
+        let room = self.grow(ps, room);
         self.settle_in(ps, self.fit(room));
     }
 
@@ -2689,6 +2757,7 @@ impl Nav {
             if !self.trees.remove(id) {
                 self.trees.insert(id.clone());
             }
+            let room = self.grow(ps, room);
             self.settle_in(ps, room);
         }
     }
@@ -3214,7 +3283,7 @@ fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, th: 
 
 fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let th = v.th;
-    let space = nav.fit(nav.list_room(area));
+    let space = nav.fit(nav.room_in(area));
     let room = space.rows.max(1);
     let rows = nav.rows_in(v.panes, space);
     let r = nav.find(&rows, v.panes);
@@ -3239,13 +3308,13 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let mut drawn = frame(f, area, v, hints, count);
     let mut body = chrome::with_margin(area, chrome::room(area).body);
     let foot = nav.foot(area);
-    if foot > 0 {
-        body.height -= foot;
+    if foot.takes > 0 {
+        body.height -= foot.takes;
         let text = Rect {
             x: area.x,
             y: body.bottom(),
             width: area.width,
-            height: FOOT + 2,
+            height: foot.takes - foot.rules + 2,
         };
         let p = match r.map(|r| &rows[r]) {
             Some(Row::Agent(i)) => Some(&v.panes[*i]),
@@ -3352,38 +3421,77 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
 
 // ------------------------------------------------ the part at the bottom (#3281)
 
-/// The rows of its text: the agent, then the rest.
+/// The rows that the part at the bottom has of the list's: `takes` now, `least` once it gave way, and in both, unless they
+/// are 0, `rules` for the lines around its text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Foot {
+    takes: u16,
+    least: u16,
+    rules: u16,
+}
+
+/// The least rows of its text: the agent, then the rest.
 const FOOT: u16 = 4;
-/// The least rows a window has for it, its border counted.
+/// The least rows a window has for it, its border counted, where the list leaves none empty.
 const FOOT_MIN: u16 = 20;
-/// The agents that the list keeps room for above it.
+/// The agents that the list keeps room for above it, where it leaves no rows empty.
 const FOOT_AGENTS: u16 = 5;
 
-/// What the selected agent asks, failed with, does or said, in more rows than its row has: a rule, [`FOOT`] rows and
-/// a rule in `at`, the text in the columns of `text`. A question has its choices in the row under it.
+/// The text of the part for one agent, all of it, in lines of the part's width.
+struct FootText {
+    what: String,
+    said: Vec<String>,
+    choices: Vec<String>,
+}
+
+impl FootText {
+    /// The rows it needs, the agent's own first.
+    fn rows(&self) -> usize {
+        1 + self.said.len() + self.choices.len()
+    }
+}
+
+fn foot_text(p: &Pane, w: usize, g: &Glyphs) -> FootText {
+    let (what, words, choices) = foot_words(p, g);
+    let wrap = |t: &str| crate::panel::view::wrap(t, w);
+    FootText {
+        what,
+        said: wrap(&words),
+        choices: choices.map(|c| wrap(&c)).unwrap_or_default(),
+    }
+}
+
+/// `lines` in `room` rows of `w` cells, the last one cut where there are more.
+fn in_rows(mut lines: Vec<String>, room: usize, w: usize, g: &Glyphs) -> Vec<String> {
+    if lines.len() > room {
+        let rest = lines.split_off(room.saturating_sub(1)).join(" ");
+        lines.push(g.trunc(&rest, w));
+    }
+    lines
+}
+
+/// What the selected agent asks, failed with, does or said, in more rows than its row has: a rule, the text and
+/// a rule in `at`, the text in the columns of `text`. A question has its choices in the rows under it, one at least.
 fn foot_part(f: &mut Frame, at: Rect, text: Rect, p: Option<&Pane>, th: &Theme) {
     let g = &th.g;
     let rule = Line::styled(g.plain.horizontal_top.repeat(usize::from(at.width)), Style::new().fg(th.faint));
-    let [top, _, end] = Layout::vertical([Constraint::Length(1), Constraint::Length(FOOT), Constraint::Length(1)]).areas(at);
+    let [top, mid, end] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(at);
     f.render_widget(rule.clone(), top);
     f.render_widget(rule, end);
     let Some(p) = p else { return };
     let w = usize::from(text.width);
-    let (what, words, choices) = foot_words(p, g);
-    let room = usize::from(FOOT) - 1 - usize::from(choices.is_some());
-    let mut said = crate::panel::view::wrap(&words, w);
-    if said.len() > room {
-        let rest = said.split_off(room - 1).join(" ");
-        said.push(g.trunc(&rest, w));
-    }
-    let mut lines = vec![who_line(p, what, w, Style::new().fg(th.meta), th)];
-    lines.extend(said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))));
-    lines.extend(choices.map(|c| Line::styled(g.trunc(&c, w), Style::new().fg(th.value))));
+    let t = foot_text(p, w, g);
+    let room = usize::from(mid.height) - 1;
+    let choices = t.choices.len().min(room.saturating_sub(t.said.len()).max(1));
+    let said = in_rows(t.said, room - choices, w, g);
+    let mut lines = vec![who_line(p, t.what, w, Style::new().fg(th.meta), th)];
+    let rest = said.into_iter().chain(in_rows(t.choices, choices, w, g));
+    lines.extend(rest.map(|l| Line::styled(l, Style::new().fg(th.value))));
     f.render_widget(
         Paragraph::new(lines),
         Rect {
-            y: at.y + 1,
-            height: FOOT,
+            y: mid.y,
+            height: mid.height,
             ..text
         },
     );
@@ -5909,7 +6017,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // #2876: subagent reads that landed fill their panes
         let (landed, unread) = subs.poll(Instant::now());
         if landed && subs.fill(&mut panes) {
-            nav.settle(&panes, nav.list_room(here!()));
+            let room = nav.list_room(&panes, here!(), &th.g);
+            nav.settle(&panes, room);
             dirty = true;
         }
         dirty |= note_hooks(&mut note, &mut reads_told, || unread, Instant::now());
@@ -5974,7 +6083,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 subs.fill(&mut panes);
                 nav.seen.now = crate::data::sessions::now();
-                nav.settle(&panes, nav.list_room(here));
+                let room = nav.list_room(&panes, here, &th.g);
+                nav.settle(&panes, room);
                 // by identity, as the list (D5). One that is gone leaves its place to the next
                 if let Some(id) = on.filter(|id| panes.iter().any(|p| p.id == *id)) {
                     sel = tile_of(&panes, &id);
@@ -6119,7 +6229,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // second and never a hang; a resize to a new size recaptures now
         let resize = matches!(got, Some(Input::Nothing)).then(|| here!());
         if let Some(here) = resize {
-            nav.settle(&panes, nav.list_room(here));
+            let room = nav.list_room(&panes, here, &th.g);
+            nav.settle(&panes, room);
         }
         let t = turn(push.pending(), resize, &mut sized);
         let here = here!();
@@ -6127,7 +6238,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             ask(k, here, &pick, &tiles);
         }
         dirty |= t.redraw;
-        let room = nav.list_room(here);
+        let room = nav.list_room(&panes, here, &th.g);
         let mut tapped = taps.tapped();
         let k = match got {
             Some(Input::Key(k)) => k,
@@ -6277,7 +6388,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         overlay = None;
                     }
                 }
-                EscStep::Field | EscStep::Filter => nav.clear_find(&panes, nav.list_room(here)),
+                EscStep::Field | EscStep::Filter => nav.clear_find(&panes, room),
                 EscStep::Board => break,
             }
             continue;
@@ -6317,7 +6428,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     last_num = None;
                     ask(Kind::Now, here, &pick, &tiles);
                 }
-                Some(fk) => nav.find_act(fk, &panes, nav.list_room(here)),
+                Some(fk) => nav.find_act(fk, &panes, room),
                 None => {}
             }
             continue;
@@ -6334,7 +6445,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             continue;
         }
         let g = grid(here, panes.len());
-        let room = nav.list_room(here);
+        let room = nav.list_room(&panes, here, &th.g);
         // the agent the act keys work on; `None` when a filter keeps none
         let p = if list { nav.pane(&panes) } else { Some(&panes[sel]) };
         let id = p.map(|p| p.id.clone()).unwrap_or_default();
@@ -6362,7 +6473,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 nav.live = !nav.live;
                 // no screen from before it was hidden shows as live
                 seen.clear();
-                nav.settle(&panes, nav.list_room(here));
+                let room = nav.list_room(&panes, here, &th.g);
+                nav.settle(&panes, room);
             }
             (Act::Layout, _) => {
                 // the selection crosses over by identity
