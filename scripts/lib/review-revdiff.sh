@@ -325,7 +325,7 @@ review_loop() {
     }
 
     local rc n some key choice to msg note got hrc errf="${store%/*}/revdiff.err"
-    local HID_N HID_ALL UNSAVED="" cut="" int="" rd h hist="${store%/*}/history/$$"
+    local HID_N HID_ALL UNSAVED="" cut="" rd h hist="${store%/*}/history/$$"
     local -A HID_AT
     name_history "$store"
     local -a args rdx COLOURS
@@ -343,6 +343,8 @@ review_loop() {
         [ -s "$store" ] || drop_store "$store"
         exit 124                  # no review opened, the reason in revdiff.err
     fi
+    on_cut() { trap '' HUP TERM; cut=1; : > "$store.cut"; }
+    is_cut() { [ -n "$cut" ] || [ ! -t 0 ]; }
     revdiff_colours
     while :; do
         "$COCKPIT_TUI_BIN" border Review "${REVIEW_FACT:-$(folder_title "$dir")}" || :   # revdiff can't
@@ -383,21 +385,25 @@ review_loop() {
             # revdiff and no shell that dies before it. The kernel can send HUP twice: the first
             # one is enough for each, and a second one would end revdiff while it writes, since it
             # then has back the action it was started with, and the commands that take the file in.
-            trap 'trap "" HUP TERM; cut=1; : > "$store.cut"' HUP TERM
-            # Ctrl-C in a command of an editor opened from revdiff reaches this script too, and is
-            # not for it: wait goes on. A command and no "", which that editor would inherit.
-            trap 'int=1' INT
-            (trap '' HUP; cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
+            trap on_cut HUP TERM
+            # Ctrl-C in a command of an editor opened from revdiff reaches this script too, and is not
+            # for it. It is ignored here and not in that editor, and has no trap, as one can end wait early.
+            trap '' INT
+            (trap - INT; trap '' HUP; cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
                 exec env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf") <&0 & rd=$!
-            while int="" && wait "$rd"; rc=$?; [ -n "$int" ] && [ -z "$cut" ]; do :; done
+            wait "$rd"; rc=$?
             for ((i = 0; i < 100; i++)); do
-                [ -n "$cut" ] && [ -n "$(jobs -rp)" ] || break
+                [ -n "$cut" ] && kill -0 "$rd" 2>/dev/null || break
                 sleep 0.1
             done
             if [ -n "$cut" ]; then
-                [ -z "$(jobs -rp)" ] || { rm -f -- "$store.cut"; exit 0; }
-                wait "$rd"; rc=$?
+                ! kill -0 "$rd" 2>/dev/null || { rm -f -- "$store.cut"; exit 0; }
+                # A signal as revdiff ends can lose its status in bash, so only its files count now.
+                rc=0; [ ! -s "$store.rdout" ] || rc=10
             fi
+            # Until its comments are in the store a signal must not end a command that takes them in.
+            # is_cut then sees a terminal that went meanwhile.
+            trap '' HUP TERM
             if [ "$rc" -eq 0 ] && h=$(find "$hist" -type f -name '*.md' 2>/dev/null) && [ -n "$h" ]; then
                 history_comments "$h" > "$store.rdout" && rc=10
             fi
@@ -406,13 +412,14 @@ review_loop() {
                 10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then
                         # Its history goes when its comments are in the store, or in a file that
                         # the client was told of: after a cut there is no client to tell.
-                        { ingest_revdiff "$dir" "$store" "$store.rdout" "$rev" || [ -z "$cut" ]; } &&
+                        { ingest_revdiff "$dir" "$store" "$store.rdout" "$rev" || ! is_cut; } &&
                             rm -rf -- "$hist" && rmdir -- "${hist%/*}" 2>/dev/null
                     fi ;;
                 # revdiff exits 0 and writes no -o both when every kept comment it
                 # loaded was deleted and on Q, so ask which: y deletes, n keeps
                 # them. Untouched ones come back with 10. None shown: nothing to ask.
-                0)  [ -z "$cut" ] || break
+                0)  ! is_cut || break
+                    trap on_cut HUP TERM
                     n=0; [ -s "$store" ] && n=$(($(grep -c '^## ' -- "$store") - HID_N))
                     if [ "$n" -gt 0 ]; then
                         some=$(some_comments "$n")
@@ -436,7 +443,7 @@ review_loop() {
             esac
             rm -f -- "$errf"
             rm -f -- "$store.rdout" "$store.rdin"
-            [ -z "$cut" ] || break
+            ! is_cut || break
             trap - HUP TERM INT
         fi
         if [ -n "$note" ]; then :

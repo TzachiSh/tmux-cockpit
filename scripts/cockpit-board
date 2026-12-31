@@ -149,12 +149,12 @@ release() {
 # behind this one only when this one ends, and bash runs a trap only after its command in the foreground,
 # but at once while it waits for one in the background (#3370). So not for a restart or a restore, which
 # must go on. In ( ) with exec, as a plain & would start it with INT and QUIT ignored.
+# Ctrl-C there is not for the board. It is ignored and has no trap: a signal with one can end bash's wait
+# early, and one that lands as the command ends can leave bash waiting for it without end.
 in_reach() {
-    local int='' pid
-    # Ctrl-C there is not for the board: wait goes on.
-    trap 'int=1' INT
-    (exec "$@") <&0 & pid=$!
-    while int='' && wait "$pid"; [ -n "$int" ]; do :; done
+    trap '' INT
+    (trap - INT; exec "$@") <&0 &
+    wait "$!"
     cleanup_traps board_rm
 }
 
