@@ -411,6 +411,16 @@ impl Popup {
         (lines, at)
     }
 
+    /// Whether [`Popup::risk_lines`] has more to say than that no risk is given.
+    fn says_risk(&self) -> bool {
+        let q = &self.ask.questions[self.step];
+        let says = |text: &str| {
+            let (text, t) = tags::option_tags(text);
+            t.risk.is_some() || t.undo.is_some() || t.rec.is_some() || unread(&text)
+        };
+        tags::question_action(&q.text).1.is_some() || q.options.iter().any(|o| says(&o.description))
+    }
+
     /// What the agent says of the risk of each answer of the question on screen.
     fn risk_lines(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
         let q = &self.ask.questions[self.step];
@@ -528,7 +538,7 @@ impl Popup {
             ("?", "keys"),
             ("esc", "back"),
         ];
-        hints.retain(|h| n > 1 || h.0 != sides);
+        hints.retain(|h| (n > 1 || h.0 != sides) && (h.0 != "i" || self.risks.is_some() || self.says_risk()));
         // the arrows go before `i`, which only this line and the help name
         for arrow in [updown, sides] {
             if !chrome::hints_fit(&hints, b.inner.width.into()) {

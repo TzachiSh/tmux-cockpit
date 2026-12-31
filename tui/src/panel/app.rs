@@ -3884,7 +3884,7 @@ impl App {
                 now = if self.tablet { "on" } else { "off" }.into();
                 ("Big buttons for touch", "Until this panel closes.".into())
             }
-            Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
+            Do::Settings => ("Settings…", "Opens over this panel, which stays as it is.".into()),
             Do::Saved => {
                 now = self.counts.as_ref().map(counted).unwrap_or_default();
                 (

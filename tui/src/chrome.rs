@@ -296,6 +296,11 @@ pub fn named() -> bool {
     std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
 }
 
+/// Whether a border around this program says the view's name, a popup's or the panel's.
+fn bordered() -> bool {
+    popup().is_some() || named()
+}
+
 /// Between a view's name and its fact.
 const FACT_GAP: &str = "  ";
 
@@ -655,7 +660,7 @@ pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)]
         count = format!("{}-{last} of {total}", top + 1);
     }
     let shell = Shell {
-        title: Some(("Keys", Fact::NONE)),
+        title: (!named()).then_some(("Keys", Fact::NONE)),
         hints,
         count,
     };
@@ -684,7 +689,7 @@ pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)]
 /// Where [`help`] draws its rows.
 pub fn help_text(area: Rect) -> Rect {
     Rect {
-        y: area.y + u16::from(popup().is_none()),
+        y: area.y + u16::from(!bordered()),
         height: help_room(area) as u16,
         ..room(area).body
     }
@@ -692,7 +697,7 @@ pub fn help_text(area: Rect) -> Rect {
 
 /// The rows of [`help`]: all but the name's and the key line, however high the window is.
 pub fn help_room(area: Rect) -> usize {
-    usize::from(area.height).saturating_sub(1 + usize::from(popup().is_none()))
+    usize::from(area.height).saturating_sub(1 + usize::from(!bordered()))
 }
 
 /// The first `rows` lines of `text`, each cut to `w` columns by
