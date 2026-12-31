@@ -35,7 +35,31 @@ head_state() {                # <dir>
 # The scratch beside a store, by name: the dir may also hold a queued delivery.
 drop_scratch() {
     [ -n "${1:-}" ] || return 0
-    rm -rf -- "$1.rdin" "$1.rdout" "${1%/*}/history"
+    rm -f -- "$1.rdin" "$1.rdout"
+}
+
+# The comments in the history file that revdiff writes when a signal ends it, which it never does
+# with its -o file (#3367): the part between two headings, in the form of that file. Its end is
+# sure, as revdiff indents a line of a comment that starts with "## ". 1 with any other form.
+history_comments() {          # <file>
+    LC_ALL=C awk '
+        !on { if ($0 == "## Annotations") on = NR; next }
+        NR == on + 1 { if ($0 != "") { bad = 1; exit } next }
+        $0 == "## Diff" { if (l[n] != "" || l[n-1] != "---" || l[n-2] != "") bad = 1; n -= 3; exit }
+        { l[++n] = $0 }
+        END { if (bad || n < 2 || l[1] !~ /^## /) exit 1
+              for (i = 1; i <= n; i++) print l[i] }' "$1"
+}
+
+# A history file that is there when a review opens is from one that ended before its comments
+# could be taken in. It is not read: it goes under a name that nothing deletes, and is named.
+name_history() {              # <store>
+    local f
+    while IFS= read -r -d '' f; do
+        keep_answer "$f" "$1" "a review ended early"
+    done < <(find "${1%/*}/history" -type f -name '*.md' -print0 2>/dev/null)
+    find "${1%/*}/history" -depth -type d -empty -delete 2>/dev/null
+    return 0
 }
 
 drop_store() {
@@ -229,6 +253,12 @@ review_loop() {
             exit 124
         fi
     }
+    # The round of a review that was just cut off takes its comments in (below): a wait of 12 s at
+    # most, longer than that takes, and a mark still there then is one whose script was killed.
+    local i
+    [ ! -e "$store.cut" ] || echo "Waiting for the review that was cut off to save its comments, 12 s at most."
+    for ((i = 0; i < 120; i++)); do [ -e "$store.cut" ] || break; sleep 0.1; done
+    rm -f -- "$store.cut"
     check_drivers
 
     # The base chosen with b, kept beside the store so a resumed review keeps it.
@@ -271,6 +301,7 @@ review_loop() {
     fi
     if [ -z "$tdo" ] && [ ! -s "$store" ]; then
         say_to "$REVIEW_CLIENT" "cockpit: no uncommitted changes in $dir"
+        name_history "$store"
         drop_store "$store"
         exit 0
     fi
@@ -280,6 +311,7 @@ review_loop() {
 
     # The diff again, before another look at it. One that cannot be read is no diff without changes.
     read_again() {
+        UNSAVED=""
         if ! tdo=$(tree_diff "$dir" --numstat); then
             tdo=unread; say_to "$REVIEW_CLIENT" "cockpit: could not read the diff against $label"
         elif [ -z "$tdo" ]; then
@@ -288,8 +320,9 @@ review_loop() {
     }
 
     local rc n some key choice to msg note got hrc errf="${store%/*}/revdiff.err"
-    local HID_N HID_ALL UNSAVED
+    local HID_N HID_ALL UNSAVED="" cut="" int="" rd h hist="${store%/*}/history/$$"
     local -A HID_AT
+    name_history "$store"
     local -a args rdx COLOURS
     # revdiff starts git by name: scripts/revdiff-git/git goes first on its PATH and runs each
     # through git.sh's git(), on the git found here, before PATH changes (#2887). A git() that
@@ -307,7 +340,7 @@ review_loop() {
     revdiff_colours
     while :; do
         "$COCKPIT_TUI_BIN" border Review "${REVIEW_FACT:-$(folder_title "$dir")}" || :   # revdiff can't
-        note="" HID_N=0 UNSAVED=""
+        note="" HID_N=0
         if [ -z "$tdo" ] && [ -s "$store" ]; then
             note="There are no changes now."      # nothing for revdiff to show the comments on (#3363)
         else
@@ -332,23 +365,49 @@ review_loop() {
             [ -z "$why" ] || say_to "$REVIEW_CLIENT" "cockpit: $why"
             # The default view is the uncommitted one; any other base is a ref.
             args=(${rdx[@]+"${rdx[@]}"} --exit-code-on-annotations -o "$store.rdout"
-                  --history-dir "${store%/*}/history")
+                  --history-dir "$hist")
             got=0
             write_preload "$store" "$store.rdin" && { got=1; args+=(--annotations "$store.rdin"); }
             [ "$mode" = uncommitted ] || args+=("$rev")
             rm -f -- "$store.rdout"
-            (cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
-                env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf")
-            rc=$?
+            # When the popup goes, a signal ends revdiff and this script. revdiff then writes its
+            # comments to its history only, so this script stays until it has, 10 s at most, and
+            # takes them in as an answer (#3367). A file that comes later is named at the next open.
+            # In the background, as a trap waits for a command in the foreground. exec: $rd is
+            # revdiff and no shell that dies before it. The kernel can send HUP twice: the first
+            # one is enough for each, and a second one would end revdiff while it writes, since it
+            # then has back the action it was started with, and the commands that take the file in.
+            trap 'trap "" HUP TERM; cut=1; : > "$store.cut"' HUP TERM
+            # Ctrl-C in a command of an editor opened from revdiff reaches this script too, and is
+            # not for it: wait goes on. A command and no "", which that editor would inherit.
+            trap 'int=1' INT
+            (trap '' HUP; cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
+                exec env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf") <&0 & rd=$!
+            while int="" && wait "$rd"; rc=$?; [ -n "$int" ] && [ -z "$cut" ]; do :; done
+            for ((i = 0; i < 100; i++)); do
+                [ -n "$cut" ] && [ -n "$(jobs -rp)" ] || break
+                sleep 0.1
+            done
+            if [ -n "$cut" ]; then
+                [ -z "$(jobs -rp)" ] || { rm -f -- "$store.cut"; exit 0; }
+                wait "$rd"; rc=$?
+            fi
+            if [ "$rc" -eq 0 ] && h=$(find "$hist" -type f -name '*.md' 2>/dev/null) && [ -n "$h" ]; then
+                history_comments "$h" > "$store.rdout" && rc=10
+            fi
             hidden_comments "$store" "$errf" "$got"
             case "$rc" in
                 10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then
-                        ingest_revdiff "$dir" "$store" "$store.rdout" "$rev"
+                        # Its history goes when its comments are in the store, or in a file that
+                        # the client was told of: after a cut there is no client to tell.
+                        { ingest_revdiff "$dir" "$store" "$store.rdout" "$rev" || [ -z "$cut" ]; } &&
+                            rm -rf -- "$hist" && rmdir -- "${hist%/*}" 2>/dev/null
                     fi ;;
                 # revdiff exits 0 and writes no -o both when every kept comment it
                 # loaded was deleted and on Q, so ask which: y deletes, n keeps
                 # them. Untouched ones come back with 10. None shown: nothing to ask.
-                0)  n=0; [ -s "$store" ] && n=$(($(grep -c '^## ' -- "$store") - HID_N))
+                0)  [ -z "$cut" ] || break
+                    n=0; [ -s "$store" ] && n=$(($(grep -c '^## ' -- "$store") - HID_N))
                     if [ "$n" -gt 0 ]; then
                         some=$(some_comments "$n")
                         choice=$(ask_key "No comments came back" name "" \
@@ -363,10 +422,12 @@ review_loop() {
                         say_to "$REVIEW_CLIENT" "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)"
                     printf 'revdiff exited %s\n' "$rc" >&2; cat -- "$errf" >&2 2>/dev/null
                     keep_answer "$store.rdout" "$store" "revdiff exited $rc"
-                    drop_scratch "$store"; exit 126 ;;
+                    rm -f -- "$store.cut"; drop_scratch "$store"; exit 126 ;;
             esac
             rm -f -- "$errf"
             rm -f -- "$store.rdout" "$store.rdin"
+            [ -z "$cut" ] || break
+            trap - HUP TERM INT
         fi
         if [ -n "$note" ]; then :
         elif [ "$HID_N" -gt 0 ] && [ -n "$HID_ALL" ]; then
@@ -376,7 +437,7 @@ review_loop() {
         elif [ "$HID_N" -gt 0 ]; then
             note="$HID_N of them weren't shown: their places have no changes now."
         fi
-        [ -z "$UNSAVED" ] || note="What you wrote now isn't in the list. It is in ${UNSAVED##*/}, in the review's folder."
+        [ -z "$UNSAVED" ] || note="Some of what you wrote isn't in the list. It is in ${UNSAVED##*/}, in the review's folder."
 
         while :; do
             n=0; [ -s "$store" ] && n=$(grep -c '^## ' -- "$store")
@@ -434,4 +495,7 @@ review_loop() {
             esac
         done
     done
+    # The review was cut off: no client to ask, so as leave.
+    rm -f -- "$errf"; drop_scratch "$store"; rm -f -- "$store.cut"
+    exit 0
 }

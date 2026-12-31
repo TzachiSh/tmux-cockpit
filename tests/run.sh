@@ -2401,6 +2401,35 @@ until_file "$KCS/delivered.md" '*is now so*B quoted*on a file with no changes*' 
     ok "a delivery hands over both, the one that was not shown with its quote" ||
     bad "a delivery hands over both, the one that was not shown with its quote" "both in the pane and in delivered.md" \
         "$("$TMUX_REAL" -L "$KC" capture-pane -p -t "$KCP"; cat "$KCS/delivered.md" 2>/dev/null)"
+# #3367: the review's pane goes while revdiff runs. A stand-in that, as revdiff does, then writes
+# its comments to its history only, and some time after the signal. The user deleted one before.
+cat > "$KCT/b/revdiff" <<'CUTRD'
+#!/usr/bin/env -S python3 -I
+# python and no shell, which cannot catch a signal that it was started with ignored, as revdiff can
+import os, signal, sys, time
+def end(*_):
+    time.sleep(1)
+    h = sys.argv[sys.argv.index("--history-dir") + 1] + "/r"
+    os.makedirs(h)
+    open(h + "/1.md", "w").write("# Review: now\npath: r\n\n## Annotations\n\n## b.txt:3 (+)\ntyped\n\n---\n\n"
+                                 " ## Diff\n\n---\n\n## Diff\n\n+D4\n")
+    os._exit(0)
+signal.signal(signal.SIGHUP, end); signal.signal(signal.SIGTERM, end)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+open(os.environ["FAKE_RD_DIR"] + "/up", "w").close()
+time.sleep(120)
+CUTRD
+printf 'a\nB2\nD4\n' > "$KCT/r/b.txt"; mkdir -p "$KCS"
+printf '## b.txt:2 (+)\n> B2\nthe user deletes it\n\n' > "$KCS/comments.md"
+KCW=$("$TMUX_REAL" -L "$KC" new-window -d -t t: -P -F '#{pane_id}' 'exec bash'); pane_runs "$KC" "$KCW" bash bash
+"$TMUX_REAL" -L "$KC" send-keys -t "$KCW" "PATH=$(printf '%q' "$KCT/b"):\$PATH FAKE_RD_DIR=$(printf '%q' "$KCT/w") \
+XDG_STATE_HOME=$(printf '%q' "$KCT/s") '$DIR/scripts/tmux-review' -p $KCP -c kcc" Enter
+until_out 0 sh -c 'test -e "$1"; echo $?' sh "$KCT/w/up"
+"$TMUX_REAL" -L "$KC" send-keys -t "$KCW" C-c; sleep 0.5    # as in an editor opened from revdiff
+"$TMUX_REAL" -L "$KC" kill-pane -t "$KCW"
+until_file "$KCS/comments.md" '*typed*'
+is "a review whose terminal closes keeps what was typed in it, and what the user deleted in it goes" \
+    '## b.txt:3 (+)|> D4|typed||---|| ## Diff||' "$(tr '\n' '|' < "$KCS/comments.md")"
 "$TMUX_REAL" -L "$KC" kill-server >/dev/null 2>&1; rm -rf "$KCT"; unset -f kc_again
 fi
 

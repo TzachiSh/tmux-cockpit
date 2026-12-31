@@ -162,6 +162,18 @@ comment that did not come back, deleted ones too, and the question says so. When
 the review cannot read what revdiff wrote, or cannot save it, that file stays as
 `comments.md.unsaved.<n>` in the review's folder, and a message names its path.
 
+A review can also be cut off: the terminal closes, ssh drops, the client detaches or
+tmux ends (#3367). revdiff then writes your comments to a history file, and the review
+stays until it has, for 10 s at most, and takes them in as after `q`. So the next
+review shows them, and what you deleted in the round that was cut stays deleted, unless
+you deleted all of them. A history file that could not be taken in is kept as an unsaved
+file, and the next review says
+`cockpit: a review ended early. What you wrote is in <path>`. Two things are lost: a comment
+you had not ended with `Enter`, and that round's comments when revdiff itself is killed
+with `kill -9` or the machine goes down. A cut at one of the questions changes nothing.
+An agent's `--request` whose popup is cut exits 0 with nothing on stdout, and your comments
+stay for the next review.
+
 Each comment is stored with the line it points at quoted: the quote it already
 had for that anchor, else the line as the tree has it now (for a `-` line, as the
 base has it). The quote, not the line number, is what the agent finds the spot
@@ -421,10 +433,10 @@ What this deliberately does **not** do, and why:
   where `<server>` is the path of the tmux server's socket, as two servers can have a pane of one
   number,
   created `0700`, holding `comments.md`, the base `b` chose
-  (`comments.md.base`), revdiff's history, the batches already delivered
+  (`comments.md.base`), revdiff's history while a review runs, the batches already delivered
   (`delivered.md`). It exists so a dropped SSH client,
   which tears down a client-owned popup, cannot take a twenty-comment review
-  with it: `prefix + r` on the same pane resumes it, comments and all.
+  with it: `prefix + r` on the same pane resumes it, with every comment you ended with `Enter`.
   It lives until `a` approves the review or you discard it with `x`. `x` drops
   the comments, and the directory goes with them unless an earlier batch's
   `delivered.md` is in it. A delivered batch leaves `delivered.md` standing, and a
