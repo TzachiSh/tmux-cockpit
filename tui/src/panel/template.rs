@@ -525,7 +525,9 @@ mod tests {
 
     fn open(a: &mut App) {
         a.view = View::Compose;
-        press(a, Do::Saved);
+        // the first row of More
+        press(a, Do::More);
+        a.key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(a.view, View::Saved);
     }
 

@@ -24,7 +24,10 @@ file and the answer to a private temp file for the paste.
   sentence everything of yours that goes out: your words, the talk so far, the parts of the pane, and the files by name. The title says what you write: a prompt on a Claude
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind. After it comes
   the pane's name, and on a pane without Claude the program it runs.
-  `⇥` goes to "More", which has the rest:
+  `⇥` goes to "More", which has the rest. Your words stay in the box while you look:
+  - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote before.
+  - "Ask about this screen" is Explain. It and "Saved prompts" are not there on words that "Edit it here" made
+    from an answer, as `esc` goes back to that answer.
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
   - "What to write" lists the kinds: a prompt, a shell command and a message for a person.
     Where Claude picks the kind, that is the first in the list. The one you pick holds until its
@@ -52,14 +55,8 @@ file and the answer to a private temp file for the paste.
   arrow with it moves nothing, and a note says so. Over a slow link, keys you typed fast can come like
   that too: wait a second and try again. A paste of only a `⇥` and a line end that arrives in two
   parts looks like your own `⇥` and `Enter`, and still presses.
-- Under the buttons are the rows to start from. `⇥` goes on to them, `↑` `↓` move between them, and
-  `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
-  buttons beside the others.
-  - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
-    before. The row says how many of each there are, once they are counted.
-  - "Ask about this screen" is Explain.
-  - "Back to the answer" comes first, once you left an answer. It opens that conversation again, with the
-    words you left in its box, and says what you asked. The panel keeps the newest one, also after "Put in pane".
+- "Last answer" stands beside "More" once you left an answer. It opens that conversation again, with the
+  words you left in its box, and calls nothing. The panel keeps the newest one, also after "Put in pane".
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `⇥` reaches both words after the last button, and
@@ -68,8 +65,7 @@ file and the answer to a private temp file for the paste.
   - The lines are the text a call would send, wrapped, with its secrets hidden. Empty lines and Claude Code's own input
     box are left out. A pane with no text has no row.
   - A click on a word leaves the keys in the text box, or on the button or the answer that was lit.
-  - The box and the buttons keep their place in a low window. The rows to start from give theirs to the open lines, and
-    where not even the row fits it is left out.
+  - The box and the buttons keep their place in a low window. Where not even the row fits it is left out.
   - In tablet mode no button loses its box to the lines. Where both do not fit, the lines open on a screen of their own,
     with one box under them that goes back. So do `Enter` and `esc`, and a letter or a paste goes on in the text box.
     Nothing there sends or pays. Where the row has no room, a small "last lines" at the bottom opens them.
@@ -141,7 +137,7 @@ file and the answer to a private temp file for the paste.
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
 - `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc`
-  on an answer goes to the box, and "Back to the answer" there opens it again.
+  on an answer goes to the box, and "Last answer" there opens it again.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and `?` names where to:
   the box, the answer. In the box the panel opened on it closes the panel and keeps your words.
@@ -271,7 +267,7 @@ writes as well. In a box it marks letters, and `⌫` or `Del` then deletes them.
 
 ## Saved prompts
 
-"Saved prompts" under the box opens one list. "Templates" has the [prompts with
+"Saved prompts" in More opens one list. "Templates" has the [prompts with
 places](#templates) you saved, those of this project first, each part by name. "Earlier prompts" has
 [what the panel wrote](#earlier-prompts) here and in your other projects, this project's first, the
 newest on top. The words in the box stay while you look.
@@ -651,7 +647,7 @@ is.
   through symlinks: if it now holds a character the text cannot carry, the ref
   stays out of the basket and a warning says why (#1886). esc there is back at
   the answer with its thread kept (D3); a write or a spelling fix from there is a run of its
-  own, and the box has "Back to the answer" after it. An Explain's
+  own, and the box has "Last answer" after it. An Explain's
   answer has the same (#1571): its template is the question, then the answer's first
   paragraph, and it puts nothing in the basket. Nothing is pasted or sent.
 - **The prompt** is `ask-code.txt`, overridden like the others.
@@ -1474,7 +1470,7 @@ pane brings it back, for a day.
   the way back, `cockpit: words and text kept · prefix f on api:0`, and the panel that opens again names it too:
   `back where you left it: words and text`. The names are `typed line` (of a one-line box, also after `esc` left it) or `typed lines`, `words` (of the box),
   `text`, `steps`, `earlier text` (the one a "Write it again" asks about), `conversation`, `last answer` (the one
-  "Back to the answer" opens), `reusable text`, and
+  "Last answer" opens), `reusable text`, and
   `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
