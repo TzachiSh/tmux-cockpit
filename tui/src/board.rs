@@ -585,7 +585,9 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
     } else if v.list.is_some_and(|n| n.live) && p.is_some() {
         ks.extend(chrome::pairs(&[(v.th.g.key_tab, "message"), ("esc", "close")]));
     } else if v.list.is_some() {
-        ks.extend(chrome::pairs(&[("?", "signs and keys"), ("esc", "close")]));
+        // short beside an answer, so that both fit 44 columns
+        let help = if p.is_some_and(needs) { "keys" } else { "signs and keys" };
+        ks.extend(chrome::pairs(&[("?", help), ("esc", "close")]));
     }
     // a kept filter: esc clears it before it closes anything (7.1)
     if v.list.is_some_and(|n| n.filtering()) {
