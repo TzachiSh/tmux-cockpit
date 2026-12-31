@@ -70,6 +70,11 @@ pub(super) fn split(area: Rect, live: bool) -> (Rect, Option<Rect>) {
     (Rect { width, ..area }, Some(side))
 }
 
+/// The columns the box goes out of `at` at the left.
+fn margin(at: Rect) -> u16 {
+    u16::from(at.width >= 46)
+}
+
 /// The rows of the screen that a box under it leaves.
 const SCREEN: u16 = 3;
 
@@ -82,16 +87,18 @@ fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
         room if room < 3 && !writes => 0,
         room => rows.min(room.max(3)).min(under),
     };
+    // an empty row over the box, where the screen has rows to give
+    let air = u16::from(rows > 0 && under - rows >= GAP_FROM);
     let text = Rect {
         y: at.y + over,
-        height: under - rows,
+        height: under - rows - air,
         ..at
     };
     // its border stands in the margin, where that has two columns
-    let out = u16::from(at.width >= 46);
+    let out = margin(at);
     let below = Rect {
         x: at.x.saturating_sub(out),
-        y: text.bottom(),
+        y: text.bottom() + air,
         width: at.width + out,
         height: rows,
     };
@@ -199,13 +206,13 @@ impl Nav {
     /// Where the parts of the agent's screen stand on a board of `area`.
     fn live_parts(&self, ps: &[Pane], area: Rect, th: &Theme) -> Option<(Rect, Rect, Rect)> {
         let at = self.live_at(ps, area)?;
-        let rows = self.msg.rows(at.width, self.watched(ps), th);
+        let rows = self.msg.rows(at.width + margin(at), self.watched(ps), th);
         Some(parts(at, rows, self.msg.writes().is_some()))
     }
 
-    /// How wide the text of the screen is on a board of `area`, or 0.
-    pub(super) fn live_width(&self, ps: &[Pane], area: Rect) -> u16 {
-        self.live_at(ps, area).map_or(0, |at| at.width)
+    /// How wide the box is on a board of `area`, or 0.
+    pub(super) fn box_width(&self, ps: &[Pane], area: Rect) -> u16 {
+        self.live_at(ps, area).map_or(0, |at| at.width + margin(at))
     }
 
     /// The screen that a board of `area` shows, none while it is hidden or has no room, or with no agent selected.

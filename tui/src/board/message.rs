@@ -16,6 +16,8 @@ use ratatui::widgets::{Block, Paragraph};
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
+/// The columns that the border and the margins take. The words stand under the agent's name.
+const AROUND: u16 = 5;
 /// The most rows of words, those the box says under them counted.
 const WORDS: usize = 4;
 /// A sender that said nothing for so long has ended.
@@ -336,7 +338,7 @@ impl Message {
     /// A key while a person writes to the agent `p`, none when it is gone, in a box `w` columns wide.
     pub fn key(&mut self, k: KeyEvent, p: Option<&Pane>, w: u16) -> Did {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let w = usize::from(w.saturating_sub(4));
+        let w = usize::from(w.saturating_sub(AROUND));
         self.begins(p);
         match k.code {
             KeyCode::F(1) => return Did::Pass,
@@ -395,7 +397,7 @@ impl Message {
 
     /// The rows the box asks for, `w` columns wide, over the agent `p`.
     pub fn rows(&self, w: u16, p: Option<&Pane>, th: &Theme) -> u16 {
-        self.lines(usize::from(w.saturating_sub(4)), p, th).len() as u16 + 2
+        self.lines(usize::from(w.saturating_sub(AROUND)), p, th).len() as u16 + 2
     }
 
     fn says(&self, p: Option<&Pane>) -> (&str, bool) {
@@ -446,8 +448,8 @@ impl Message {
         let inner = block.inner(at);
         f.render_widget(block, at);
         let text = Rect {
-            x: inner.x + 1,
-            width: inner.width.saturating_sub(2),
+            x: inner.x + 2,
+            width: inner.width.saturating_sub(AROUND - 2),
             ..inner
         };
         f.render_widget(Paragraph::new(self.lines(usize::from(text.width), p, th)), text);

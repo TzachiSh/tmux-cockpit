@@ -5533,7 +5533,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
         // the box has the keys: every letter is text
         if nav.msg.writes().is_some() {
-            let w = nav.live_width(&panes, here);
+            let w = nav.box_width(&panes, here);
             let p = nav.watched(&panes).cloned();
             match nav.msg.key(k, p.as_ref(), w) {
                 message::Did::Pass if !too_small(here) => help = Some(0),
