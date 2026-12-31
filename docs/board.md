@@ -800,7 +800,7 @@ answer, and where such an answer is below the last row, that row says so, as `�
 it, under a line that says that the agent wrote this and nothing checks it. An action tag at the
 end of the question gives a line there too, `The agent says this is: merge PR <n>`, `clean up
 lane <branch>` or `continue the queue`. When the answers' quantities compare, each has a bar
-line, as `size ███▊ 3mb`, and a qty that does not compare has the line without a bar. A tag that is not
+line, as `size ███▊ 3mb`, and a qty that does not compare has the line without a bar, or `3 files` with no unit. A tag that is not
 well formed, an action tag included, stays in the text.
 
 | key | does |
@@ -808,7 +808,7 @@ well formed, an action tag included, stays in the text.
 | `Enter` | open the pane and close the board, as `Enter` on its row does |
 | `↑` `↓` `j` `k` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
 | `←` `→` `⇥` `⇧⇥` | the previous / next question |
-| `i` | the risks of the answers, and back |
+| `i` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
 | `esc` `q` | back to the answers, or to the board |
 | `?` | the keys |
 

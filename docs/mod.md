@@ -32,9 +32,8 @@ hooks keep every other state change.
 Settings `Stop` does not fire on an interrupted turn, so before the mod the
 pane stayed `running` until the next prompt. The mod never sends `turn.end`
 with outcome `answer`: a normal turn still ends through `Stop`, which knows
-about background work (the #310 and #1561 hold). `input.ended` writes no `done`
-and leaves `@cockpit_subs`, `@cockpit_bg` and `@cockpit_bg_ids` alone, so that hold stays
-`Stop`'s.
+about background work. `input.ended` writes no `done`
+and leaves `@cockpit_subs` and `@cockpit_behind` alone: those are `Stop`'s.
 
 Each line is one agent-event object, `schema_version` 2, with `agent` `claude`,
 the pane from `TMUX_PANE`, the session id with its dashes taken out, and the
@@ -70,11 +69,11 @@ Known limits (#1332):
   nothing waits for them, and the settings hooks write outside the mod's queue,
   so a late second try could write over a newer state.
 - While the lead waits on its own prompt, a teammate's prompt forwarded to the
-  same pane shares its ▲, and Esc on the lead's prompt clears both (the
+  same pane shares its `!`, and Esc on the lead's prompt clears both (the
   two-asks limit of #1403).
 - Not verified: if Claude Code ran a `PermissionRequest` in the lead's process
   for a forwarded teammate request with no `agent_id`, its key would read as the
-  lead's, and the lead's turn end would clear that teammate's ▲.
+  lead's, and the lead's turn end would clear that teammate's `!`.
 
 What the tests do not cover: the `.catch(() => {})` around the end's push.
 The test kit skips a hook that rejects, so no test can pin that catch. The
