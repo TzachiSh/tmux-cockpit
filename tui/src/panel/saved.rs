@@ -426,7 +426,9 @@ mod tests {
             a.lit = a.buttons(&a.view).iter().position(|b| b.act == act).unwrap();
             a.key(KeyEvent::from(KeyCode::Enter));
         };
-        press(&mut a, Do::Saved);
+        // the first row of More
+        press(&mut a, Do::More);
+        a.key(KeyEvent::from(KeyCode::Enter));
         let there = || (new.exists(), old.exists());
         press(&mut a, Do::Delete);
         assert!(matches!(a.view, View::Delete { .. }) && a.lit == 0, "{:?}", a.view);

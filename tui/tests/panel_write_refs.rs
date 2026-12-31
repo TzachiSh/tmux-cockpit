@@ -72,10 +72,12 @@ fn a_ref_under_a_denied_folder_is_noted_not_read() {
     std::fs::write(d.0.join("repo/x/.env/key"), "K=v\n").unwrap();
     let mut a = compose(&d, false);
     a.basket = vec![r(&d, "repo/x/.env/key", None)];
-    // More's third row, "Read the project files first", then back to the box
+    // More's fifth row, "Read the project files first", then back to the box
     let keys = [
         KeyCode::Tab,
         KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Down,
         KeyCode::Down,
         KeyCode::Down,
         KeyCode::Enter,
