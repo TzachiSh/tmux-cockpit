@@ -598,7 +598,7 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
         // a digit's answer and what Enter does have a place of their own to tap
         let key = crate::chrome::pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
         let Some(tap) = key.map(Tap::Key) else { continue };
-        let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
+        let chip = crate::chrome::chip(&th.g.trunc(v, w.saturating_sub(4)));
         let cw = chip.width();
         if x > 0 && x + 1 + cw > w {
             lines.push(Line::from(std::mem::take(&mut row)));

@@ -144,8 +144,6 @@ enum Act {
     Take(bool),
     /// Reads every value again and shows what is wrong.
     Check,
-    /// Closes the screen.
-    Close,
     Back,
 }
 
@@ -646,9 +644,6 @@ impl Screen {
             }
             _ => all.push(self.leave()),
         }
-        if self.tablet && matches!(self.view, View::List) {
-            all.push(button(Act::Close, "Close", String::new()));
-        }
         all
     }
 
@@ -703,10 +698,8 @@ impl Screen {
         }
     }
 
-    /// Whether the screen closes.
-    fn act(&mut self, act: Act) -> bool {
+    fn act(&mut self, act: Act) {
         match act {
-            Act::Close => return true,
             Act::Back => self.back(),
             Act::Turn(g, depth) => self.turn(g, depth),
             Act::Show(view) => self.show(view),
@@ -742,7 +735,6 @@ impl Screen {
                 None => self.show(View::Command(s, text, from)),
             },
         }
-        false
     }
 
     /// Reads every value again, says what it found and shows it.
@@ -894,13 +886,15 @@ impl Screen {
     }
 
     /// Presses the lit button.
-    fn press(&mut self) -> bool {
+    fn press(&mut self) {
         let lit = self.buttons().into_iter().nth(self.lit());
         if matches!(self.view, View::List) {
             // what it did shows from its first line
             self.top = 0;
         }
-        lit.is_some_and(|b| self.act(b.act))
+        if let Some(b) = lit {
+            self.act(b.act);
+        }
     }
 
     /// What the import of the file `name` shows first.
@@ -1691,10 +1685,15 @@ impl Screen {
             hints.push(("Enter", does.as_str()));
         }
         hints.push((th.g.key_tab, "next button"));
-        hints.extend(match self.view {
-            View::List => [("F1", "keys"), ("esc", "close")].as_slice(),
-            _ => &[("esc", "back")],
-        });
+        // the other views have a button that goes back
+        let list = matches!(self.view, View::List);
+        let ends: &[_] = if list {
+            &[("F1", "keys"), ("esc", "close")]
+        } else {
+            &[("esc", "back")]
+        };
+        hints.extend(ends);
+        let chips = if self.tablet && list { ends } else { &[] };
         let hints = chrome::pairs(if self.tablet { &[] } else { &hints });
         let row = |i: usize, chosen: bool, w: usize| self.nodes.get(i).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
         let look = Look {
@@ -1798,6 +1797,7 @@ impl Screen {
             }
         }
         f.render_widget(Paragraph::new(feet), feet_at);
+        drawn.chips(f, chrome::room(area).keys, th, chips);
         drawn
     }
 
@@ -1821,7 +1821,8 @@ impl Screen {
             return false;
         }
         if k.code == KeyCode::Enter {
-            return self.press();
+            self.press();
+            return false;
         }
         if matches!(self.view, View::List) {
             return self.list_key(k, area);
@@ -1881,7 +1882,8 @@ impl Screen {
                     // what it does is read first
                     return false;
                 }
-                return self.press();
+                self.press();
+                return false;
             }
             let text_at = self.text_at(area, self.feet(th, area).0.len());
             if hit(&text_at) && self.open_answer(th, area) {

@@ -129,6 +129,28 @@ impl Drawn {
         }
         wide
     }
+
+    /// Draws in `at` what each of `hints` does as a [`chip`], as on the panel's last line in tablet mode.
+    pub fn chips(&mut self, f: &mut Frame, mut at: Rect, th: &Theme, hints: &[(&str, &str)]) {
+        for (k, v) in hints {
+            let text = chip(v);
+            let on = Rect {
+                width: (text.width() as u16).min(at.width),
+                ..at
+            };
+            f.render_widget(Line::styled(text, Style::new().fg(th.accent)), on);
+            if let Some(k) = pressed(&th.g, k) {
+                self.add(on, Hit::Key(k));
+            }
+            let used = (on.width + 1).min(at.width);
+            (at.x, at.width) = (at.x + used, at.width - used);
+        }
+    }
+}
+
+/// What a hint of the key line is in tablet mode: a word for a finger, with no key.
+pub fn chip(v: &str) -> String {
+    format!("[ {v} ]")
 }
 
 /// The key that a hint names. None for one that names several, as the arrows or `1-9`.
