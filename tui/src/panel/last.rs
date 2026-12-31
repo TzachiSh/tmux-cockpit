@@ -278,13 +278,18 @@ fn without_box<'a, 'b>(lines: &'b [&'a str]) -> &'b [&'a str] {
 }
 
 /// Where Claude Code's box is on a `screen` with its color codes ([`box_at`]), and whether it holds words that nobody sent.
-/// Claude's own suggestion there is dim, and is no such words.
+/// Claude's own suggestion there is dim, but for its first letter where Claude draws the cursor on it, as one reversed cell.
 fn boxed(screen: &str) -> Option<(usize, bool)> {
     let screen = screen.as_bytes().into_text().unwrap_or_default();
     let text = |dim: bool| -> Vec<String> {
+        let has = |s: &Span, m: Modifier| s.style.add_modifier.contains(m);
+        let grey = |all: &[Span], i: usize| {
+            let cursor = has(&all[i], Modifier::REVERSED) && all[i].content.chars().count() == 1;
+            has(&all[i], Modifier::DIM) || cursor && all.get(i + 1).is_some_and(|s| has(s, Modifier::DIM))
+        };
         let spans = |l: &Line| -> String {
-            let shown = l.spans.iter().filter(|s| dim || !s.style.add_modifier.contains(Modifier::DIM));
-            shown.map(|s| s.content.as_ref()).collect()
+            let shown = (0..l.spans.len()).filter(|i| dim || !grey(&l.spans, *i));
+            shown.map(|i| l.spans[i].content.as_ref()).collect()
         };
         screen.lines.iter().map(|l| spans(l).trim_end().to_string()).collect()
     };

@@ -4358,7 +4358,7 @@ pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
 is "#3198: Send now on a menu that opened since pastes nothing, and a yes twice then pastes with no Enter" "0-0|1-0" \
     "$PNC|$(pn_texts)"
-# Claude's box as 2.1.358 draws it, with its own dim suggestion and with words that somebody typed. Send now goes
+# Claude's box as 2.1.358 draws it, with its own dim suggestion under a drawn cursor and with words that somebody typed. Send now goes
 # out with the first, and asks with the second, as its Enter would send both as one message.
 pn_box() {                    # <what the box holds>  Send now over a claude with that box. Text that went shows twice, as typed and as got
     pn_menu_send "$pn_line"
@@ -4367,7 +4367,7 @@ pn_box() {                    # <what the box holds>  Send now over a claude wit
     until_cap "$PN" "$PNA" '*manual mode on*' >/dev/null
     pn_enter
 }
-pn_box '\033[2mrun the tests too'
+pn_box '\033[7mr\033[0m\033[2mun the tests too'
 pn_gone "$PNB" || bad "Send now goes out past a suggestion in Claude's box" "sent" "$(pn_cap)"
 PNC=$(pn_texts)
 pn_box 'typed there'
