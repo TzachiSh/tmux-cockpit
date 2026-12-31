@@ -1,10 +1,12 @@
 {
   "schema_version": 1,
   "use_id": "toolu_01Xwc7ijqMS7JBf7aqib2Tnz",
-  "picks": [
-    [
-      1
-    ]
-  ],
-  "question": "which colour"
+  "question": "which colour",
+  "replies": [
+    {
+      "picks": [
+        1
+      ]
+    }
+  ]
 }

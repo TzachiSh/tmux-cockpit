@@ -18,7 +18,7 @@ answer calls it (`tui/src/ask/answer.rs`, #1507).
 | `agent-event.schema.json` | one event from an agent adapter to the core, a kind and ids only ([docs/reference/cli.md](../docs/reference/cli.md#the-agent-event-line-v2)) |
 | `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders, review-gate's, the session plugin's `msg/` and the used plugin's `used/` among them, the pane's options, a state's sums or the board's wake, fault and switch, no content (#2119, #2255, #2112, #2676, #3238) |
 | `ask-wait.schema.json` | the open question a hook waits on, by its id, and until when the board may answer it (#1507) |
-| `ask-answer.schema.json` | the board's answer to that question, as option indices (#1507) |
+| `ask-answer.schema.json` | the board's answer to that question, as option indices and the person's own words (#1507) |
 
 ## Rules
 
