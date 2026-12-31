@@ -299,7 +299,11 @@ part that fits the pane is drawn whole from the top, as the pane itself looks
   `choose-tree` preview (`screen_write_preview` in `screen-write.c`), or lower when the used part ends
   before the rows do.
 - with the cursor hidden (Claude Code, htop): the view ends at the last row
-  with text, which keeps Claude Code's input box and the newest output in view.
+  with text, which keeps the newest output in view.
+
+Claude Code's own box and the hints under it are left out while the box is empty or has only Claude's grey suggestion, as the
+board's box stands there. A box with typed words is always shown, by the rule of
+[Send now](panel.md#while-claudes-box-has-text-in-it), and so is a menu or a question of Claude's.
 
 When the 64 KB cap takes rows off a view's top, they come back blank, so the
 newest row stays where it was.
