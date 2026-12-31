@@ -788,7 +788,7 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620), within TUI_BOUND: a silence is
-# tui_silent's TUI_WHY with the folder and TUI_FIX, as a silent --version's, not TUI_ABI_MSG
+# tui_silent's line, as a silent --version's, not tui_build's
 # (#2666). tui_rc keeps the answer for what
 # the load runs on the board on its own, the bumps below (#1899). A refusal is tui_refusal's words,
 # with the version, and the folder the fix runs in (#1739, #2102). With no timeout on PATH (4) it
@@ -1085,9 +1085,7 @@ fi
 
 # lh_hooks_said: the hooks hint for the settings.json claude_hooks_read has just read, from its
 # ch_ globals, in REPLY: what is not wired, or else a line a release retired that is still
-# installed (#2112). Returns 1, REPLY empty, when it is wired with no retired line. lh_unread is
-# set when the file could not be read, so lh_accounts words an account's short hint from the same
-# rule (#2062).
+# installed (#2112). Returns 1, REPLY empty, when it is wired with no retired line.
 lh_hooks_said() {
     REPLY=''
     case $ch_rc in
@@ -1105,11 +1103,11 @@ no_jq() {
 # folder the board lists (cockpit-tui accounts dirs, through claude_accounts) other than that dir
 # is read as it is, in the list's order, each read of its settings.json bounded by TUI_BOUND as
 # the list is (ch_bound). The first that lacks a hook, holds a retired one or cannot be read is
-# named by its account, with how many more do after it, and the one command that names each
+# named by its account, with the one command that names each
 # folder and its fix, install.sh --check: the hint fits a line of about 100 columns, the plugin's
 # folder written from ~ when it is in HOME. A folder whose read gets no answer within the bound
-# ends the walk with the hint that says so. A list with no answer within TUI_BOUND is the hint in
-# accounts_unread's words, as install.sh --check's hooks/accounts row says it. A board too old for
+# ends the walk with the hint that says so. A list with no answer within TUI_BOUND is a hint that names
+# install.sh --check, whose hooks/accounts row says why. A board too old for
 # accounts dirs never gets here: hook_abi_ok holds any board off the hook ABI with its own hint,
 # and every board on it has accounts dirs, so that case is --check's alone. Any other list the
 # board cannot give is the hint, in the board's words. A list with an account and no jq is the jq

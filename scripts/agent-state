@@ -85,12 +85,12 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 # shellcheck source=lib/fmt.sh
 . "${d%/*}/lib/fmt.sh" 2>/dev/null || exit 0
-# lib_fault <file> [<what was not done>]: a lib this verb needs did not load (#2046, #2053). It
+# lib_fault <file> [<what was not done>] [<what the client is told>]: a lib this verb needs did not load (#2046, #2053). It
 # says which on the hook's client through load_fault, as hook_run says a cockpit-tui hook that
 # fails. The caller exits as before, so the sweep keeps its own status. The verb is argument 1.
 verb=${1:-}
 lib_fault() {
-    load_fault "agent-state $verb" "$1" "${2:-it wrote no state}"
+    load_fault "agent-state $verb" "$1" "${2:-it wrote no state}" "${3-}"
 }
 
 # sub-start|sub-stop|sub-idle|sub-end: the documented subagent hooks (SubagentStart,
@@ -213,11 +213,12 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
 # hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087). 5 is auto-all's
 # first failure of a closing edge, which it keeps for another try (#2952): said with its first line.
 account-auto|account-auto-all)
+    unmoved="no agent changed its account"
     if [ "$1" = account-auto ]; then
         # shellcheck source=lib/pane.sh
-        . "${d%/*}/lib/pane.sh" 2>/dev/null || { lib_fault pane.sh "auto mode moved nothing"; exit 0; }
+        . "${d%/*}/lib/pane.sh" 2>/dev/null || { lib_fault pane.sh "auto mode moved nothing" "$unmoved"; exit 0; }
         is_pane "${2-}" || {
-            hook_broke "$(pane_refusal "agent-state account-auto" "${2-}" "auto mode moved nothing")"
+            hook_broke "$(pane_refusal "agent-state account-auto" "${2-}" "auto mode moved nothing")" "$unmoved"
             exit 0
         }
         words=(auto "$2"); [ "${3:-}" != limit ] || words+=(limit)
@@ -225,9 +226,9 @@ account-auto|account-auto-all)
         words=(auto-all "${2:-}")
     fi
     # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing"; exit 0; }
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing" "$unmoved"; exit 0; }
     # shellcheck source=lib/xdg.sh
-    . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "auto mode moved nothing"; exit 0; }
+    . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "auto mode moved nothing" "$unmoved"; exit 0; }
     if ! tui_state; then
         stale_fix
         hook_fault "$REPLY"

@@ -91,8 +91,8 @@ on anything else, and every caller exits 0. In tmux, each other exit shows on th
 exit of a binary `tui_state` refuses shows `tui_refusal`'s line, with `--version` asked once a run.
 An exit 3, or an exit 2 that `tui_stale` reads as an older board's, shows `cockpit: cockpit-tui is
 too old. Run make tui in <folder>`. Any other one is a fault nobody but cockpit can cause: the
-client reads `cockpit: an agent's state may be old. To see why: <folder>/install.sh --check`, and
-the log gets `cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
+client reads `cockpit: an agent's state may be old. Why: <log>`, the status line's `an agent's numbers
+may be old`, and the log gets `cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
 
 - an exit above 128 that `kill -l` names: `exited <rc>, signal <n> (SIG<NAME>): <first
   stderr line>`
@@ -113,7 +113,11 @@ to `done` on it (#320), is said since `sub-reconcile` took that state over (#211
 calls' loads, unsaid while agent-state's running wrote their state (#2051), are said since
 `pre-tool` and `post-tool` took it over (#2112). The scrub note's `lib/hook.sh` runs on each
 state agent-state writes on its own pane, such as `off`, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
-end. `sub-reconcile` shows a ◆ it cannot update through `hook_fault` too, held until a key.
+end. cockpit-tui's hook says a few things itself, held until a key, and the verb then ends well: a queued
+review that was not handed over ([Troubleshooting](../troubleshooting.md)), `cockpit: the ◆ of <pane>
+may be wrong: <why>`, `cockpit: auto mode may not have started. Look at the agent's account on the
+board`, and `cockpit: an agent may have missed a note from cockpit. Why: <log>`. It says the first of
+these, and the log has the reason of each.
 
 In a pane, `agent-context` (the status line) says a lib that fails to load the same way (#2055,
 #2530). `agent-context` says it for `lib/hook.sh` and `lib/tui.sh`, and then draws no status line. The text goes to the client, never to stdout,
@@ -389,8 +393,8 @@ A Stop whose `tmux-review --delta` cannot tell leaves the `◆` as it was and sa
 the pane option `@cockpit_review_err`, as the poller does in `@cockpit_poll_err`
 ([Agent view and background jobs](#agent-view-and-background-jobs)): `the diff cannot be
 read` (exit 2: the diff, the pane's work dir or its repo),
-`cockpit-tui panes id,session,runs exited 1: <why>` (exit 2: cockpit-tui's pane listing
-failed, its words after the colon, or `cockpit-tui is too old. Run make tui in <folder>` for a board with no listing, #2718), `tmux-review cannot load` (exit 3), `tui_refusal`'s line (exit 5: no
+`cockpit-tui failed: <why>. Try again, or press prefix R` (exit 2: cockpit-tui's pane listing
+failed, or `cockpit-tui is too old. Run make tui in <folder>` for a board with no listing, #2718), `tmux-review cannot load` (exit 3), `tui_refusal`'s line (exit 5: no
 board that runs, or one below `TUI_MIN`, #2146),
 or `tmux-review cannot run (exit N)` (4 with no state folder, 126, 127 or a
 signal). With such a board the `◆` no longer follows the pane's tree from `@cockpit_dir` or
@@ -1181,13 +1185,13 @@ asked for it. The start is a tmux call of its own, made after the state's write 
 tmux gives up on a format after 100 ms and can then run an empty command with no error, so a
 start could be lost and nothing said (#2955). So the text it gets holds no format, and the job
 puts `agent-state` in its background and answers `started`. With no answer the board asks again, three
-times in all, and then says `auto mode did not start for <pane>: tmux ran none of it, 3 times`. A
+times in all, and then logs `auto mode did not start for <pane>: tmux ran none of it, 3 times`. A
 tmux that fails is not asked again, and its words follow the colon. One that does not answer in
 2 s may still start it: `auto mode's start for <pane>: tmux did not answer run-shell in 2 s; it may
 still do it`. A state write that gets no answer in 2 s may still land, so the start is made after
-that too. When tmux has stopped answering, the start so adds up to 2 s to the Stop hook. A hook says
-either through `hook_fault`, and the poller, which starts it after a killed background task, logs it
-in `tui.log`. `start_job` in tui/src/data.rs does this for each start of auto mode.
+that too. When tmux has stopped answering, the start so adds up to 2 s to the Stop hook. A hook then
+says `cockpit: auto mode may not have started. Look at the agent's account on the board`. The poller,
+which starts it after a killed background task, only logs it. `start_job` in tui/src/data.rs does this for each start of auto mode.
 
 A StopFailure whose
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
@@ -1198,8 +1202,8 @@ workflow task, #1561) writes no state, so none of them runs it.
 
 `agent-state account-auto %N [limit]` exits 0 whatever happens, as nothing reads its output or its
 exit. A second argument that `lib/pane.sh`'s `is_pane`
-refuses (`%` then digits only, so `%1x` too) runs nothing: the client reads that an agent's state
-may be old, and the log gets `agent-state account-auto: <value> is no pane id, so auto mode moved
+refuses (`%` then digits only, so `%1x` too) runs nothing: the client reads `cockpit: no agent changed
+its account. Why: <log>`, and the log gets `agent-state account-auto: <value> is no pane id, so auto mode moved
 nothing` (#2530). It runs the board only after `tui_state` accepts it and `tui_log` names a
 log: `COCKPIT_LOG` when it is set, else `tmux-cockpit/tui.log` under the state folder. It runs the
 verb with `COCKPIT_LOG` set to that log and its output dropped. Otherwise it says the stale line or
@@ -1268,10 +1272,10 @@ other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), a start that was cut three times or that tmux refused
 (`account <name> closed, but its switch did not start: <why>; a later reading tries again`), or one
 it did not answer (`the switch of closed account <name>: tmux did not answer run-shell in 2 s; it may
-still do it`), ends the
-hook with exit 1 and that reason, once for each edge,
-which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
-reading is kept (#2358), and a clock before 1970, with
+still do it`), is
+said once for each edge, as `cockpit: auto mode didn't start for account <name> yet. Why: <log>`, with
+that reason in the log. A `TMUX_PANE` that is no pane id, before the
+reading is kept (#2358), ends the hook with exit 1, and so does a clock before 1970, with
 `the clock is before 1970, so the hook writes nothing`, the dispatched verbs' line, before the
 reading is kept (#2351). An unset or empty
 `TMUX_PANE` draws no line. With any other value that is no pane id, `%1x` too, the run still draws its

@@ -6,7 +6,7 @@
 [revdiff](https://github.com/umputun/revdiff), inside the board's popup. You
 comment on lines there, and nothing reaches the agent until you press `d` at the
 prompt that follows. revdiff is required: without it `r` says
-`cockpit: revdiff not found: install it, see #233` and opens nothing
+`cockpit: a review needs revdiff. Install it: github.com/umputun/revdiff` and opens nothing
 ([install](install.md) has the steps).
 
 revdiff's frames, file list and status line take cockpit's [colours](status-bar.md), the light set
@@ -148,8 +148,8 @@ you delete every comment it showed and press `q` and on `Q`, and it cannot say
 which, so when it showed any the popup asks whether to keep them.
 `Keep` is lit, `y` deletes them, and both go on to the question below. When it
 showed none, exit 0 asks nothing. `x` at the question below discards every comment. Any other exit ends the
-review with `cockpit: revdiff exited N: <its first stderr line>`, and the
-comments you had stay.
+review with `cockpit: the review closed with an error: <its first stderr line>. Your comments are
+kept`, and the comments you had stay.
 
 Only your own answer or a delivery removes a comment (#3363). revdiff leaves out a
 kept comment whose file or line has no changes any more, for example since the
@@ -246,7 +246,7 @@ whose name begins or ends with whitespace. If that file is untracked, the review
 shows no untracked files at all. If it is tracked or committed on the branch,
 revdiff may diff it in full (at startup if it is first, or when selected), so
 revdiff is not started: the popup says
-`cockpit: no review: a big tracked file's name starts or ends with whitespace`
+`cockpit: no review: a large file's name starts or ends with a space. Rename it`
 and closes with any comments kept. An agent's `--request`
 then exits 1 with that reason on stderr, not the 0 of a finished review. Put
 core dumps in `.gitignore`, as git's own templates do, and the review never
@@ -352,8 +352,8 @@ takes meanwhile is neither said lost nor deleted. The release deletes that copy,
 option while it still names the copy, so a review queued since keeps its option. The text is handed
 over only when tmux answered the release. A take tmux does not answer within 2 s leaves the review
 for the next Stop, even when tmux runs it late. A release tmux does not answer hands nothing over,
-and the line names `delivered.md`, as tmux may still run it and delete the copy. When another Stop
-or a session's end took the copy first, the Stop says so and hands nothing over.
+and the line says that your review may be missing, as tmux may still run it and delete the copy. It
+says the same when another Stop or a session's end took the copy first.
 [Troubleshooting](troubleshooting.md) lists each line.
 
 With another agent in front than the claude whose state the pane holds, as a codex started after

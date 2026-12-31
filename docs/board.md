@@ -774,14 +774,14 @@ does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
 `✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
 after the kill fails (#2718), the note is
-`✕ cockpit: could not tell if <label> closed: look for it on the board`, and the board's log
-line has the listing's words, or `cockpit-tui is older than the plugin: run make tui` for a
+`✕ cockpit: <label> may still be open. Look for it on the board`, and the board's log
+line has the listing's words, or `cockpit-tui is too old. Run make tui in <folder>` for a
 board with no listing. An extra-action key
 pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
 ```
- ✕ cockpit: the pane is gone, nothing killed · esc dismiss
+ ✕ cockpit: that pane is closed already · esc dismiss
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file

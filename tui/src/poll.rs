@@ -443,7 +443,7 @@ fn err(why: &str, held: &str) {
         take_back(held, None);
     } else {
         tmux_set(&["set-option", "-g", "@cockpit_poll_err", why]);
-        crate::data::say_state_old(why);
+        crate::data::say_state_old(why, false);
     }
 }
 

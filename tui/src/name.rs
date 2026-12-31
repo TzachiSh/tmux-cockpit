@@ -349,8 +349,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
         let mut args = vec!["set-option", "-pu", "-t", pane, ROLE, ";"];
         args.extend(data::twice_q(pane, &[(BY, None), (ROLE_AUTO, None)]));
         return data::tmux_write_said(&args).map(|_| window_looks(pane)).map_err(|e| {
-            data::log(&format!("name {pane}: {e}"));
-            "the name stays, tmux didn't answer. Try again".to_string()
+            format!("the name stays: {e}. Try again")
         });
     }
     if refused(name).is_some() {
@@ -358,10 +357,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
             "not renamed. Use up to {MAX} letters, digits, - _ or /, and start with a letter or digit"
         ));
     }
-    let failed = |why: String| {
-        data::log(&format!("name {pane}: {why}"));
-        format!("not renamed to {name}, tmux didn't answer. Try again")
-    };
+    let failed = |why: String| format!("not renamed to {name}: {why}. Try again");
     let _held = lock().map_err(failed)?;
     let names = data::pane_names().map_err(failed)?;
     if let Some(p) = beside(&names, pane).find(|p| same(&p.name) == same(name)) {

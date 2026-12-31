@@ -363,8 +363,8 @@ pool lets in, never used yet, is not read (#2714). Each folder's read has
 `TUI_BOUND`, as the list has.
 
 The account hint is short, so it fits a line of about 100 columns: the first
-account whose hooks are missing, retired or unreadable, how many more need a
-fix, and `install.sh --check`, which names each folder and its fix. The
+account whose hooks are missing, retired or unreadable, and
+`install.sh --check`, which names each folder and its fix. The
 plugin's folder is written from `~` when it is in your home. An account whose
 folder gives no answer within the bound is named as one, and the walk ends
 there. With no `jq`, a list that holds an account is the `jq` hint. An
@@ -569,7 +569,7 @@ cockpit runs on Linux only.
 - No fzf: every picker is `cockpit-tui`. `jq` is needed by `install.sh --hooks` and
   the review gate.
 - **revdiff** for the `prefix + r` review, tested with v1.13.0. Without it
-  `prefix + r` says "revdiff not found" and `tmux-review --request` exits 1.
+  `prefix + r` says that a review needs it, and `tmux-review --request` exits 1.
   Install it with `brew install umputun/apps/revdiff`, from a
   [release package](https://github.com/umputun/revdiff/releases) (deb, rpm or
   an archive). With Go 1.26 or newer, v1.13.0 installs as `app`:

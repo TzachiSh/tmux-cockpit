@@ -745,7 +745,7 @@ cut_server() {
 # <reset> with the reset's args, which puts the pane back as the walk starts each run, empties
 # <inv>, then calls <arm> <J> <run>, the run's function, which arms the clock at J and runs <run>,
 # and leaves in <inv> what the run's tmux calls and its hook said. CQRUN holds the run's number,
-# 1 to 3, so a run can tag what it makes as its own. A run whose hook says that a state may be old (its log
+# 1 to 3, so a run can tag what it makes as its own. A run whose hook says that it could not do its work (its log
 # has the reason: tmux did not answer in 2 s, data::TMUX_WAIT, the bound the
 # hook puts on each tmux call), met a stall of a busy machine and not the cut (#2755):
 # tests/cutclock.c moves only the server's clock, only forward, so tmux's 100 ms format limit ends
@@ -761,7 +761,8 @@ cqstep() {
     while [ $((CQRUN += 1)) -le 3 ]; do
         "$reset" "$@"; : > "$inv"
         "$arm" "$j" "$run"
-        grep -qE -e "cockpit: an agent's state may be old" \
+        grep -qE -e "cockpit: (an agent's state may be old|auto mode may not have started)" \
+            -e 'cockpit: (your review waits until|look into) ' \
             -e '^cockpit-tui: workdir --set: tmux did not answer( [^ ]+)? in 2 s' "$inv" || return 0
     done
     echo "the walk's run of $run at J=$j: the hook failed or tmux did not answer in 2 s, 3 runs"
@@ -5321,10 +5322,10 @@ A=$(kv_win claude); AW=$(kv_id "$A")
 B=$(kv_win claude)
 "$TMUX_REAL" -L "$KV" join-pane -d -s "$A" -t "$B"
 case "$(kv_run "kill $A" "$A $AW")" in
-    "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed") \
+    "--failed cockpit: lbl${A#%} is still open, it moved to another window. Press x again") \
             ok "a pane moved into a window of the same name is refused, naming it by its label" ;;
     *) bad "a pane moved into a window of the same name is refused, naming it by its label" \
-            "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed" \
+            "--failed cockpit: lbl${A#%} is still open, it moved to another window. Press x again" \
             "$(sed -n '3,$p' "$KD/bargv")" ;;
     esac
 
@@ -5362,7 +5363,7 @@ for kvc in none empty link; do
         link) kvn=$(KV_LINK=1 kv_run "kill $V" "$V $VW") ;;
     esac
     case "$kvn" in
-        '--failed cockpit: not killed: the board named no window to confirm') kvr="$kvr $kvc:$(kv_alive "$V")" ;;
+        '--failed cockpit: the pane is still open. Run make tui in '*) kvr="$kvr $kvc:$(kv_alive "$V")" ;;
         *) kvr="$kvr $kvc:[$kvn]:$(kv_alive "$V")" ;;
     esac
 done

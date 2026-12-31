@@ -1106,19 +1106,40 @@ fn log_to(p: &std::path::Path, s: &str) {
     let _ = f.write_all(format!("{us} {}\n", crate::layout::restore::escaped(s)).as_bytes());
 }
 
+/// An error on the client's message line, as "cockpit: <said>", until a key when `held`, else for tmux's
+/// `display-time`.
+pub(crate) fn say(said: &str, held: bool) {
+    let shown = crate::pick::shown_error(&format!("cockpit: {said}"));
+    let hold: &[&str] = if held { &["-d", "0"] } else { &[] };
+    tmux_set(&[&["display-message"], hold, &["-l", &shown]].concat());
+}
+
+/// [`say`] of a hook, with `why` in the log the hook names, or beside it when it names none (hook_log in
+/// scripts/lib/hook.sh).
+pub(crate) fn say_why(said: &str, why: &str) {
+    match std::env::var("COCKPIT_LOG").ok().filter(|p| !p.is_empty()) {
+        Some(p) => say_logged(said, why, std::path::Path::new(&p), true),
+        None => say(&format!("{said}: {why}"), true),
+    }
+}
+
+fn say_logged(said: &str, why: &str, log: &std::path::Path, held: bool) {
+    log_to(log, why);
+    say(&format!("{said}. Why: {}", crate::store::home_path(&log.display().to_string())), held);
+}
+
 /// Tells the client that the agents' states may be old, with `why` in the log: COCKPIT_LOG, or the one that
 /// `tui_log` in scripts/lib/xdg.sh names, as a tmux hook sets none. state_old in lib/fmt.sh is the hooks' own.
-pub(crate) fn say_state_old(why: &str) {
+pub(crate) fn say_state_old(why: &str, held: bool) {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let log = var("COCKPIT_LOG")
         .map(std::path::PathBuf::from)
         .or_else(|| crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()).map(|d| d.join("tui.log")));
-    let mut said = "cockpit: agents may show an old state. Press prefix R".to_string();
-    if let Some(p) = log {
-        log_to(&p, why);
-        said += &format!(". Why: {}", crate::store::home_path(&p.display().to_string()));
+    let said = "agents may show an old state. Press prefix R";
+    match log {
+        Some(p) => say_logged(said, why, &p, held),
+        None => say(&format!("{said}: {why}"), held),
     }
-    tmux_set(&["display-message", "-d", "0", "-l", &crate::pick::shown_error(&said)]);
 }
 
 /// #2544: the one line a list read logs ([`log`]) for the `n` rows it dropped because a tmux id

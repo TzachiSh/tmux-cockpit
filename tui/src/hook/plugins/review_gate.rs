@@ -373,16 +373,12 @@ fn foreign(pane: &str, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxErr
     }
 }
 
-/// Where a review not handed over stays readable: the review's folder, which `prefix + i` prints,
-/// keeps each batch delivered in `delivered.md` (#2817).
-const DELIVERED: &str = "delivered.md (prefix + i prints the folder)";
-
 /// A Stop's work on `pane` after its concession and cap, from `read` and `drained`, the drain and
 /// its calls, none when the turn ended. A review handed over is the Stop's `additionalContext` on
 /// stdout and running for the pane, as it starts another turn, with no ◆. One lost is said. One
 /// guarded, waiting, unsure, claimed or unreachable is said with nothing written, in one line each
 /// (#2817). Else a `held` Stop keeps the mark and its reason, and any other takes them from `delta`
-/// ([`plan`]), a lost line and a new reason said in one, joined by "; ". `label` names the pane on a
+/// ([`plan`]), a lost line said before a new reason. `label` names the pane on a
 /// line said.
 fn stop(
     pane: &str,
@@ -393,11 +389,17 @@ fn stop(
     label: &dyn Fn() -> String,
 ) -> Effects {
     let (drained, calls) = drained.unwrap_or((Drain::Nothing, 0));
-    let said = |line: String| Effects {
-        say: Some(format!("the review queued for {} {line}", label())),
-        calls,
-        ..Effects::default()
+    let said = |line: String, why: &str| {
+        crate::data::log(&format!("the review queued for {pane}: {why}"));
+        Effects {
+            say: Some(line),
+            calls,
+            ..Effects::default()
+        }
     };
+    // the review's folder, which `prefix + i` prints, keeps each batch delivered in delivered.md (#2817)
+    let missing = || format!("{} didn't get your review. Send it yourself: prefix i there shows its folder", label());
+    let unsure = || format!("look into {}: your review may be missing. prefix i there shows its folder", label());
     let lost = match drained {
         Drain::Handed(text) => {
             return Effects {
@@ -407,23 +409,15 @@ fn stop(
                 ..Effects::default()
             };
         }
-        Drain::Guarded(why) => return said(format!("waits: {why}")),
-        Drain::Waits(why) => return said(format!("waits for the next Stop: {why}")),
-        Drain::Unsure(why) => {
-            return said(format!(
-                "was not handed over, as {why}: the next Stop hands it over if tmux still holds it, and its comments are in {DELIVERED}"
-            ));
+        Drain::Guarded(why) | Drain::Waits(why) => {
+            return said(format!("your review waits until {}'s next turn ends: {why}", label()), &why);
         }
-        Drain::Claimed(why) => {
-            return said(format!(
-                "was not handed over by this Stop: another Stop or a session's end took it (tmux: {why})"
-            ));
+        Drain::Unsure(why) | Drain::Claimed(why) => return said(unsure(), &why),
+        Drain::Unreachable(why) => return said(missing(), &why),
+        Drain::Lost(name) => {
+            crate::data::log(&format!("the review queued for {pane}: tmux holds no buffer {name}"));
+            Some(missing())
         }
-        Drain::Unreachable(why) => return said(format!("cannot be handed over: {why}. Its comments are in {DELIVERED}")),
-        Drain::Lost(name) => Some(format!(
-            "the review queued for {} is lost: tmux holds no buffer {name} for this pane",
-            label()
-        )),
         Drain::Nothing | Drain::Taken => None,
     };
     let (want, err) = if held {
@@ -432,8 +426,12 @@ fn stop(
         delta(&read.review)
     };
     let fx = plan(pane, read, &want, &err, label);
-    let say = [lost, fx.say].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
-    Effects { say, calls, ..fx }
+    // a lost review comes first: why the ◆ stays is in @cockpit_review_err too
+    Effects {
+        say: lost.or(fx.say),
+        calls,
+        ..fx
+    }
 }
 
 /// How a line said names `pane`: its label ([`crate::data::label_of`]), or its id with why tmux
@@ -545,7 +543,7 @@ fn plan(pane: &str, read: &Read, want: &str, err: &str, label: &dyn Fn() -> Stri
                 "@cockpit_review_err",
                 &crate::branch::semi_esc(err.to_string()),
             ]));
-            fx.say = Some(format!("the ◆ of {} cannot be updated: {err}", label()));
+            fx.say = Some(format!("the ◆ of {} may be wrong: {err}", label()));
         }
     }
     fx

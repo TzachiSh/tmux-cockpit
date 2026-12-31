@@ -545,7 +545,7 @@ pub fn poke_main(args: &[String]) -> i32 {
             crate::out::err_line(format_args!("cockpit-tui poke: {e}"));
             // tmux's hooks drop its output, so in tmux the client is told as well.
             if std::env::var_os("TMUX").is_some() {
-                crate::data::say_state_old(&format!("cockpit-tui poke: {e}"));
+                crate::data::say_state_old(&format!("cockpit-tui poke: {e}"), true);
             }
             1
         }

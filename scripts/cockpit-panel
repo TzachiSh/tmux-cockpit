@@ -43,11 +43,7 @@ STATE='' LOG=''
 . "$DIR/scripts/lib/claudeenv.sh" || exit 1
 BIN=$COCKPIT_TUI_BIN
 
-# $EPOCHREALTIME needs bash 5, and no portable `date` flag gives microseconds.
-log() {
-    local ts=${EPOCHREALTIME:-}; ts=${ts/./}; [ -n "$ts" ] || ts="$(date +%s)000000"
-    printf '%s cockpit-panel: %s\n' "$ts" "$*" >> "$LOG"
-}
+log() { log_line "$LOG" "cockpit-panel: $*"; }
 
 PANE='' CLIENT='' ask=() open=''
 usage() {

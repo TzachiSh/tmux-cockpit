@@ -3,7 +3,7 @@
 # #1588). XDG_STATE_HOME when it is an absolute path, else $HOME/.local/state when HOME is one.
 # A relative or empty value is ignored, as the XDG spec says. With neither there is no state
 # folder: 1, and each caller says NO_STATE_HOME. Sourced, never run. Builtins only, but for
-# log_dir's mkdir, bash 3.2 safe.
+# log_dir's mkdir and log_line's date, bash 3.2 safe.
 # shellcheck disable=SC2034  # each caller says it
 NO_STATE_HOME='it has no folder for its data. Set HOME to a full path, then restart tmux'
 state_home() {                # -> REPLY
@@ -38,4 +38,11 @@ tui_log() {                   # -> REPLY
 log_dir() {
     case $1 in ?*/*) mkdir -p -- "${1%/*}" 2>/dev/null ;; esac
     return 0
+}
+
+# log_line <log> <text>: a script's own line in the log, after the time in microseconds, as cockpit-tui's
+# data::log writes it. $EPOCHREALTIME needs bash 5, and no portable `date` flag gives microseconds.
+log_line() {
+    local ts=${EPOCHREALTIME:-}; ts=${ts/[.,]/}; [ -n "$ts" ] || ts="$(date +%s)000000"
+    printf '%s %s\n' "$ts" "$2" >> "$1"
 }

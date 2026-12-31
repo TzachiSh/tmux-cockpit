@@ -382,22 +382,18 @@ the kill. So the review-gate plugin hands a queued review over in two calls (#28
 points `@cockpit_review_queued` at a copy of the buffer named for that Stop, `cockpit-review-N`
 then `-drain-` and the hook's pid, and prints it, and deletes nothing. The release deletes the
 copy, then unsets the option while it still names the copy. The hook hands the text over only
-when tmux answered the release, so a review is handed over once. Each outcome is one line on the
-pane's client:
-- `the review queued for <pane> waits for the next Stop: tmux did not answer in 2 s`: the take
+when tmux answered the release, so a review is handed over once. Each other outcome is one line on
+the pane's client, held until a key, and its reason is in `tui.log`:
+- `cockpit: your review waits until <pane>'s next turn ends: tmux did not answer in 2 s`: the take
   got no answer. tmux kept the review, under its name or the copy's, and the next Stop hands it
-  over.
-- `the review queued for <pane> was not handed over, as tmux did not answer in 2 s: the next Stop
-  hands it over if tmux still holds it, and its comments are in delivered.md (prefix + i prints
-  the folder)`: the release got no answer. If tmux runs it late, the copy is gone, and the
-  review's comments are in `delivered.md` in the pane's review folder.
-- `the review queued for <pane> was not handed over by this Stop: another Stop or a session's
-  end took it (tmux: <words>)`: the copy was gone when the release came. Another Stop handed it
-  over, or the session's end deleted it.
-- `the review queued for <pane> cannot be handed over: <why>. Its comments are in delivered.md
-  (prefix + i prints the folder)`: no server runs, tmux could not be reached, or the release
-  failed in words other than `unknown buffer`.
-- `the review queued for <pane> waits: COCKPIT_READONLY is set`: no call was made.
+  over. With `COCKPIT_READONLY is set` as the reason, no call was made.
+- `cockpit: look into <pane>: your review may be missing. prefix i there shows its folder`: the
+  release got no answer, and if tmux runs it late the copy is gone. Or the copy was gone when the
+  release came: another Stop handed it over, or the session's end deleted it. The review's comments
+  are in `delivered.md` in that folder.
+- `cockpit: <pane> didn't get your review. Send it yourself: prefix i there shows its folder`: tmux
+  holds no buffer of it, no server runs, tmux could not be reached, or the release failed in words
+  other than `unknown buffer`. Its comments are in `delivered.md` too.
 
 A SessionEnd and a SessionStart off delete the copy like the pane's own buffer. A claude that
 exits with no SessionEnd while a late take left a copy leaves that buffer until the server exits.

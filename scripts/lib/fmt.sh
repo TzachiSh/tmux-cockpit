@@ -137,11 +137,9 @@ say_to() {                    # [-e] [-d <ms>] [-b <secs>] <client> <text>
   return 0
 }
 
-# A hook's fault on the hook's client, held until a key, as "cockpit: <text>": hook_run's
-# for a cockpit-tui hook that fails, among them the review-gate plugin's line for a ◆ it cannot
-# update or a queued review it cannot hand over (#2053, #2112), load_fault's for a lib that cannot
-# load, agent-state account-auto's for a missing state folder (#1604) or
-# a board it cannot use (#2087).
+# A hook's fault on the hook's client, held until a key, as "cockpit: <text>": hook_broke's below, and
+# what agent-state's account-auto says of an account that did not change. A queued review that was not
+# handed over and a ◆ that cannot be updated are cockpit-tui's own to say (tui/src/hook/dispatch.rs).
 # Its output is dropped, so nothing reaches Claude Code.
 # A hook with no TMUX runs outside tmux, and says nothing (#2069): a fault matters only to a pane
 # cockpit tracks, and there is none, nor a client, while a bare tmux would show it on the default
@@ -156,28 +154,23 @@ hook_fault() {                # <text>
 }
 
 # fault_log <detail>: what a fault's message leaves out, as a line of cockpit-tui's log, whose path is in
-# REPLY. 1 with no log to write.
+# REPLY. 1 with no log to write, by lib/hook.sh's hook_log.
 fault_log() {
-  # shellcheck source=xdg.sh
-  . "${BASH_SOURCE[0]%/*}/xdg.sh" 2>/dev/null && tui_log || return 1
+  # shellcheck source=hook.sh
+  . "${BASH_SOURCE[0]%/*}/hook.sh" 2>/dev/null && hook_log || return 1
   log_dir "$REPLY"
-  { printf '%s\n' "$1" >> "$REPLY"; } 2>/dev/null
+  { log_line "$REPLY" "$1"; } 2>/dev/null
 }
 
-# hook_broke <detail>: the fault of a hook that nobody but cockpit can cause: the client is told what it may
-# see, and the detail goes to the log.
+# hook_broke <detail> [<what>]: the fault of a hook that nobody but cockpit can cause: the client is told
+# <what> it may see, and where the detail is, or the detail itself when no log takes it.
 hook_broke() {
-  fault_log "$1"
-  plugin_word /install.sh
-  hook_fault "an agent's state may be old. To see why: $REPLY --check"
+  local what=${2:-"an agent's state may be old"}
+  if fault_log "$1"; then home_path "$REPLY"; hook_fault "$what. Why: $REPLY"; else hook_fault "$what: $1"; fi
 }
 
 # state_old <detail>: hook_broke's for a state that a reload reads again.
-state_old() {
-  fault_log "$1" || { hook_broke "$1"; return; }
-  home_path "$REPLY"
-  hook_fault "agents may show an old state. Press prefix R. Why: $REPLY"
-}
+state_old() { hook_broke "$1" "agents may show an old state. Press prefix R"; }
 
 # hook_fault's bound in seconds: cockpit-tui's TMUX_WAIT (data::TMUX_WAIT in tui/src/data.rs,
 # #2364), so a stuck server costs a hook's fault no more than it costs the hook's own calls. With
@@ -187,8 +180,18 @@ FAULT_BOUND=2
 
 # A lib that cannot load, through hook_broke: "<who> could not load scripts/lib/<file>, so <what>".
 # agent-state's verbs say it (#2046, #2053), and so does agent-context (#2055).
-load_fault() {                # <who> <file> <what was not done>
-  hook_broke "$1 could not load scripts/lib/$2, so $3"
+load_fault() {                # <who> <file> <what was not done> [<hook_broke's what>]
+  hook_broke "$1 could not load scripts/lib/$2, so $3" "${4-}"
+}
+
+# rename_no <name> <tmux's words>: why tmux gave a session or a window no new name, in REPLY.
+rename_no() {
+  err_line "$2"
+  case $REPLY in
+    'duplicate session'*) REPLY="a session is called $1 already. Choose another name" ;;
+    "can't find"*) REPLY="not renamed to $1, it is closed already" ;;
+    *) REPLY="not renamed to $1: ${REPLY:-tmux gave no reason}. Try again" ;;
+  esac
 }
 
 # err_line <text>: its first line, each control character a space, in REPLY: one line for a tmux
@@ -422,7 +425,7 @@ client_look() {               # <client> <option>
 # so the \; that fesc makes of a ; at the end of its text goes back to ;.
 # tmux reads a ; at the end of an argument as the end of its command, so each option word goes as it is, and is
 # escaped here unless fesc did it.
-# 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
+# 0 for silence. 1 for a refusal, with the line that says so in REPLY.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
   local name=${5/%'\;'/;} fact=${6/%'\;'/;} said
   local -a frame=()

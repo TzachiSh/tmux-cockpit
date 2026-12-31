@@ -1277,8 +1277,8 @@ split's exit for each of the last three.
 
 `scripts/cockpit-board`'s `resume)` reads the pane's session and start folder first, again when
 tmux cuts the answer. After three cuts the note is `✕ cockpit: nothing resumed: tmux cut its answer
-about the pane three times, try again`, and `✕ cockpit: nothing resumed: tmux failed to read the
-pane` when the call fails (#2933). It asks `running` at the key, so a stale board cannot skip
+about the pane three times. Try again`, and `✕ cockpit: nothing resumed: tmux failed to read the
+pane. Try again` when the call fails (#2933). It asks `running` at the key, so a stale board cannot skip
 it. When the session runs in some pane, the note is `✕ cockpit: <first 8 of the id> is
 already running in <label>`. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
 the id> is running, see <log>`. It asks `command <id> <folder> <pane>` for the split. When

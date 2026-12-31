@@ -137,15 +137,15 @@ fn the_switch_blanks_the_repos_filter_driver() {
 fn a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch() {
     use std::os::unix::ffi::OsStrExt;
     for (key, why) in [
-        (&b"filter.a=b.smudge"[..], "a git filter driver name contains '=' (see #331)"),
+        (&b"filter.a=b.smudge"[..], "filter"),
         (
             &b"filter.\xff.smudge"[..],
-            "a git filter driver name is not valid UTF-8 (see #2887)",
+            "filter",
         ),
-        (&b"hook.a=b.command"[..], "a git hook name contains '=' (see #2895)"),
-        (&b"hook.\xff.command"[..], "a git hook name is not valid UTF-8 (see #2895)"),
+        (&b"hook.a=b.command"[..], "hook"),
+        (&b"hook.\xff.command"[..], "hook"),
     ] {
-        let want = format!("cockpit: refusing this repo: {why}");
+        let want = format!("cockpit: the branch stays: this repo's git {why} has an unsafe name. See git config -l");
         let (r, _rm) = act_repo();
         let key = std::ffi::OsStr::from_bytes(key);
         let o = Command::new("git")

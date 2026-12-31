@@ -650,13 +650,15 @@ pick() {
         [ -n "${TM_SID:-}" ] || [ -z "${HERE:-}${TMUX:-}" ] ||
           { refuse "nothing changed, tmux was too slow. Try again"; return 1; }
         [ "$arg" != "${TM_SID:-}" ] || { refuse "$live is the session you are in, so it stays"; return 1; }
-        tmux kill-session -t "$arg" 2>/dev/null || { refuse "the session is still open: tmux didn't answer. Try again"; return 1; }
+        said=$(tmux kill-session -t "$arg" 2>&1) ||
+          { err_line "$said"; refuse "the session is still open: ${REPLY:-tmux gave no reason}. Try again"; return 1; }
         printf 'killed: %s\n' "$live" >&2 ;;
       rename-session)
         live=$(confirm "$arg" "$(side "$d/act.expect")") || return 1
         new=$(clean "$(side "$d/act.text")")
         [ -n "$new" ] || { refuse "no name to rename $live to; nothing changed"; return 1; }
-        tmux rename-session -t "$arg" -- "$(fesc "$new")" 2>/dev/null || { refuse "not renamed to $new, tmux didn't answer. Try again"; return 1; }
+        said=$(tmux rename-session -t "$arg" -- "$(fesc "$new")" 2>&1) ||
+          { rename_no "$new" "$said"; refuse "$REPLY"; return 1; }
         printf 'renamed: %s -> %s\n' "$live" "$new" >&2 ;;
       *) broke ;;
     esac

@@ -174,7 +174,7 @@ pinned_fields() {
 # faults and cut reads go there (#2699). For this call alone: with no log named COCKPIT_LOG stays
 # as it was.
 hook_run() {
-    local rc said err msg='' sig
+    local rc said err msg='' sig what
     if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
         sub-reconcile|session|statusline) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
@@ -194,7 +194,9 @@ hook_run() {
     else
         stale_fix
     fi
-    if [ -n "$msg" ]; then hook_broke "cockpit-tui hook $1 $msg"; else hook_fault "$REPLY"; fi
+    # the status line's writes are the context, the limits and the title
+    case $1 in statusline) what="an agent's numbers may be old" ;; *) what='' ;; esac
+    if [ -n "$msg" ]; then hook_broke "cockpit-tui hook $1 $msg" "$what"; else hook_fault "$REPLY"; fi
     return 1
 }
 
@@ -356,8 +358,8 @@ tui_panes() {
 }
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC
 # with ERR on its stderr, in REPLY, for hook_fault. stale_fix's line for an answer tui_stale reads
-# as a board older than the plugin, and for a board tui_state refuses. Otherwise "cockpit-tui VERB
-# exited RC", with ERR's first line after it when there is one (err_line). agent-state's state
+# as a board older than the plugin, and for a board tui_state refuses. Otherwise that cockpit-tui failed,
+# with ERR's first line (err_line), or VERB and RC when there is none. agent-state's state
 # verbs say it (#2112), and tui_panes (#2718).
 tui_failed() {
     if ! tui_stale "$1" /dev/stdin <<< "$3" && tui_state; then
