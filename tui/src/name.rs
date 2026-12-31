@@ -28,6 +28,11 @@ pub(crate) const DESC: &str = "@cockpit_desc";
 pub(crate) const DESC_BY: &str = "@cockpit_desc_by";
 pub(crate) const DESC_BRANCH: &str = "@cockpit_desc_branch";
 
+/// The unix second the claude wrote its description or was last reminded of it (`msg::Reminder`).
+pub(crate) const DESC_AT: &str = "@cockpit_desc_at";
+/// The seconds after which a prompt reminds the claude of its description: 30 minutes.
+pub(crate) const DESC_OLD: u64 = 30 * 60;
+
 /// 1 beside a name or a description cockpit gave for a claude that gave none ([`Fill`], #3112). The claude's
 /// own, or a name the user types, takes it off.
 pub(crate) const ROLE_AUTO: &str = "@cockpit_role_auto";
@@ -105,7 +110,7 @@ fn variant(title: &str, name: &str) -> bool {
 }
 
 /// What an agent sets on its pane: each mark, and the options that go with the claude it names.
-pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_BY, &[DESC, DESC_BRANCH, DESC_AUTO])];
+pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_BY, &[DESC, DESC_BRANCH, DESC_AT, DESC_AUTO])];
 
 /// [`BY`] or [`DESC_BY`] of what an agent set, whose claude is about to be resumed in the pane, by a restart
 /// (`fleet::gated_launch`) or a layout restore: the claude that resumes takes it over
@@ -119,10 +124,10 @@ pub(crate) const ITS: &str = "#{||:#{?#{@cockpit_role_by},#{==:#{@cockpit_role_b
 pub(crate) const MAX: usize = 32;
 pub(crate) const OWN_MAX: usize = 16;
 
-/// The longest description, in terminal columns. A mark that takes no column of its own counts by the
-/// second limit, in characters, so no text hides a long one.
-pub(crate) const DESC_MAX: usize = 60;
-const DESC_CHARS: usize = 2 * DESC_MAX;
+/// The longest description a claude can give ([`given`]) or cockpit makes, in terminal columns.
+pub(crate) const DESC_MAX: usize = 45;
+/// The most characters of one, wherever it comes from, as a mark can take no column of its own.
+const DESC_CHARS: usize = 120;
 
 /// How long a call waits for the names' lock: another call holds it for a few tmux calls.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -215,19 +220,25 @@ fn beside<'a>(names: &'a [data::NamedPane], pane: &str) -> impl Iterator<Item = 
 /// ([`is_mark`]), spaces and
 /// `. , : - _ / ( ) + & ? ! '`. A line break is a space and any other character goes, so what is left
 /// holds nothing a tmux format or style reads, nor what ends a `"` in tmux or a shell. `Err` when
-/// nothing is left, or when it is too long, which is not cut.
+/// nothing is left, or when it has over [`DESC_CHARS`], which is not cut.
 pub(crate) fn described(text: &str) -> Result<String, String> {
     let line = plain(text);
     if !line.contains(char::is_alphanumeric) {
         return Err("a description is plain words, and this one has none".into());
     }
-    if line.width() > DESC_MAX || line.chars().count() > DESC_CHARS {
-        return Err(format!(
-            "a description is up to {DESC_MAX} columns, and this one is {}",
-            line.width()
-        ));
+    let chars = line.chars().count();
+    if chars > DESC_CHARS {
+        return Err(format!("a description is up to {DESC_CHARS} characters, and this one is {chars}"));
     }
     Ok(line)
+}
+
+/// [`described`] for a text a claude gives now, which has up to [`DESC_MAX`] columns. A saved one can be longer.
+fn given(text: &str) -> Result<String, String> {
+    match described(text)? {
+        d if d.width() > DESC_MAX => Err(format!("a description is up to {DESC_MAX} columns, and this one is {}", d.width())),
+        d => Ok(d),
+    }
 }
 
 /// The characters and the spaces of `text` that a description keeps, of any length.
@@ -400,7 +411,7 @@ pub(crate) fn prints(pid: &str) -> bool {
 /// commands in the same claude with the same environment, so it cannot be told apart here. The write
 /// goes only while tmux still reads the same claude and the name it found, or one an agent set.
 fn own(want: &str, desc: &str) -> Result<String, String> {
-    let desc = described(desc)?;
+    let desc = given(desc)?;
     let pane = std::env::var("TMUX_PANE").unwrap_or_default();
     if !crate::board::is_pane_id(&pane) {
         return Err("this is no tmux pane, so there is nothing to name".into());
@@ -451,10 +462,12 @@ fn own(want: &str, desc: &str) -> Result<String, String> {
     let folder = data::workdir::choose(&data::workdir::Candidates::from_options(dir, cwd)).dir;
     let branch = branch_mark(&folder);
     let text = quoted(&desc);
+    let at = data::sessions::now().to_string();
     let mut sets = vec![
         (DESC_BY, Some(me.as_str())),
         (DESC, Some(text.as_str())),
         (DESC_BRANCH, branch.as_deref()),
+        (DESC_AT, Some(at.as_str())),
         (DESC_AUTO, None),
         (ROLE_AUTO, None),
     ];
@@ -545,6 +558,7 @@ impl Fill {
                     (DESC_AUTO, Some("1")),
                     (DESC, Some(&quoted(d))),
                     (DESC_BRANCH, None),
+                    (DESC_AT, None),
                 ],
             );
         }
@@ -814,19 +828,27 @@ impl Named {
             Named::Agent(n) | Named::User(n) if refused(n).is_none() => n.as_str(),
             _ => "<Name>",
         };
-        format!("run `{} name {n} \"<what you do now>\"`", word(cmd))
+        format!(
+            "run `{} name {n} \"<what you do now>\"`, one plain sentence of up to {DESC_MAX} characters",
+            word(cmd)
+        )
     }
 
-    /// The line a prompt carries once after the branch changed ([`DESC_BRANCH`]). It names no branch, as
-    /// a branch's name is not cockpit's text.
-    pub(crate) fn remind(&self, cmd: &str) -> String {
+    /// The line of a prompt that reminds the claude of its description `desc`, as the branch changed with `moved`
+    /// ([`DESC_BRANCH`]), else as it is old ([`DESC_OLD`]). It names no branch, as a branch's name is not cockpit's text.
+    pub(crate) fn remind(&self, cmd: &str, desc: &str, moved: bool) -> String {
+        let why = if moved {
+            "the branch has changed since this pane's description was written"
+        } else {
+            "check this pane's description"
+        };
         let keep = if matches!(self, Named::Agent(_) | Named::User(_)) {
             " Keep the name."
         } else {
             ""
         };
         format!(
-            "Cockpit: the branch has changed since this pane's description was written. If your task changed too, {}.{keep}",
+            "Cockpit: {why}: \"{desc}\". If it no longer says what you do, {}.{keep}",
             self.how(cmd)
         )
     }

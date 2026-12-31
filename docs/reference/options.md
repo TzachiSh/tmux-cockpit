@@ -253,7 +253,7 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@cockpit_role` (a pane's own name, which `cockpit-tui name` writes),
 `@cockpit_role_by` (the claude that set it, unset for a name the user set, #3064),
 `@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
-it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
+it), `@cockpit_desc_branch` (a sum of the branch's name then, #3064) and `@cockpit_desc_at` (the second it was written or last asked after),
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
 `@cockpit_titled` (the session, and its title inside Claude Code as cockpit left it last, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
