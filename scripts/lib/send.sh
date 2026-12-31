@@ -101,7 +101,7 @@ send_typed() {                # <pane>
            why=$(claude_no "$rc") ;;
     esac
     key="$key|$rc"
-    # a tmux that is silent was a reason before
+    # with another reason the send is refused already, and what the box holds is asked again before a yes
     [ -z "$typed" ] && [ "${#reasons[@]}" -gt 0 ] || { reasons+=("$why") logs+=("$why"); }
     [ -n "$front" ] || front=$(tmux display -p -t "$1" '#{pane_current_command}' 2>/dev/null)
 }

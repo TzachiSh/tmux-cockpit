@@ -264,7 +264,7 @@ pub fn typed_main(args: &[String]) -> i32 {
     };
     // by its name, or as its hooks named it, for one that a wrapper started
     let (cmd, named) = read.split_once('\u{1f}').unwrap_or((&read, ""));
-    let hooked = || crate::data::agents::split_key(named).is_some_and(|(pid, _)| crate::data::in_front(pid) == Some(true));
+    let hooked = || crate::data::named_front(named).is_ok();
     if !crate::data::agentid::claude_cmd(cmd) && !hooked() {
         return 0;
     }
