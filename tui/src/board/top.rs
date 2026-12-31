@@ -337,9 +337,9 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
         let first = Span::styled(rows.next().unwrap_or_default(), value);
         let mut rows: Vec<Line> = rows.map(|r| Line::from(Span::styled(r, value))).collect();
         rows.insert(0, ends(vec![first], vec![time], room));
-        // of a permission the command stands in what it asks for; else it is the one behind the agent's words
-        let more = if p.doing_runs { &p.doing_more } else { &s.more };
-        if !more.is_empty() {
+        // the choices of a question, or the command behind the agent's words
+        let behind = if p.doing_runs { p.doing_more.as_str() } else { "" };
+        for more in [s.more.as_str(), behind].into_iter().filter(|m| !m.is_empty()) {
             rows.extend(text(more, meta));
         }
         part(&mut out, head(&s.word, Style::new().fg(s.color).add_modifier(Modifier::BOLD)), rows);

@@ -2461,7 +2461,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     } else {
         0
     };
-    let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(1)), w), Style::new().fg(color));
+    let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(2)), w), Style::new().fg(color));
     // #301: an ended agent is dim besides its colour (D17)
     let dim = if p.ended { Modifier::DIM } else { Modifier::empty() };
     let rests = p.part == Part::Done;
