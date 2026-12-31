@@ -40,11 +40,10 @@ the path or the branch, and the two splits are left out on a touch client.
 |-----|--------|
 | Board of every agent | `w` |
 | Panel for this pane | `f` |
-| What is each agent doing? (the board too) | `t` |
 | Browse folder | `o` |
 | Switch branch | `b` |
 | New window | `c` |
-| Split right (left out on a touch client and under 26 rows, as Split down is) | `\` |
+| Split right (left out on a touch client and under 25 rows, as Split down is) | `\` |
 | Split down | `-` |
 | Move window to a session… | `M` |
 | Rename window | `,` |
