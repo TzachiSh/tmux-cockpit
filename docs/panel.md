@@ -59,6 +59,8 @@ file and the answer to a private temp file for the paste.
   words you left in its box, and calls nothing. The panel keeps the newest one, also after "Put in pane".
   While a question of Claude's is open it says "Claude's question" and opens that one: the question you pressed
   `esc` on, with the answers you gave before it. A new paid call that brings a question takes its place.
+  What you typed for the old one, also an answer you gave, is then in a tmux buffer that the panel names, each
+  under its question when there are more. Options you picked are gone. "Last answer" is a row in More meanwhile.
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `⇥` reaches both words after the last button, and

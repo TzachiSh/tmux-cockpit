@@ -1089,8 +1089,12 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     // #3355: Esc leaves a question open, and the box's button opens the one it was on, with the answers
     // and words given so far and no call, by a later panel too. Its answer closes it
     for hidden in [false, true] {
-        let mut a = replied(
-            "fix the deploy",
+        let mut a = app("bash");
+        asked(&mut a);
+        let answer = a.run.clone();
+        key(&mut a, KeyCode::Esc);
+        wrote(
+            &mut a,
             "<question>Which host?</question><option>a</option><question>Which port?</question>",
         );
         key(&mut a, KeyCode::Char('1'));
@@ -1101,22 +1105,45 @@ fn the_work_under_any_view_is_kept_each_way_out() {
         [KeyCode::Esc, KeyCode::Esc].map(|k| key(&mut a, k));
         assert_eq!((a.puts_by(), &a.view, asides.len()), (None, &View::Compose, 1), "{hidden}");
         if hidden {
-            assert_eq!(held(&a).names(), "typed line, words and Claude's question");
+            assert_eq!(held(&a).names(), "typed line, words, last answer and Claude's question");
             let d = dir("open");
             put(&d, &hide_body(&a, NOW).unwrap());
             a = app("bash");
             a.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
         }
-        a.pending = false;
+        // the last answer is in More meanwhile, and a question in it leaves the open one alone
         act(&mut a, Do::Reopen);
+        assert_eq!(a.run, answer, "{hidden}");
+        act(&mut a, Do::Follow);
+        typ(&mut a, "why");
+        key(&mut a, KeyCode::Enter);
+        a.reply(Ok("<question>Which one?</question>".into()));
+        [KeyCode::Esc, KeyCode::Esc].map(|k| key(&mut a, k));
+        a.pending = false;
+        act(&mut a, Do::Question);
         assert!(matches!(a.view, View::Question { .. }) && !a.pending, "{:?}", a.view);
         assert_eq!((&a.run, &a.asides), (&run, &asides), "{hidden}");
         open_box(&mut a, InputKind::Other);
         key(&mut a, KeyCode::Enter);
         a.reply(Ok(made.into()));
         key(&mut a, KeyCode::Esc);
-        assert!(!a.buttons(&a.view).iter().any(|b| b.act == Do::Reopen), "{hidden}");
+        assert_eq!(a.buttons(&a.view)[2].act, Do::Reopen, "{hidden}");
+        assert!(!a.more(&a.view).iter().any(|b| b.act == Do::Reopen), "{hidden}");
     }
+    // #3355: a new call's question takes its place, and what was typed for the old one is let out
+    let mut a = replied(
+        "fix it",
+        "<question>Which host?</question><option>a</option><question>Which port?</question>",
+    );
+    open_box(&mut a, InputKind::Other);
+    typ(&mut a, "my host");
+    key(&mut a, KeyCode::Enter);
+    open_box(&mut a, InputKind::Other);
+    typ(&mut a, "port 80");
+    [KeyCode::Esc; 3].map(|k| key(&mut a, k));
+    key(&mut a, KeyCode::Enter);
+    a.reply(Ok("<question>Which user?</question>".into()));
+    assert_eq!(a.puts_by().as_deref(), Some("Which host?\nmy host\n\nWhich port?\nport 80"));
     // a round on a written text that asks first: each way out of its question leads to where the
     // round began, the box with its words or the text, and none to the draft
     for round in [Do::Change, Do::Again] {
