@@ -432,7 +432,9 @@ fn pieces(t: &str) -> Vec<(bool, &str)> {
             continue;
         }
         let close = format!("</{}{tag}>", &PASTE[1..]);
-        let (stop, next) = t[end..].find(&close).map_or((t.len(), t.len()), |j| (end + j, end + j + close.len()));
+        let (stop, next) = t[end..]
+            .find(&close)
+            .map_or((t.len(), t.len()), |j| (end + j, end + j + close.len()));
         out.push((false, &t[from..i]));
         out.push((true, &t[end + 1..stop]));
         (from, at) = (next, next);
@@ -446,7 +448,11 @@ fn pieces(t: &str) -> Vec<(bool, &str)> {
 /// a `queue-operation` `enqueue` with it. They are compared without the blanks: claude makes
 /// spaces of a tab, and sets a paste that its box folds between tags on lines of their own ([`pieces`]).
 pub fn took(path: &Path, since: u64, text: &str) -> Option<Took> {
-    let is = |s: &str| s.chars().filter(|c| !c.is_whitespace()).eq(text.chars().filter(|c| !c.is_whitespace()));
+    let is = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .eq(text.chars().filter(|c| !c.is_whitespace()))
+    };
     let same = |s: &str| is(s) || is(&pieces(s).iter().map(|p| p.1).collect::<String>());
     let of = |l: &str| {
         let v: Value = serde_json::from_str(l).ok()?;

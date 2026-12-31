@@ -81,7 +81,15 @@ impl Kept {
     /// The file's text, none when there is nothing to keep.
     fn line(&self) -> Option<String> {
         let at = self.at.to_string();
-        let first = [&self.pane, &self.who.claude, &self.who.cmd, &self.who.folder, &at, &self.sent, &self.name];
+        let first = [
+            &self.pane,
+            &self.who.claude,
+            &self.who.cmd,
+            &self.who.folder,
+            &at,
+            &self.sent,
+            &self.name,
+        ];
         let first = first.iter().map(|f| format!("{f}\0")).collect::<String>();
         (self.at > 0 || !self.text.is_empty()).then(|| first + &self.text)
     }
@@ -118,17 +126,11 @@ impl Kept {
             "arrived" => Went::Well("It arrived"),
             "queued" => Went::Well("It arrived. It is working, so it reads this when it can"),
             "sent" if !self.seen() => Went::Well("Sent"),
-            "unseen" => {
-                Went::Not("Sent, but I can't see that it arrived. Look at its screen. Your words are kept".into())
-            }
+            "unseen" => Went::Not("Sent, but I can't see that it arrived. Look at its screen. Your words are kept".into()),
             "gone" => Went::Not("It is gone. Your words are kept".into()),
             "asks" => Went::Not("It waits for an answer. Your words are kept".into()),
-            "typed" => {
-                Went::Not("Something is typed there already. Your words are kept. esc, then Enter opens it".into())
-            }
-            "text" => {
-                Went::Not("Your words are in its box, but nothing pressed Enter there. esc, then Enter opens it".into())
-            }
+            "typed" => Went::Not("Something is typed there already. Your words are kept. esc, then Enter opens it".into()),
+            "text" => Went::Not("Your words are in its box, but nothing pressed Enter there. esc, then Enter opens it".into()),
             "no" => Went::Not(format!("Not sent: {why}. Your words are kept")),
             _ if now_ms().saturating_sub(self.at) > LATE_MS => {
                 Went::Not("Cockpit can't see whether it was sent. Look at its screen. Your words are kept".into())
@@ -356,7 +358,11 @@ impl Message {
         (self.file_had, self.unsaved) = (now, false);
         let was = std::mem::replace(&mut self.kept, kept);
         let text = &self.kept.text;
-        self.cur = if self.cur >= was.text.len() { text.len() } else { (0..=self.cur).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0) };
+        self.cur = if self.cur >= was.text.len() {
+            text.len()
+        } else {
+            (0..=self.cur).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0)
+        };
         self.went = if self.kept.at > 0 {
             if self.kept.at == was.at { self.went.clone() } else { Went::Sending }
         } else if was.at > 0 {
@@ -372,7 +378,9 @@ impl Message {
     }
 
     fn said(&self) -> String {
-        self.beside(".said").and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
+        self.beside(".said")
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .unwrap_or_default()
     }
 
     /// The send is over, and a new one can start. What the sender said stays for another board.
@@ -424,7 +432,12 @@ impl Message {
             return;
         }
         let Some((_, server)) = self.files.clone() else { return };
-        let of = |name: &str| Some(format!("%{}", name.strip_prefix(&server)?.strip_prefix('-')?.strip_suffix(".message")?));
+        let of = |name: &str| {
+            Some(format!(
+                "%{}",
+                name.strip_prefix(&server)?.strip_prefix('-')?.strip_suffix(".message")?
+            ))
+        };
         let all = self.all().into_iter().filter_map(|(name, path)| Some((of(&name)?, path)));
         let all: Vec<_> = all.filter(|(id, _)| !ids.contains(id) && self.writes() != Some(id)).collect();
         if !all.is_empty() {
