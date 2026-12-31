@@ -20,10 +20,10 @@ happening.
   The circle fills with the time since that work began: `○`, `◔` from 30 minutes, `◑` from 1 hour, `◕` from 3, `●` from 5.
   It is `○` too when the start is not known. A tab with an unread review also shows `◆`. The current tab's
   number is in the accent colour.
-- **`◔NN%` on a tab** once the window's agent has filled 80% of its context
+- **`NN%` on a tab, in orange,** once the window's agent has filled 80% of its context
   (`@panestate_ctx`, written by `scripts/agent-context` as Claude Code's
   `statusLine`). It goes on top of the label, and the tab budget takes every
-  gauge's cells off the room the tabs share. A compact tab shows the bare `◔`. With a panel in
+  gauge's cells off the room the tabs share. A compact tab shows it too. With a panel in
   front, the tab has the gauge of the pane under it, up to 30 s late.
   A cut label never leaves a space before its `…`.
 - **`<` or `>` at an end of the row** where it is wider than the screen. A red `!` beside it says that an
@@ -112,7 +112,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, `◆`, the held-prefix ≡, and in tmux's copy mode the found word you are on and the mark |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `!` and `✕`: who waits for you, and what failed |
-| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, and a line that warns |
+| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, a tab's `NN%`, and a line that warns |
 | `@thm_running` | `#5fd38d` | `#1d7439` | `▶`, the used part of a limit's bar, and what was added or went well |
 | `@thm_behind` | `#e6c84f` | `#806200` | `‖` and the circles |
 | `@thm_done` | `#9097a3` | `#5c626c` | `✓` |
