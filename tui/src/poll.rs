@@ -429,7 +429,7 @@ pub(crate) fn err_write(why: &str) -> String {
 
 /// Says `why` once in a message, after E_SAY.
 fn err_say(why: &str) {
-    tmux_set(&["display-message", "-l", &crate::pick::shown_text(&format!("{E_SAY} {why}"))]);
+    tmux_set(&["display-message", "-l", &crate::pick::shown_error(&format!("{E_SAY} {why}"))]);
 }
 
 /// @cockpit_poll_err's one rule for the poller's own texts: `why`, or "" for none, where `held` is

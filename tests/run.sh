@@ -2657,7 +2657,7 @@ ud() {                        # <fail -d from this call> <stdin> -> the loop's s
 # The popup: the first tree_diff fails. It says so, and opens no review.
 ud 1 ""; udrc=$?
 is "the review popup says the diff could not be read, status 124 (no review opened)" \
-   "cockpit: could not read the diff in $UDD/r|124" "$(head -1 "$UDD/msgs")|$udrc"
+   "#[nodim]cockpit: could not read the diff in $UDD/r|124" "$(head -1 "$UDD/msgs")|$udrc"
 # --request, the agent's way in: the popup's loop cannot read the diff, and the agent is told
 # so on stderr with status 1, not 0, which the skill reads as a review with no comments.
 "$TMUX_REAL" -L "$UD" -f /dev/null new-session -d -s t -c "$UDD/r" 'exec sleep 300' \
@@ -6513,7 +6513,7 @@ feed '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}'$'\n
     > /dev/null 2>&1
 hr_rc=$?
 is "sub-reconcile's Stop on a board that exits 3 and is silent ends inside 5 s, asks once (#2155, #2112)" \
-   "0|1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-reconcile exited 3; $hr_vh" \
+   "0|1|display-message -d 0 -l #[nodim]tmux-cockpit: cockpit-tui hook sub-reconcile exited 3; $hr_vh" \
    "$hr_rc|$(grep -c . "$HRD/v.log")|$(cat "$HRD/tmux.log")"
 : > "$HRD/none.in"; head -c 10485760 /dev/zero | tr '\0' x > "$HRD/big.in"
 printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"
