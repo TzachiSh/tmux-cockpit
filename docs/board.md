@@ -166,8 +166,10 @@ place is selected.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
 `↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
-`↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and `↑↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click on
-such a row scrolls a screenful that way, and the last agent you saw stays in sight.
+`↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
+`↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
+on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
+`↑` or beside it scrolls up, and one on the rest scrolls down.
 
 That click and `d` leave the selection where it is, so it can be out of sight. `Enter` and the other keys for an agent still
 mean it, and a key that moves goes on from it and shows it again. `d` shows the first of the done agents, with as many more

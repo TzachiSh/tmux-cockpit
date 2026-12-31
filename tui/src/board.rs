@@ -2810,7 +2810,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             .map(|&i| &v.panes[i])
             .filter(|p| hidden && p.part == Part::Done)
             .collect();
-        let (up, down, both) = if th.g.ascii { ("^", "v", "^v") } else { ("↑", "↓", "↑↓") };
+        let (up, down, both) = if th.g.ascii { ("^", "v", "^ v") } else { ("↑", "↓", "↑ ↓") };
         // one line alone speaks for both ends
         let one = more_down && !more_up && top > 0;
         let foot = if one {
@@ -2819,6 +2819,14 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             rows[last..].to_vec()
         };
         let down = if one { both } else { down };
+        if one && !v.lost {
+            // `beyond` starts with a space, the arrow up and a space: they scroll up, the rest of the line scrolls down
+            let up = Rect {
+                width: below.width.min(3),
+                ..below
+            };
+            drawn.add(up, Hit::Row(ABOVE));
+        }
         for (on, at, arrow, gone, hit) in [(more_up, above, up, &rows[..top], ABOVE), (more_down, below, down, &foot, BELOW)] {
             if on {
                 f.render_widget(beyond(arrow, gone, v.panes, &rest, w, th), at);
