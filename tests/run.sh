@@ -1194,7 +1194,7 @@ echo "== agent-state: recorded hook payloads walk the state by event table (#156
 # examples/claude-hooks.json runs for it, and the state it leaves from idle, running,
 # needs-input, error and done. A Stop that lists a shell, a monitor or a subagent leaves the pane
 # behind (#1561), and the idle prompt that follows it 60 s later leaves it as it is.
-# stop-watched-page, pre-tool-of-subagent and those of a teammate and a subagent are made after recorded ones and transcripts.
+# stop-watched-page is recorded from 2.1.358, its link replaced. pre-tool-of-subagent and those of a teammate and a subagent are made after recorded ones and transcripts.
 if need_tmux "recorded hook payloads"; then :; else
 SX="cockpit-sx-$$"; SOCKS="$SOCKS $SX"
 SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
