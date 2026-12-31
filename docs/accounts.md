@@ -69,15 +69,15 @@ pane, and the board then names no account for that pane
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
-5-hour and the weekly window a bar of what is used and the share used. A window that is low has a `⚠`,
-and where the row has room its end says `resets in 48m`, or `runs out in 2h` for one that runs ahead of its pace.
-Where it has none, the time to the reset stands behind the share, `⚠ 5h ━━━━━━━━━─ 92% 48m`. With no room for that
-either, as on a phone, the time stands in the place of the bar, `⚠ 5h 92% 48m`. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
+5-hour and the weekly window a bar of what is used, the share used and the time to the reset,
+`5h ━━━───────  35% 1h59m`. A window that is low has a `⚠`, and its time has its colour. Where the row has room, its
+end says `runs out in 2h` for one that runs ahead of its pace. With no room for the times, as on a phone, a low window has
+its own in the place of the bar, `⚠ 5h 92% 48m`, and the others have none. No
+column moves when an account turns low, but in a window too narrow for bars. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
 only draws the email. A long email is cut at its end, in the list and in the title.
 The email column is at least 20 cells wide, or the longest email's width when that is less.
-It comes before the words `resets in`: a row with no room for both has the time behind the share.
 Narrower than that, the title shows the selected account's email, or `no email`, in place of
 `start Claude as`. With no email on any account there is no email column. An account with no
 email, or none left once its control and bidi characters are
