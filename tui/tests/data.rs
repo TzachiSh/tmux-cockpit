@@ -244,6 +244,10 @@ fn planted_git_config_never_runs() {
     touch(200); // the control's diff may have refreshed the real index
 
     let (_, pm, _) = git_facts(&r.path());
+    // what the board draws of the tree: its changes and its commits (#3281)
+    let work = cockpit_tui::data::fleet::work_of(&r.path(), &r.dir.join(".git").display().to_string());
+    assert_eq!(work.commits.len(), 2);
+    assert!(work.changes.is_some());
     // #454: tracked lines only; the untracked file is `?1 new`
     assert_eq!(diffstat(&[&r.path()]).0, "2\t1\t1\t+2 -1  ?1 new\n");
     assert!(

@@ -159,7 +159,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | Waiting for you is never hidden: the bar of each session of a group says that an agent waits elsewhere | `#3097: each session of a group says that an agent waits elsewhere` | tests/run.sh |
 | 7 | Waiting for you is never hidden: a tab row that tmux cuts says that an agent past the cut waits | `#3101: where tmux cuts the tab row, its sign says` | tests/run.sh |
 | 7 | Waiting for you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
-| 7 | Waiting for you is never hidden: who waits is on top when the board opens, one that starts to wait never stays under the done line, and no row or digit moves while the board is open; one with all its agents done and hidden stays open and has none for a key | `who_waits_is_on_top_and_no_row_moves` | tui/tests/board.rs |
+| 7 | Waiting for you is never hidden: who waits is on top when the board opens, one that starts to wait never stays under the done line, and while the board is open no row moves and a digit stays with its agent, on the tiles and on the rows over the done line; one with all its agents done and hidden stays open and has none for a key | `who_waits_is_on_top_and_no_row_moves` | tui/tests/board.rs |
 | 7 | A claude stopped behind codex keeps its question, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_question_stays` | tui/tests/data.rs |
 | 7 | The bar and the board tell by one rule whose state a pane holds | `the_format_and_the_board_agree_on_whose_state_a_pane_holds` | tui/tests/resume.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
@@ -266,7 +266,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | calculation | What is used of the limits and when they reset, on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
 | calculation | A diff git cannot read is said, never shown as no changes, in the popup and to --request | `a diff that cannot be read is said, not shown as a clean tree (#944)` | tests/run.sh |
-| calculation | `fmt_dur` (beyond the countdown above), `fmt_tokens`, `ctx_text` and `fold::context` | none yet |  |
+| calculation | `fmt_dur` (beyond the countdown above), `ctx_text` and `fold::context` | none yet |  |
 | calculation | A template's text with its values cut out | `a_template_holds_the_text_with_its_values_cut_out` | tui/src/panel/reuse.rs |
 | mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
 

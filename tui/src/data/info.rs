@@ -348,6 +348,23 @@ fn base_of(dir: &str, mode: &str, br: &str, head: &str) -> Result<Base, BaseRead
     Ok(held("HEAD", "uncommitted", "uncommitted"))
 }
 
+/// What the last commits of the tree in `dir`, on `branch`, are read from ([`super::gitsafe::last_commits`]): all of HEAD on
+/// the default branch and in a repo with none, else only what the default branch does not have, as the rest is the work of
+/// others. None when git gave no answer.
+pub(super) fn own_commits(dir: &str, branch: &str) -> Option<String> {
+    let refs = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"];
+    let args = [&["for-each-ref", REFS, "--"][..], &refs].concat();
+    let (Some(0), out) = run_by(dir, &[], None, &args, Instant::now() + SCAN_WAIT).ok()? else {
+        return None;
+    };
+    let rows = String::from_utf8_lossy(&out).into_owned();
+    let (ohead, main, master) = default_refs(rows.lines());
+    Some(match default_of(ohead, main, master) {
+        Some((name, sha)) if name.strip_prefix("origin/").unwrap_or(&name) != branch => format!("{sha}..HEAD"),
+        _ => "HEAD".into(),
+    })
+}
+
 /// The first that is there among the three it is given, with its sha: origin/HEAD's target, else
 /// main, else master. They are [`review_base`]'s rungs after the upstream. `ohead` is
 /// origin/HEAD's `%(symref:short)` and sha, and the three come from [`default_refs`], so from the
