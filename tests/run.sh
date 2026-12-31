@@ -5090,7 +5090,7 @@ acx_set() {
 acx_bill() {
     "$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_said}' 2>/dev/null
 }
-# <mode> [<CUT_ON> <J>]: the switch through the stand-in; its last line, then |rc=<exit>
+# <mode> [<CUT_ON> <J>]: the switch through the stand-in; what it says, then |rc=<exit>
 acx_run() {
     local out rc
     rm -f "$acxd/once"
@@ -5099,7 +5099,7 @@ acx_run() {
         COCKPIT_LOG="$acxd/tui.log" \
         TMUX="$SOCKDIR/$ACX,0,0" "$COCKPIT_TUI_BIN" accounts switch "$acxp" 2>&1)
     rc=$?
-    printf '%s|rc=%s' "${out##*$'\n'}" "$rc"
+    printf '%s|rc=%s' "$out" "$rc"
 }
 # One cut, at the write's tenth clock call. The write's sets go in order: the spent mark, the
 # bill, the file, the said line, then the bill again, each twice. A set's name reads the clock
