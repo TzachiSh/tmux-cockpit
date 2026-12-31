@@ -115,7 +115,7 @@ question with its choices. The question comes first: choices that don't fit unde
 bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
 words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
 
-Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit. Agents that
+Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
@@ -127,8 +127,8 @@ shrinks to one line. Only after that does the list scroll. The popup is as high 
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes has `‖` with the time since its last sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and
-the part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
+question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
+part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
@@ -166,8 +166,10 @@ place is selected.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
 `↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
-`↑ 2 waiting for you · 1 more`. Agents under the done line count as done where that line is out of sight too. A click on
-such a row scrolls a screenful that way, and the last agent you saw stays in sight.
+`↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
+`↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
+on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
+`↑` or beside it scrolls up, and one on the rest scrolls down.
 
 That click and `d` leave the selection where it is, so it can be out of sight. `Enter` and the other keys for an agent still
 mean it, and a key that moves goes on from it and shows it again. `d` shows the first of the done agents, with as many more
@@ -265,13 +267,27 @@ between turns `waits:`. The ones that are done are counted in one row.
 
 ## The agent's screen (`w`)
 
-`w` shows the screen of the agent you are on in the place of its details. The list stays where it is. `w` again, or a click on
-`w hide live` in the key line, brings the details back. What you chose is kept for the next board.
+`w` shows the screen of the agent you are on, and `w` again, or a click on `w hide live` in the key line, hides it. What you
+chose is kept for the next board. Where it stands comes from the board's width (`board/live.rs`):
 
-Its first row is the agent's sign, name and branch. The worker captures as many rows as fit under it, and none while the
-screen is hidden.
+- From 150 columns it is at the right, behind a line. The list stays where it is. The commits leave its rows, and the newest
+  one of the agent you are on comes in under its changes, so the details go up by one row. It gives way when the text in the
+  frame needs all its four rows. In a window of about 280 columns or more the rows keep their commits, and the details stay as they are.
+- In a narrower one it takes the place of the details. A list of up to six rows stays as it is. A longer one gives rows to the
+  screen, so that 14 of its rows show, keeps at least six and scrolls. In a low window, one under 30 rows as with the keyboard
+  up, the list keeps three rows and the screen gets the rest. The rows of the find field and of the line above the list come
+  from the screen there. The agent you are on stays in view, and `w` again puts the list back as it was.
 
-The rest is the pane's own screen: its visible screen (`capture-pane -p -e` with
+The place of the line over the list, with `w` on and off, comes from the window and from how many rows the list asked for when
+the board opened. So do the empty rows between the parts of the list. An agent that comes or goes changes neither: a list that
+gets too long scrolls. `d` counts the rows again when it shows the agents that are done. A window that was low for a while and
+a filter that you clear leave the list as it was.
+
+One empty row always stays under the top border. The first row of the screen is the agent's sign and name, with `Live` at the
+right end, or in a narrow window the branch. The worker captures as many rows as fit under it, and none while the screen is
+hidden. When the agent's pane closes, the list goes to the next agent and its screen shows.
+
+Under that is the pane's own screen: its visible screen (`capture-pane -p -e` with
 no `-S`, so the blank rows below the cursor keep their places) and its cursor
 (`#{cursor_flag} #{cursor_y}`), read by one tmux command, so one fork. ANSI is
 kept, and it is capped at 64 KB. The used part of the screen
@@ -382,7 +398,7 @@ Inside the board, the list (the default layout):
 | `L` | as in the tiles |
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `d` | show or hide the agents that are done |
-| `w` | show or hide the [agent's screen](#the-agents-screen-w) in the place of its details |
+| `w` | show or hide the [agent's screen](#the-agents-screen-w) |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -438,7 +454,7 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On the list: `Enter open`, `i all details`,
+shrinks. `w` on the list, then `esc`, `?` and `Enter` go last (`chrome::fit`). On the list: `Enter open`, `i all details`,
 `r changes`, `w live` or `w hide live`, `? signs and keys` and `esc close`. On the tiles: `Enter open`, then the key that fits
 the agent, `a answer` on a `!` and `r review` on a `◆`. On any other agent that place is empty, so no key after it moves.
 `a` and `r` still work there, and stand under `?`. Then `f panel` and `i info`, then `x kill`, `o resume` on an ended agent
@@ -746,7 +762,7 @@ i         all details of the agent, with each subagent
 
 view
 d         show / hide the agents that are done
-w         show / hide the agent's screen in the place of its details
+w         show / hide the agent's screen
 ?         this help
 v         tiles / list
 ^L        sort again

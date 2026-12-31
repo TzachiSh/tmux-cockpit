@@ -20,12 +20,13 @@ use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 /// What a hint gives way by when a key line is too long, the lowest first: Enter's own act stays longest, then the
-/// key of the help, where all the others stand, then the way out.
+/// key of the help, where all the others stand, then the way out, then the board's live screen, which a tap hides.
 fn rank(k: &str) -> u8 {
     match k {
-        "Enter" => 3,
-        "?" | "F1" => 2,
-        _ if k == "q" || k.starts_with("esc") => 1,
+        "Enter" => 4,
+        "?" | "F1" => 3,
+        _ if k == "q" || k.starts_with("esc") => 2,
+        "w" => 1,
         _ => 0,
     }
 }
