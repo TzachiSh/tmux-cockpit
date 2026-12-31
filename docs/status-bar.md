@@ -15,7 +15,7 @@ happening.
 ```
 
 - **The bottom line holds only the window tabs.** Each tab shows the
-  window's worst agent state: `!` waiting for you, `✕` failed, `▶` running, `‖` running with nothing
+  window's worst agent state: `!` waiting for you, `✕` failed, `▶` works, `‖` works, but nothing
   new for 12 minutes, a yellow circle when the turn ended and something it started still runs, `✓` done, `·` idle.
   The circle fills with the time since that work began: `○`, `◔` from 30 minutes, `◑` from 1 hour, `◕` from 3, `●` from 5.
   It is `○` too when the start is not known. A tab with an unread review also shows `◆`. The current tab's

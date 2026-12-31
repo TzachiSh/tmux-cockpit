@@ -582,6 +582,30 @@ The idle notification (`idle_prompt`), which Claude Code sends 60 s after a `Sto
 leaves `behind` as it is. A review for a pane in `behind` is typed at once, as no turn runs. Auto mode restarts no pane
 in `behind`, and the switch by hand asks first.
 
+## The board's list of subagents
+
+The board's list of an agent's subagents reads Claude Code's own files, not the hooks:
+`<session>/subagents/agent-<id>.meta.json` and `agent-<id>.jsonl`, beside
+`@cockpit_transcript` (`<sid>.jsonl` -> `<sid>/subagents/`, used when it still
+resolves to a file in the projects tree), else beside the transcript the board
+reads for `@cockpit_session`. `data::subagents` caches each file on (mtime,
+length), and a pane with no such dir costs one failed `opendir`. A transcript
+on a new stamp is read for its first row and its tail: the last 8 KB, read again
+as the last 32 KB and then 256 KB while it lacks the newest assistant
+row or row timestamp (#2876).
+
+| field | from |
+|-------|------|
+| `ty`, `desc` | `agentType`, `description`, cleaned by `pick::clean`: a tab is a space, and control, bidi, line separator and paragraph separator characters are dropped (#1887) |
+| `kind` | `isFork: true` is a fork. A `teamName` is a teammate. Else a subagent |
+| `state` | `stoppedByUser: true` is stopped, even when the newest assistant row is an API error (the user's action wins). Else a TaskStop the [hook log](#subagent-event-log) recorded after the agent's last `start` is stopped, and so is an agent the log has running (a `start` its newest event) that the newest Stop's in-flight set leaves out. Else, when the hook log has the agent, its newest event: `start` is running, but `end-unknown` when its transcript has not been written for 15 minutes (an agent waiting on a permission prompt or a long tool call reads so too). `stop` is done (failed when the newest assistant row is an API error), but idle for a teammate. `idle` is idle. Else (no log, no `start` in its tail, or a `finished: true` written at or after the last `start`): for a finished agent, failed when the newest assistant row is an API error, done otherwise. For any other, `end-unknown` after the same 15 quiet minutes, else running. Finished is `finished: true` |
+| `started` | the first transcript row's `timestamp` |
+| `active_at` | the newest of the newest transcript row's `timestamp` (else the transcript's mtime) and the agent's last hook event. The age of an idle or end-unknown agent. Not part of the hash |
+| `finished_at` | none while running, idle or end-unknown, and for a finished agent with no transcript. Else the `timestamp` of the newest transcript row that has one, else the transcript's mtime. Rows win: a copy or restore moves the mtime, not the rows. A stopped agent takes the later of that and the meta file's mtime (the write that set `stoppedByUser`), since a stop during a long tool call comes after the newest row. With no transcript it is the meta file's mtime alone. On a live session the two agree to the second. Not part of the hash |
+
+Claude Code 2.1.317 sets `finished` when a task leaves `running`, for success and
+failure alike, so a failed run that left no API error row reads as done.
+
 ## Subagent event log
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
