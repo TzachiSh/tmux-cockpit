@@ -84,8 +84,9 @@ const GAP: &str = "  ";
 /// The cells before a window, in which the mark of a low one stands, and those before what comes next for one.
 const MARK_W: usize = 3;
 
-/// The cells of the longest text of what comes next, "runs out in 2h10m".
-const NEXT_W: usize = 17;
+/// The most cells the times of two low windows take behind their shares: " 4h59m" and two more, then " 9m30s"
+/// ([`View::layout`]).
+const TIMES_W: usize = 14;
 
 /// What a row has room for: the email's cells, none when the email is in the title, and the cells of each bar,
 /// none for no bar. `times` is the room behind each window's share for the time to the reset of a low one.
@@ -115,8 +116,9 @@ impl Fit {
 
 /// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email
 /// `email_w`: the email's column, cut at its end to fit but [`EMAIL_MIN`] wide at least, beside
-/// bars of 10 cells and what comes next for a low window. Then, the email in the title, bars of 10, of 5, and
-/// none, the floor, whatever `w` is. [`View::layout`] adds the times.
+/// bars of 10 cells and the times of low windows, as the email comes before the words of what comes next.
+/// Then, the email in the title, bars of 10, of 5, and none, the floor, whatever `w` is.
+/// [`View::layout`] adds the times.
 pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
     let of = |bar| Fit {
         email: 0,
@@ -124,7 +126,7 @@ pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
         times: [0; 2],
     };
     let wide = of(10);
-    let email = email_w.min(w.saturating_sub(wide.cells(name_w) + GAP.len() + MARK_W + NEXT_W));
+    let email = email_w.min(w.saturating_sub(wide.cells(name_w) + GAP.len() + TIMES_W));
     if email > 0 && email >= email_w.min(EMAIL_MIN) {
         return Fit { email, ..wide };
     }

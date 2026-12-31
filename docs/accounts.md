@@ -77,6 +77,7 @@ for `main` and `<folder>/.claude.json` for the others. The picker reads that val
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
 only draws the email. A long email is cut at its end, in the list and in the title.
 The email column is at least 20 cells wide, or the longest email's width when that is less.
+It comes before the words `resets in`: a row with no room for both has the time behind the share.
 Narrower than that, the title shows the selected account's email, or `no email`, in place of
 `start Claude as`. With no email on any account there is no email column. An account with no
 email, or none left once its control and bidi characters are
