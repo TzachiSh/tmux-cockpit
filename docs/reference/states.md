@@ -8,7 +8,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 |------|-------|
 | `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state. `compact` and `fork` keep it and write the own part alone, so the config folder is always that of the claude whose id is saved (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
-| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running` and the turn's start (see [What still runs](#what-still-runs), #2112) |
+| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change, or once the description is 30 minutes old, it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running` and the turn's start (see [What still runs](#what-still-runs), #2112) |
 | `UserPromptExpansion` | `session`: a skill or custom command the user typed as `/name`, or a typed prompt of an MCP server, runs no tool, so its used plugin notes the name here for the toolbar's numbers (#3238, see [Context fill and usage: the statusLine](#context-fill-and-usage-the-statusline)). No pane state |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input`: cockpit-tui's hook writes the ask and the state, with the pane's own part, in one tmux call. `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489). For `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see [how-it-works.md](../how-it-works.md#the-ask-on-a-waiting-pane)) |
@@ -1288,7 +1288,7 @@ Each Claude has a name and a description (#3112), and no Claude is asked for the
 both with `scripts/cockpit-msg name <Name> "<description>"` (#3064), as when the user tells it to. At the end
 of a turn that left one out, the `Stop` hook gives the pane one of its own, with no model call:
 
-- The description is the session's title, `@cockpit_title`, cut at a word to 60 columns, else the folder and its
+- The description is the session's title, `@cockpit_title`, cut at a word to 45 columns, else the folder and its
   branch, as `shop on main`. A title that holds a secret is not used. While the description is cockpit's, a
   title that comes later or changes replaces it.
 - The name is the first words of the title in CamelCase, up to 16 characters, without small words such as `the`:
@@ -1331,17 +1331,22 @@ The description is what the claude does now, in `@cockpit_desc`, with a mark of 
 `@cockpit_desc_by`, as the name may be the user's. It lives as an agent's name does. Its text has one
 rule, `described` in `tui/src/name.rs`, which the command, the start note and a layout restore go
 through: letters and digits of any language with their marks, spaces and `. , : - _ / ( ) + & ? ! '`, on one line of up
-to 60 columns. Any other character is taken out, so no tmux style, format or job is in it. A text with
-no word left, or a longer one, is refused, and the old description stays. A restore leaves such a one
-out.
+to 120 characters. Any other character is taken out, so no tmux style, format or job is in it. What a claude gives
+has up to 45 columns. A text with
+no word left, or a longer one, is refused, and the old description stays. A restore keeps a longer one of an
+older save.
 
-A prompt carries one line that reminds the claude of its description when the pane's folder is on
-another branch than it was when the description was written. `@cockpit_desc_branch` holds a sum of that
-branch's name. The hook reads HEAD's file and starts no git. A detached HEAD, a rebase under way, a HEAD
-that cannot be read and a reftable repo give no reminder and change nothing. The new branch is stored
+A prompt carries one line that shows the claude its description and asks for a new one if it no longer fits, in two cases.
+Another agent's message and the end of a background task start a turn with a prompt too. A long turn gets no line until the next one.
+
+**The description is old.** The claude wrote it, or got such a line, 30 minutes ago or more. `@cockpit_desc_at` holds that
+second. The line starts it anew, so it comes once in 30 minutes at most. A description with no time, as after a restore, is old.
+
+**The branch changed.** The pane's folder is on another branch than it was when the description was written.
+`@cockpit_desc_branch` holds a sum of that branch's name. The hook reads HEAD's file and starts no git. A detached HEAD, a rebase under way, a HEAD
+that cannot be read and a reftable repo count as no change. The new branch is stored
 after the line is printed, so a hook that ends between the two says it once more at the next prompt. An
-agent that works in another worktree than its pane's folder gets no reminder. A new task on the same
-branch gives none either. Nor does a description a restore put back, until the claude writes a new one.
+agent that works in another worktree than its pane's folder gets no line for its branch.
 
 ### A session has its pane's name
 

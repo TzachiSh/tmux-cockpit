@@ -102,7 +102,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_at}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -135,6 +135,8 @@ pub struct Had {
     pub desc: String,
     pub desc_by: String,
     pub desc_branch: String,
+    /// When the claude wrote it or was last reminded of it ([`DESC_AT`](crate::name::DESC_AT)).
+    pub desc_at: String,
     /// #3112: whether cockpit gave the name and the description, and the session's title.
     pub role_auto: bool,
     pub desc_auto: bool,
@@ -145,8 +147,8 @@ pub struct Had {
 
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
-/// hand-set folder may hold any byte. The last nine are the pane's name and its mark, its
-/// description, that one's mark and its branch, whether cockpit gave each of the two, the session's title and
+/// hand-set folder may hold any byte. The last ten are the pane's name and its mark, its
+/// description, that one's mark, its branch and its time, whether cockpit gave each of the two, the session's title and
 /// the one cockpit gave it. Before them comes
 /// [`SANDBOXED`], the one before it 1 when the record is, and the one before that 1 when [`RESTARTED`] names the pane's process,
 /// 2 when it names another, and 0 when it is unset.
@@ -156,6 +158,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
     let (rest, title) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc_auto) = rest.rsplit_once('\u{1f}')?;
     let (rest, role_auto) = rest.rsplit_once('\u{1f}')?;
+    let (rest, desc_at) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc_branch) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc_by) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc) = rest.rsplit_once('\u{1f}')?;
@@ -196,6 +199,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         desc: desc.into(),
         desc_by: desc_by.into(),
         desc_branch: desc_branch.into(),
+        desc_at: desc_at.into(),
         role_auto: role_auto == "1",
         desc_auto: desc_auto == "1",
         title: title.into(),
@@ -319,6 +323,14 @@ pub fn moved(seen: &Seen, had: &Had) -> Option<(String, String)> {
     let was = Some(&had.desc_branch).filter(|m| m.len() == 16 && m.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let now = crate::name::branch_mark(&folder(seen, had))?;
     (now != *was).then(|| (was.clone(), now))
+}
+
+/// Whether the pane's description was written, and last reminded of, [`DESC_OLD`](crate::name::DESC_OLD) or more ago
+/// at `now`. One with no time, as after a restore, is old.
+pub fn old(had: &Had, now: u64) -> bool {
+    had.desc_at
+        .parse::<u64>()
+        .map_or(true, |at| now.saturating_sub(at) >= crate::name::DESC_OLD)
 }
 
 /// The folder a @cockpit_dir_before record names, read by the form [`calls`] writes (#323, #2112):
@@ -550,6 +562,7 @@ mod tests {
             desc: String::new(),
             desc_by: String::new(),
             desc_branch: String::new(),
+            desc_at: String::new(),
             role_auto: false,
             desc_auto: false,
             title: String::new(),

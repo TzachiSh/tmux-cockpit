@@ -193,7 +193,7 @@ pub static ALL: [Setting; 90] = [
     key("@cockpit_reload_key", "Reload", "Loads the tmux config and cockpit again.", "R"),
 
     row("@cockpit_statusbar", "Cockpit's bar", "Cockpit's status bar, borders and window names. Off gives you back your own.", ON_OFF, "on", When::Reload).of(LOOK),
-    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
+    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and the panel's big buttons. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
     row("@cockpit_icons", "Icons", "The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Drawn).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
@@ -206,7 +206,7 @@ pub static ALL: [Setting; 90] = [
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
     row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
 
-    row("@cockpit_panel_mode", "Panel layout", "Tablet has bigger buttons, for a finger. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
+    row("@cockpit_panel_mode", "Panel layout", "Tablet has bigger buttons, for a finger. Auto is tablet where the bar has its touch buttons, and under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_model", "Panel model", "The model the panel starts on. More in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
@@ -1172,7 +1172,7 @@ mod tests {
 
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
     const OWN: &str = "agentview attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
-        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
+        cfg_any cfg_unseen cwd desc_auto desc_at desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
         layout_last made poll_dir poll_err poll_pid quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
         sandboxed session spent started subs transcript turn";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
@@ -1280,7 +1280,7 @@ mod tests {
             ALL.iter().filter(|s| s.group == COLOURS && !s.default.is_empty()).count()
         );
         let mode = "@cockpit_panel_mode";
-        assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
+        assert!(bar.contains(&format!("#{{E:@cockpit_is_touch}},tablet,{}}}", default(mode))));
         held.push(mode);
         assert!(bar.contains(&format!("#{{@panestate_ctx}},{CONTEXT_FROM}}}")));
         assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));

@@ -57,7 +57,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
         crate::store::own_leaf(d, crate::store::euid()).unwrap();
         let mut a = App::new("%0", Capture::default());
-        (a.size, a.templates, a.history) = (Some((80, 24)), Some(d.into()), Some(Ok(d.into())));
+        (a.templates, a.history) = (Some(d.into()), Some(Ok(d.into())));
         // the saved template `t`, with `about` typed for it, on its changes
         let edit = |a: &mut App, about: &str, vars: &str| {
             let body = if vars.is_empty() {

@@ -6217,6 +6217,13 @@ ow_names() { "$TMUX_REAL" -L "$OWN" list-panes -s -t t -F '#{@cockpit_role}#{@co
 ow_got="$(ow_say 0 Builder 'a#[fg=red]b "#(touch ran)"') $(ow_say 1 Builder sells)$(ow_say 1 Builder)"
 ow_got="$ow_got $(ow_say 0 prompt)"; git -C "$OWD/w" symbolic-ref HEAD refs/heads/other
 ow_got="$ow_got$(ow_say 0 prompt)$(ow_say 0 prompt)"
+# a prompt asks after a description of 30 minutes or with no time, once, and after a fresh one not
+ow_at() { "$TMUX_REAL" -L "$OWN" set-option -p -t %0 @cockpit_desc_at "$(($(date +%s) - $1))"; ow_say 0 ask; }
+ow_old="$(ow_say 0 ask) $(ow_at 1700) $(ow_at 1800)$(ow_say 0 ask) "
+"$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_desc_at; ow_old="$ow_old$(ow_say 0 ask)$(ow_say 0 ask)"
+ow_old="$ow_old $(ow_say 0 Builder "$(printf %046d 0)")$(ow_say 1 Builder2 "$(printf %045d 0)" | tail -c 3)"; ow_say 1 Builder sells >/dev/null
+is "a prompt reminds a claude once of a description that is 30 minutes old or has no time, and a new one has up to 45 columns" \
+   "0 0 10 10 :1:0" "$ow_old"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work sells) $(ow_names)"
 OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; echo hi > "$OWD/sum"; echo body > "$OWD/body"
