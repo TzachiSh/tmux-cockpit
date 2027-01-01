@@ -171,7 +171,7 @@ fn next(w: Window, week: bool, now: u64) -> Option<String> {
     let words = match w.runs_out().map(|s| now + s) {
         Some(at) if week => clock(at, now).map(|(day, _)| format!("runs out {}", day.unwrap_or("today"))),
         Some(at) => said(at).map(|t| format!("runs out {t}")),
-        None if w.low() => said(now + w.left).map(|t| format!("resets {t}")),
+        None if w.low() => said(now + w.left?).map(|t| format!("resets {t}")),
         None => return None,
     };
     Some(words.unwrap_or_default())

@@ -74,6 +74,8 @@ pub struct Pick {
     pub kind: chrome::Kind,
     /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
     pub count: Option<String>,
+    /// the columns and rows under which the card stands in its place
+    pub least: (u16, u16),
     /// One row for each of its lines, each cut to the width.
     pub header: String,
     pub preview: Option<String>,
@@ -339,6 +341,7 @@ impl Pick {
             fact: clean(&o.fact),
             kind: |s| chrome::Fact::Place(s),
             count: None,
+            least: LEAST,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
             copy: o.copy,
@@ -435,7 +438,7 @@ impl Pick {
         if (ctrl && k.code == KeyCode::Char('c')) || (k.code == KeyCode::Esc && self.help.is_none()) {
             return Outcome::Cancel;
         }
-        if too_small(area) {
+        if chrome::too_small(area, self.least) {
             self.help = None;
             return Outcome::Continue;
         }
@@ -495,7 +498,7 @@ impl Pick {
 
     /// The wheel scrolls the window, and the selection stays in it.
     pub fn wheel(&mut self, m: MouseEvent, area: Rect) {
-        if too_small(area) || self.help.is_some() {
+        if chrome::too_small(area, self.least) || self.help.is_some() {
             return;
         }
         let room = self.room(area);
@@ -575,7 +578,7 @@ pub fn render(f: &mut Frame, area: Rect, p: &Pick, th: &Theme) -> Drawn {
 }
 
 pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look) -> Drawn {
-    if let Some(card) = chrome::small(f, area, th, LEAST) {
+    if let Some(card) = chrome::small(f, area, th, p.least) {
         return card;
     }
     if let Some(top) = p.help {

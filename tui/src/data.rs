@@ -1616,7 +1616,8 @@ impl Busy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
     pub used: u8,
-    pub left: u64,
+    /// None for a window that has not begun: nothing of it is used, and no reset is set.
+    pub left: Option<u64>,
     pub warn: bool,
     pub out: Option<u64>,
 }
@@ -1676,12 +1677,13 @@ impl Allowance {
         let (at, [w5, w7]) = reading_fields(s)?;
         // None: no such window, or none open now
         let age = now.saturating_sub(at);
-        let window = |w: Option<(u8, u64)>, line: Option<u8>, kind: (u64, u64)| {
+        let window = |w: Option<(u8, Option<u64>)>, line: Option<u8>, kind: (u64, u64)| {
             let (used, reset) = w?;
-            let left = reset.saturating_sub(now);
+            let left = reset.map(|r| r.saturating_sub(now));
             let warn = line.is_some_and(|l| 100 - used <= l);
-            let out = runs_out(used, left, age, kind).map(|s| s.saturating_sub(age));
-            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn, out })
+            let out = left.and_then(|left| runs_out(used, left, age, kind)).map(|s| s.saturating_sub(age));
+            left.is_none_or(|l| (1..=RESET_MAX).contains(&l))
+                .then_some(Window { used, left, warn, out })
         };
         let (five, week) = (window(w5, lines.five, FIVE), window(w7, lines.week, WEEK));
         let a = Allowance { age, five, week };
@@ -1691,20 +1693,23 @@ impl Allowance {
 
 /// #1603: a reading's fields: the minute it was read, then the 5-hour and the weekly window, each
 /// its used share and its reset, or `None` ([`reading_fields`]).
-pub(crate) type Fields = (u64, [Option<(u8, u64)>; 2]);
+pub(crate) type Fields = (u64, [Option<(u8, Option<u64>)>; 2]);
 
 /// #1603: the fields of `@panestate_rl` as scripts/agent-context writes them, for
 /// [`Allowance::parse`] and for an account's kept reading: the minute it was read, then each
 /// window's used share and reset in epoch seconds, `None` for `-_-`, the one spelling of a window
-/// the payload lacked. `None` for a value of another shape: another count of fields, a share over
+/// the payload lacked. A reset alone is `-` for a window that has not begun. `None` for a value of another shape: another count of fields, a share over
 /// 100, a number not plain digits.
 pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
     let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
-    let window = |u: &str, r: &str| -> Option<Option<(u8, u64)>> {
+    let window = |u: &str, r: &str| -> Option<Option<(u8, Option<u64>)>> {
         if (u, r) == ("-", "-") {
             return Some(None);
         }
-        Some(Some((u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?, num(r)?)))
+        Some(Some((
+            u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?,
+            if r == "-" { None } else { Some(num(r)?) },
+        )))
     };
     let f: Vec<&str> = s.split('_').collect();
     let [at, u5, r5, u7, r7] = f[..] else { return None };
@@ -3818,7 +3823,8 @@ pub struct LayoutPane {
     pub claude_session: Option<String>,
     /// #2974: `claude_session`, `cfg` and `resume_dir` are not those of the claude whose argv `runs`
     /// holds ([`others_session`]), as with two claudes in one shell and the older one back in front,
-    /// until its next prompt. An argv that resumes that session is its own.
+    /// until its next prompt. An argv that resumes that session is its own. Never for a pane that holds no
+    /// session id, as there is none to take for another agent's.
     pub other_named: bool,
     /// #3037: its claude runs in a sandbox ([`agents::apart`]), which a resume starts it without
     pub apart: bool,
@@ -3942,7 +3948,8 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     let id = unsentinel(f[Field::Sess.i()]);
     let resumes = matches!(&runs, Runs::Claude(Some(argv)) if !id.is_empty() && argv.contains(&id));
     let apart = read.as_ref().is_some_and(|pid| agents::apart(pid, f[Field::Pid.i()]));
-    let other_named = !resumes && read.is_some_and(|pid| others_session(f, &pid));
+    // a pane that holds no session id has none of another agent's: its save says that no id was saved
+    let other_named = !id.is_empty() && !resumes && read.is_some_and(|pid| others_session(f, &pid));
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
     let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
     Some(LayoutPane {

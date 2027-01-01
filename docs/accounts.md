@@ -48,12 +48,12 @@ when tmux cut its read of the pane.
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
   state folder (`XDG_STATE_HOME`, else `~/.local/state`), from the status line of any pane on
-  that account. A pane whose last answer came before another's, and whose reading gives a window
+  that account, and from the accounts picker, which asks for it (below). A pane whose last answer came before another's, and whose reading gives a window
   a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
   window 99.01% used reads 100%. A line says `no reading` when no pane on the account has
-  passed a reading yet, `reset since its reading` when each window of its reading has reset
+  passed a reading yet and the picker has read none, `reset since its reading` when each window of its reading has reset
   since, `cannot read its reading: <why>` for a file it cannot read, and
   `not a reading: "<text>"` for one that holds no reading.
   So does an `accounts/` folder that is a link, another user's or open to others: no
@@ -69,11 +69,33 @@ pane, and the board then names no account for that pane
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
-5-hour and the weekly window a bar of what is used, the share used and the time to the reset,
-`5h ━━━───────  35% 1h59m`. A window that is low has a `⚠`, and its time has its colour. One that runs
-ahead of its pace is low too: a line under the list says when it is used up for the chosen account, `⚠ 5h runs out in 45m`. With no room for the times, as on a phone, a low window has
-its own in the place of the bar, `⚠ 5h 92% 48m`, and the others have none. No
-column moves when an account turns low, but in a window too narrow for bars. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
+5-hour and the weekly window a bar of what is used, the share used and the time to the reset. An account
+whose name is a number reads `account 2`. A window that is low has a `⚠`, and its time has its colour. One that runs
+ahead of its pace is low too: a line under the list says when it is used up for the chosen account, `⚠ 5h runs out in 45m`.
+`none` stands for a limit that the account doesn't have, and `0%` for one of which nothing is used: it has no reset time yet.
+In a wide window the limit of one model has a column, `Fable 42%  4d`. Else the line under the list says it for the
+chosen account. Where there is no room for the header, as on a phone, each row has `5h` and `7d` in it, and only a low
+window has its time. The popup is as wide as the emails need and as high as its rows, and no column moves when an answer comes.
+
+**How it gets the limits.** It opens with the readings that are kept. It asks each account whose reading is more than
+5 minutes old, or that it has not asked for 5 minutes, as only its own question gives the limit of one model. It asks them all at once, and `r` asks all of them. Add account asks once after the login. Nothing asks in the background.
+The question is `claude -p /usage`, which makes no model request and uses nothing of the limits. It needs Claude Code 2.1.273.
+It runs in safe mode, so it starts no hook, plugin or MCP server, in the empty folder `tmux-cockpit/anthropic-none`, with
+the environment of the login check below. Cockpit never reads the login's token. The 5-hour and the weekly limit go
+into the account's reading, the file the status line writes too, and the newer one wins. A share never falls before its reset. So one
+that is 1 lower under the same reset is the kept share rounded otherwise: that one stays, and the row is as new as the answer. One that is
+lower still, or a model's share under its kept one, shows that the answer is old: nothing of it is kept, and the row goes on saying how old its reading is. The limit of one model goes into
+`tmux-cockpit/accounts/<name>.model`, and the status line doesn't know it, so it can be older and then says so. Nothing else
+of the answer is kept. Claude Code first adds up the old conversations of the account's folder, so an account with
+gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
+in the same folder and environment just before, so a `claude` that picks its version by the folder is asked as the one checked.
+
+A row says `reading…` while its account is asked, and how old its reading is once that is over 5 minutes. When the
+limits can't be read, a row with nothing to show says why, and the line under the list says what to do. Claude Code can
+give figures up to 60 minutes old when its own request is refused, and doesn't say so. Cockpit sees it only where a share is
+lower than the kept one, as above. Else the row shows them as new.
+
+The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
 only draws the email. A long email is cut at its end, in the list and in the title.
@@ -86,7 +108,7 @@ in its place, in the column or the title, and the reason is logged in `tmux-cock
 `accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_running` while it has room, `@thm_error` when it is low, which is at its
 warning line ([Allowance warnings](#allowance-warnings)) or ahead of its pace, and `@thm_needs` when it is used up. The
 toolbar under Claude Code's text box goes by the same rules. A reading 5 minutes old or
-more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
+more is drawn dim. As the picker opens it
 asks each account's `claude auth status` whether that folder is logged in: a name is faint until its
 answer comes, but for the lit one, a folder that is not logged in says `not logged in` in place of its windows, and one
 whose claude gives no answer says `login unknown`. Each check runs for at most 10 s, and one still

@@ -459,7 +459,8 @@ on top.
     or a claude outside any sandbox is in front (#3009). An argv that resumes that session is its own.
     Then `session` is `null` and
     `args_fault` is `the claude in it was not the one its hooks last named, whose session the pane
-    held, so its conversation is not known`. Save a layout again when a save from before #2974 had
+    held, so its conversation is not known`. A pane that holds no session id has none of another
+    agent's: its flags are kept, and a restore says `no session id saved`. Save a layout again when a save from before #2974 had
     two agents in one shell: it may join one claude's flags to the other one's session.
   - Claude Code behind a wrapper (#2169). tmux names a pane by its foreground job, so a script
     that runs claude names its pane by its interpreter, `sh`. When the board calls such a pane
