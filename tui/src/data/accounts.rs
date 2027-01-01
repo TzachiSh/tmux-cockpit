@@ -95,14 +95,14 @@ pub(crate) fn home_from(home: Option<&str>) -> Result<String, String> {
 const LAST: u32 = 999;
 
 /// The empty file in an account's folder that says Add account made it, so that one with no login yet, or a login with
-/// no email, is listed ([`way_in`]). Its login window holds a lock on it.
+/// no email, is listed ([`way_in`]).
 const MADE: &str = ".cockpit-made";
 
 /// The most letters of a name typed for an account. A folder there already may have a longer one.
 const TYPED_MAX: usize = 12;
 
 /// Why no account can be made with the typed `name` under `home`: its letters, its length, or a folder that is there
-/// already, but not one an Add account left half made ([`unused`]).
+/// already.
 pub(crate) fn name_refused(home: &str, name: &str) -> Option<String> {
     let entry = folder_of(home, name);
     if name == MAIN {
@@ -111,38 +111,20 @@ pub(crate) fn name_refused(home: &str, name: &str) -> Option<String> {
         Some("only letters, digits, - and _".into())
     } else if name.len() > TYPED_MAX {
         Some(format!("at most {TYPED_MAX} letters"))
-    } else if entry.symlink_metadata().is_ok() && !unused(&entry) {
+    } else if entry.symlink_metadata().is_ok() {
         Some(format!("~/{PREFIX}{name} exists already"))
     } else {
         None
     }
 }
 
-/// Whether `dir` is a folder that an Add account made and left with nothing in it but [`MADE`], and no login window
-/// has it.
-fn unused(dir: &Path) -> bool {
-    let only = |mut d: std::fs::ReadDir| d.all(|e| e.is_ok_and(|e| e.file_name() == MADE));
-    dir.symlink_metadata().is_ok_and(|m| m.is_dir())
-        && dir.join(MADE).is_file()
-        && std::fs::read_dir(dir).is_ok_and(only)
-        && hold_made(dir).is_ok()
-}
-
-/// The lock of `dir`'s login window on its [`MADE`].
-pub(crate) fn hold_made(dir: &Path) -> std::io::Result<crate::store::Held> {
-    crate::store::hold(std::fs::File::open(dir.join(MADE))?, libc::LOCK_EX, std::time::Duration::ZERO)
-}
-
-/// The folder for a new account `name`, made here under `home` with mode 0700 and [`MADE`] in it, or the [`unused`]
-/// one. Making a folder fails on any entry already there, so it never takes one it did not make.
+/// The folder for a new account `name`, made here under `home` with mode 0700 and [`MADE`] in it. Making a folder fails on any entry already there, so it never takes one it did not make.
 pub(crate) fn named_folder(home: &str, name: &str) -> Result<PathBuf, String> {
     if let Some(why) = name_refused(home, name) {
         return Err(why);
     }
     let d = folder_of(home, name);
-    if !unused(&d) {
-        make(&d).map_err(|e| format!("cannot make {}: {e}", crate::store::shown(&d)))?;
-    }
+    make(&d).map_err(|e| format!("cannot make {}: {e}", crate::store::shown(&d)))?;
     Ok(d)
 }
 

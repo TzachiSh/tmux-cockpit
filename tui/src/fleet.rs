@@ -2340,7 +2340,7 @@ fn not_there(pane: &str) -> String {
 /// claude in under it ([`add_args`]), then runs the board's command, which the plugin keeps in
 /// `@cockpit_tui_cmd`, with the folder's mark
 /// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux refuses the window
-/// the folder, still empty, goes again. When tmux does not answer, the window may still open and
+/// the folder goes again. When tmux does not answer, the window may still open and
 /// log in under the folder, so it stays and the error names it (#2695).
 fn accounts_add(pane: &str, name: Option<&str>) -> Result<(), String> {
     use crate::data::accounts::{named_folder, next_folder, unmake};
@@ -2369,7 +2369,7 @@ fn accounts_add(pane: &str, name: Option<&str>) -> Result<(), String> {
     match opened {
         Ok(_) => Ok(()),
         Err(e @ crate::data::WriteError::Late(_)) => Err(format!(
-            "{e}. {} is kept for its login. If no Add account window opens, it is empty and safe to remove",
+            "{e}. {} is kept for its login. If no Add account window opens, nobody is logged in there and it is safe to remove",
             crate::store::shown(&dir)
         )),
         Err(e) => {
@@ -2476,16 +2476,6 @@ fn accounts_login(dir: &str, mark: Option<&str>, managed: &Path) -> i32 {
     }
     // login's waitid returns at a SIGHUP
     crate::panics::catch_signals(&[libc::SIGINT, libc::SIGHUP], on_login_signal);
-    // while it is held, no other Add account takes this folder for one left half made. With none to hold,
-    // the steps say that the folder is not Add account's
-    let held = crate::data::accounts::hold_made(Path::new(dir));
-    if held.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock) {
-        let at = crate::store::shown(Path::new(dir));
-        stderr_note(&format!("another Add account window logs in to {at}, so this one does nothing"));
-        crate::out::line("Enter closes this window");
-        wait_enter();
-        return 1;
-    }
     if let Err(e) = claude_child(dir, "auth login", "the login") {
         stderr_note(&e);
     }

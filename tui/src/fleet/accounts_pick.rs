@@ -710,7 +710,8 @@ impl View {
 
     /// The lines under the list in `w` cells while a name is typed: the name, then why it was refused or what Enter does.
     fn naming(&self, n: &Naming, next: Option<u32>, w: usize, th: &Theme) -> Vec<Line<'static>> {
-        let asks = "Name of the new account: ";
+        // the longest name and the cursor stay whole in the narrowest window
+        let asks = if w < 38 { "Name: " } else { "Name of the new account: " };
         let meta = Style::new().fg(th.meta);
         let name = self.g.trunc_left(&pick::clean(&n.text), w.saturating_sub(asks.len() + 1));
         let typed = Line::from(vec![
