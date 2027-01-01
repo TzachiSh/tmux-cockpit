@@ -523,6 +523,17 @@ impl Popup {
                 let pad = chrome::lead(th, true, i + 1, mark).width();
                 o.lines.extend(preview(th, p, pad, w, cap(room)));
             }
+            // the number is a key, so it has the color of one on each row; the lit row has it already
+            if !(self.on && i == self.cur[s]) {
+                let first = o.lines.remove(0);
+                let (key, label) = first.spans[0].content.split_at(1 + (i + 1).to_string().len());
+                let mut spans = vec![
+                    Span::styled(key.to_string(), chrome::name(th, true)),
+                    Span::styled(label.to_string(), first.spans[0].style),
+                ];
+                spans.extend(first.spans.into_iter().skip(1));
+                o.lines.insert(0, Line::from(spans));
+            }
             if i > 0 && !boxed {
                 lines.push(Line::default());
             }
