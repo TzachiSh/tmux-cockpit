@@ -160,14 +160,37 @@ pub fn cksum(data: &[u8]) -> u32 {
     !crc
 }
 
-/// The name of pane `id` across tmux servers, [`crate::hook::review::key`], on the server this
-/// process talks to (#3357).
-fn pane_key(id: &str) -> Result<String, String> {
-    let socket = super::passed_on(&["socket_path"])?.concat();
+/// The tmux server this process talks to: its socket, the mark of its process
+/// ([`super::agents::proc_mark`], its pid and start) and when it started, in seconds.
+struct Server {
+    socket: String,
+    mark: String,
+    start: u64,
+}
+
+fn server() -> Result<Server, String> {
+    let said = super::passed_on(&["socket_path", "pid", "start_time"])?;
+    let [socket, pid, start] = &said[..] else {
+        return Err("tmux did not say which server it is".into());
+    };
     if !socket.starts_with('/') {
         return Err("tmux did not say where its socket is".into());
     }
-    Ok(crate::hook::review::key(&socket, id))
+    let mark = super::agents::proc_mark(&super::agents::proc_root(), pid);
+    let start = start.parse().map_err(|_| "tmux did not say when its server started".to_string())?;
+    Ok(Server {
+        socket: socket.clone(),
+        mark: mark.ok_or("the start of the tmux server's process can't be read")?,
+        start,
+    })
+}
+
+/// The name of pane `id` across tmux servers and their restarts (#3357, #3428):
+/// [`crate::hook::review::key`] on the server this process talks to, then `-` and that server's
+/// mark. A pane id starts again at `%0` with each server, so a later server on the same socket
+/// gets another name.
+fn pane_key(s: &Server, id: &str) -> String {
+    format!("{}-{}", crate::hook::review::key(&s.socket, id), s.mark)
 }
 
 /// `review/` in [`crate::store::state_root`] (#1588). None with no state folder, where tmux-review keeps none.
@@ -176,10 +199,30 @@ fn review_root() -> Option<PathBuf> {
     Some(crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?.join("review"))
 }
 
-/// The folder in `review/` that holds the review of pane `id`, by its [`pane_key`], and the repo root.
-/// tmux-review asks for it with `cockpit-tui review-name`.
+/// The folder in `review/` that holds the review of pane `id`, by its [`pane_key`] and the repo root.
+/// tmux-review asks for it with `cockpit-tui review-name`. A review that this server began before
+/// #3428 is read where it is ([`before_mark`]).
 fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf, String> {
-    Ok(review.join(format!("{}-{}", pane_key(id)?, cksum(root.as_bytes()))))
+    let (s, sum) = (server()?, cksum(root.as_bytes()));
+    let old = review.join(format!("{}-{sum}", crate::hook::review::key(&s.socket, id)));
+    Ok(match before_mark(&old, s.start) {
+        true => old,
+        false => review.join(format!("{}-{sum}", pane_key(&s, id))),
+    })
+}
+
+/// #3428: whether `old`, a review folder named with no server mark, is this server's own: it or a
+/// file in it was written since the server started at `start`. Any other is an earlier server's,
+/// for a pane that is gone, and no pane gets it. This is the one name of before #3428 that is
+/// read, as the owner's unsent comments must outlive the update. It can go once no server that
+/// ran before the update still runs.
+fn before_mark(old: &std::path::Path, start: u64) -> bool {
+    let written = |p: &std::path::Path| {
+        let at = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
+        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+    };
+    let inside = std::fs::read_dir(old).into_iter().flatten().flatten().map(|e| e.path());
+    inside.chain([old.to_path_buf()]).filter_map(|p| written(&p)).any(|at| at >= start)
 }
 
 /// `cockpit-tui review-name %N [<root>]` (#3357), for tmux-review: with a root the pane's
@@ -187,7 +230,7 @@ fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf
 /// Exit 0, 1 with the reason on stderr, and 2 for wrong arguments.
 pub fn review_name_main(args: &[String]) -> i32 {
     let name = match args {
-        [id] if crate::board::is_pane_id(id) => pane_key(id),
+        [id] if crate::board::is_pane_id(id) => server().map(|s| pane_key(&s, id)),
         [id, root] if crate::board::is_pane_id(id) && !root.is_empty() => review_root()
             .ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
             .and_then(|review| {

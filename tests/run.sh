@@ -3137,6 +3137,23 @@ ts_send() { ts "$1" "$DIR/scripts/tmux-review" --deliver '' "$TSP" "$TSD/store" 
 ts_send "$TSA"; tsf=$(ls "$TSD/rt"); ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"
 is "long reviews on one server delete none of the other's review files, and only the oldest of their own" \
     "there|4" "$([ -n "$tsf" ] && [ -f "$TSD/rt/$tsf" ] && echo there)|$(ls "$TSD/rt" | wc -l | tr -d ' ')"
+# #3428: a pane id starts again at %0 with each server. A new server on the socket has a pane of
+# the old number, and that pane gets none of the old pane's comments, which stay on disk.
+tsbefore=$TSP
+fresh_server -L "$TSA" -f /dev/null -- -d -s t -x 100 -y 30 -c "$TSR" 'exec -a claude cat'
+TSP=$("$TMUX_REAL" -L "$TSA" display -p -t t '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$TSA" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$TSA" display -p '#{pane_current_command}' >/dev/null 2>&1
+is "after a restart of the server a pane of the old number gets none of the old pane's comments, and they stay on disk" \
+    "$tsbefore|none|there" "$TSP|$(ts_unsent "$TSA")|$([ -s "$tsdir/comments.md" ] && echo there)"
+# The update: comments that this server kept under the name of before #3428, with no server in it,
+# are still the pane's. An earlier server's, last written before this one started, are nobody's.
+tsnew=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" "$TSR" 2>&1); tskey=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" 2>&1)
+tsold="${tsnew%/*}/${tskey%-*}-${tsnew##*-}"
+mkdir -p "$tsold"; printf '## a:1 (+)\n> x\nkept before the update\n\n' > "$tsold/comments.md"
+tsown=$(ts_unsent "$TSA"); touch -d '2020-01-01' "$tsold/comments.md" "$tsold"
+is "comments this server kept under the old name are still the pane's, and an earlier server's are not" \
+    "1 not sent|none" "$tsown|$(ts_unsent "$TSA")"
 unset -f ts ts_unsent ts_send
 "$TMUX_REAL" -L "$TSA" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$TSB" kill-server >/dev/null 2>&1
 fi
