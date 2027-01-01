@@ -6544,11 +6544,11 @@ ow_up 4 w; ow_send 0 Painter >/dev/null; ow_n="$OWD/.claude/projects/$(printf '%
 mkdir -p "$ow_n"; : > "$ow_n/0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b64.jsonl"
 : > "$OWD/good"; ow_got2="$ow_got2|$(ow_restart "$OWD/slow")"; rm "$OWD/good"
 ow_got2="$ow_got2|$(ow_restart false) $(ow_msg 0 back)"; ow_msg 0 heard "$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | tr '\n' ' ')" >/dev/null
-"$TMUX_REAL" -L "$OWN" respawn-pane -k -t %4 "exec $OWD/claude"; ow_up 4 w; ow_say 4 ask >/dev/null; ow_send 0 Painter >/dev/null
+"$TMUX_REAL" -L "$OWN" respawn-pane -k -t %4 "exec $OWD/claude"; ow_up 4 w; ow_say 4 ask >/dev/null; ow_say 4 stop >/dev/null; ow_send 0 Painter >/dev/null
 ow_got2="$ow_got2|$("$TMUX_REAL" -L "$OWN" display-message -p -t %4 '#{@panestate}')"; ow_got2="$ow_got2|$(ow_restart "$OWD/slow") $(ow_msg 0 back)"
-ow_tell() { printf '{"notices":["ID"],"text":"Cockpit, not the user: shop/%s was closed with %s of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}' "$1" "$2"; }
+ow_tell() { printf '{"notices":["ID"],"text":"Cockpit, not the user: %s was closed with %s of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}' "$1" "$2"; }
 is "message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board" \
-   "1 $(ow_tell Tailor 2)|[] 0 |[] 1 1 $(ow_tell Painter 3)|running|[] 1 1 $(ow_tell Painter 4)" "$ow_got2"
+   "1 $(ow_tell shop/Tailor 2)|[] 0 |[] 3 1 $(ow_tell shop/Painter 3)|done|[] 3 1 $(ow_tell w/Painter 4)" "$ow_got2"
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \
