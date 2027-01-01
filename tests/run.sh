@@ -3137,6 +3137,15 @@ ts_send() { ts "$1" "$DIR/scripts/tmux-review" --deliver '' "$TSP" "$TSD/store" 
 ts_send "$TSA"; tsf=$(ls "$TSD/rt"); ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"
 is "long reviews on one server delete none of the other's review files, and only the oldest of their own" \
     "there|4" "$([ -n "$tsf" ] && [ -f "$TSD/rt/$tsf" ] && echo there)|$(ls "$TSD/rt" | wc -l | tr -d ' ')"
+# #3428: a pane id starts again at %0 with each server. A new server on the socket has a pane of
+# the old number, and that pane gets none of the old pane's comments, which stay on disk.
+tsbefore=$TSP
+fresh_server -L "$TSA" -f /dev/null -- -d -s t -x 100 -y 30 -c "$TSR" 'exec -a claude cat'
+TSP=$("$TMUX_REAL" -L "$TSA" display -p -t t '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$TSA" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$TSA" display -p '#{pane_current_command}' >/dev/null 2>&1
+is "after a restart of the server a pane of the old number gets none of the old pane's comments, and they stay on disk" \
+    "$tsbefore|none|there" "$TSP|$(ts_unsent "$TSA")|$([ -s "$tsdir/comments.md" ] && echo there)"
 unset -f ts ts_unsent ts_send
 "$TMUX_REAL" -L "$TSA" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$TSB" kill-server >/dev/null 2>&1
 fi

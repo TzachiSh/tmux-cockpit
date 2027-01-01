@@ -286,7 +286,7 @@ its limits come with the first answer after it. A payload with no such time neve
 `tui.log` says so once for each claude.
 
 It also writes the session's name to `@cockpit_title`, the title the
-status line and the pane border show for a pane with no description (#2091, #3064), and the board's rows and tiles for one with no name either. The name is the payload's
+status line and the pane border show for a pane with no description (#2091, #3064), the board's rows for one with no description, and its tiles for one with no name either. The name is the payload's
 `session_name`, which the status line page gives as "Session name. Uses the custom name set
 with the `--name` flag or `/rename` when one exists, otherwise the AI-generated session
 title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
@@ -828,8 +828,9 @@ line `review-gate --concede: <why>; nothing recorded` when `lib/tui.sh` or `lib/
 load, when the env scrub is on and no tmux server answers for the state folder, and when the board
 is one the plugin refuses or older than the plugin. `cockpit-tui concede`'s own refusals pass
 through as `cockpit-tui concede: <why>; nothing recorded`, exit 1. Both the count and the concession
-are keyed on the pane *and* its tmux server, so a private `tmux -L` socket cannot fire either on the
-live server's same-numbered pane. Files under the older pane-only names are ignored, and the `rm -rf
+are keyed on the pane *and* its tmux server, its socket and its pid, so neither a private `tmux -L`
+socket nor the server before a restart can fire either on a same-numbered pane (#3428). Files under
+older names, with no server or no pid, are ignored, and the `rm -rf
 ~/.local/state/tmux-cockpit/review` purge above clears them. Re-run `install.sh` after upgrading:
 the `cockpit-concede` skill is a symlink, and a box installed before it has none. That skill tells
 the agent when to concede. The goal itself stays set either way, since only Claude Code can clear
