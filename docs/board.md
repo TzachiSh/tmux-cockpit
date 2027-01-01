@@ -429,8 +429,14 @@ message is in the agent's transcript. An agent that works gets it when it can, a
 the box says so and keeps your words. A line that starts with `/` or `!`, and a message to another agent than Claude, only gets `Sent`, as no
 transcript shows those.
 
-Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.message`, one file for each agent, from the first letter until
-they arrived. The next board that opens removes those that nobody touched for a day. Two boards, as on a computer and a phone, show and
+Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.message`, one file for each agent, from the first letter until
+they arrived. `<server>` is the tmux server's pid, `:` and its start. No file goes by its age. After tmux restarts, the words
+come back into the box of the pane that runs the conversation they were typed for, not sent, and the send asks for one more
+`Enter`. A message that was on its way when tmux ended comes back with what its sender said last, in `<file>.said`: one that
+arrived is gone from the box, and of one that was sent with no sign of it the box says `Cockpit can't see whether it was
+sent. Look at its screen`. The file keeps that doubt, here and after any send that ended with no sign of the message: every
+board says it again, also after tmux restarts, until you change the words or send them. Until that conversation runs again they stay in their file. Words for a pane with no conversation, as a shell, go to
+tmux's paste list, and the board says so (#3428). Two boards, as on a computer and a phone, show and
 change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
 while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the
 agent's pane closes, your words go to tmux's paste list, and the board's note says it, at the next open if no board was open.
@@ -934,8 +940,8 @@ An answer goes only to the question you saw. When the agent has moved on, nothin
 send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. An answer in your own words stays
 open then until `Enter` or `esc`. What you type behind it stays in the field, and goes to tmux's paste list when you leave.
 An answer by number alone closes by itself. What you type is in
-`$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of
-it. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
+`$XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.answer` until then, so `esc` or a closed board loses none of
+it. After tmux restarts the question is gone, so what the agent does not have of it goes to tmux's paste list. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
 ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
 place. When the question goes without your words, its pane closes, or you go to the pane, they are in tmux's paste list.
 

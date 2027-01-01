@@ -163,13 +163,13 @@ pub fn cksum(data: &[u8]) -> u32 {
 /// The tmux server this process talks to, by tmux's own word: its socket, its pid and when it
 /// started, in seconds. Not read from /proc: an agent's shell in a sandbox has a /proc of its
 /// own, and its review must get the same name there (#3428).
-struct Server {
+pub(crate) struct Server {
     socket: String,
-    pid: String,
-    start: u64,
+    pub(crate) pid: String,
+    pub(crate) start: u64,
 }
 
-fn server() -> Result<Server, String> {
+pub(crate) fn server() -> Result<Server, String> {
     let said = super::passed_on(&["socket_path", "pid", "start_time"])?;
     let [socket, pid, start] = &said[..] else {
         return Err("tmux did not say which server it is".into());
@@ -231,12 +231,17 @@ const OLD_NAME_UNTIL: u64 = 1_799_971_200;
 /// This is the one name of before #3428 that is read. The owner's rule that saved drafts survive
 /// an update allows it, and the issue records that. The reader goes on 2027-02-01.
 fn before_mark(old: &std::path::Path, start: u64) -> bool {
-    let written = |p: &std::path::Path| {
-        let at = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
-        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
-    };
     let inside = std::fs::read_dir(old).into_iter().flatten().flatten().map(|e| e.path());
-    start < OLD_NAME_UNTIL && inside.chain([old.to_path_buf()]).filter_map(|p| written(&p)).any(|at| at >= start)
+    inside.chain([old.to_path_buf()]).any(|p| old_since(&p, start))
+}
+
+/// Whether `p`, which has a name of before #3428, was written by the server that started at `start` and still runs:
+/// the server started before [`OLD_NAME_UNTIL`], and `p` was written since. The one rule for such names, here and
+/// for the words in `panel/` ([`crate::kept::old_name`]).
+pub(crate) fn old_since(p: &std::path::Path, start: u64) -> bool {
+    let at = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let at = at.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    start < OLD_NAME_UNTIL && at.is_some_and(|at| at.as_secs() >= start)
 }
 
 /// `cockpit-tui review-name %N [<root>]` (#3357), for tmux-review: with a root the pane's

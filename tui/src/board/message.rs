@@ -3,7 +3,7 @@
 //! share the file ([`Shared`]). `scripts/cockpit-send` sends the words as a job of the tmux server, with the panel's checks,
 //! and says beside the file how it went.
 
-use super::both::{Both, Shared, lock, moved};
+use super::both::{Both, LOCK_WAIT, Shared, lock, moved};
 use crate::ask::popup::Popup;
 use crate::data::{Pane, State, agents};
 use crate::panel::app::{edit, pasted, put};
@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// The columns that the border and the margins take. The words stand under the agent's name.
@@ -28,8 +28,6 @@ const LATE_MS: u64 = 30_000;
 const ARRIVES: Duration = Duration::from_secs(10);
 /// How often it asks tmux whether a pane is closed.
 const ASKS: Duration = Duration::from_secs(1);
-/// Words that nobody touched for so long go, as those of the panel do.
-const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
 
 /// Who the message is for, as the pane was when its first letter was typed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -64,6 +62,9 @@ impl Who {
     }
 }
 
+/// What the box says of words that may have reached the agent.
+const DOUBT: &str = "Cockpit can't see whether it was sent. Look at its screen. Your words are kept";
+
 /// What the file of an agent holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Kept {
@@ -71,6 +72,8 @@ struct Kept {
     who: Who,
     /// when `sent` was sent, in milliseconds, or 0
     at: u64,
+    /// the words of the send under way. With no send under way, words that went out with no sign that the agent
+    /// has them ([`Kept::doubt`])
     sent: String,
     /// the agent's name, for when its pane is closed
     name: String,
@@ -125,18 +128,30 @@ impl Kept {
             "arrived" => Went::Well("It arrived"),
             "queued" => Went::Well("It arrived. It is working, so it reads this when it can"),
             "sent" if !self.seen() => Went::Well("Sent"),
-            "unseen" => Went::Not("Sent, but I can't see that it arrived. Look at its screen. Your words are kept".into()),
+            "unseen" => Went::Doubt("Sent, but I can't see that it arrived. Look at its screen. Your words are kept"),
             "gone" => Went::Not("It is gone. Your words are kept".into()),
             "asks" => Went::Not("It waits for an answer. Your words are kept".into()),
             "typed" => Went::Not("Something is typed there already. Your words are kept. esc, then Enter opens it".into()),
             "text" => Went::Not("Your words are in its box, but nothing pressed Enter there. esc, then Enter opens it".into()),
             "no" => Went::Not(format!("Not sent: {why}. Your words are kept")),
-            _ if now_ms().saturating_sub(self.at) > LATE_MS => {
-                Went::Not("Cockpit can't see whether it was sent. Look at its screen. Your words are kept".into())
-            }
+            _ if now_ms().saturating_sub(self.at) > LATE_MS => Went::Doubt(DOUBT),
             "sent" => Went::Sent,
             _ => return None,
         })
+    }
+
+    /// Whether the words went out once with no sign that the agent has them, and stand as they went. The file keeps
+    /// that, so the box says it on every board and after tmux restarts, and no second Enter sends them unwarned.
+    fn doubt(&self) -> bool {
+        self.at == 0 && !self.sent.is_empty() && self.text.starts_with(self.sent.as_str())
+    }
+
+    /// The words that the agent does not have, when the file's sender said `said`: those it has are not a person's
+    /// to send again.
+    fn left(&self, said: &str) -> &str {
+        let has = self.at > 0 && matches!(self.verdict(said), Some(Went::Well(_)));
+        let rest = self.text.strip_prefix(self.sent.as_str()).filter(|_| has);
+        rest.map_or(self.text.as_str(), str::trim_start)
     }
 }
 
@@ -153,6 +168,22 @@ enum Went {
     Well(&'static str),
     /// it is over, and the words are still here
     Not(String),
+    /// it is over, and nothing shows whether the agent has the words, which are still here
+    Doubt(&'static str),
+}
+
+/// The file that a sender keeps beside the message file `of`, whose name ends in `end`.
+fn beside(of: &Path, end: &str) -> PathBuf {
+    let mut path = of.as_os_str().to_owned();
+    path.push(end);
+    path.into()
+}
+
+/// A message file goes, with what its sender said of the send at `at` and the text it kept for tmux.
+fn drop_file(path: &Path, at: u64) {
+    for f in [path.to_path_buf(), beside(path, ".said"), beside(path, &format!(".{at}.job"))] {
+        let _ = std::fs::remove_file(f); // none there is as good
+    }
 }
 
 /// What a key did to the box.
@@ -186,6 +217,8 @@ pub struct Message {
     asked: Option<Instant>,
     /// what the board's note is to say
     note: Option<String>,
+    /// the conversation whose words from before a restart were looked for
+    sought: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -197,17 +230,12 @@ impl Message {
     pub fn start(&mut self) {
         let var = |n| std::env::var(n).ok();
         let root = crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref());
-        let server = crate::data::tmux(&["display-message", "-p", "#{pid}"]).map(|s| s.trim().to_string());
-        let server = server.filter(|s| !s.is_empty());
-        self.files = root.zip(server).map(|(r, s)| (r.join("panel"), s));
-        if crate::data::readonly() {
-            return;
-        }
-        for (name, path) in self.all() {
-            let old = path.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-            if (name.contains(".message") || name.contains(".answer")) && old.is_some_and(|o| o > KEPT_FOR) {
-                let _ = std::fs::remove_file(path); // another board's is as good
-            }
+        self.files = root.zip(crate::kept::mark()).map(|(r, s)| (r.join("panel"), s));
+        if let Some((dir, server)) = &self.files
+            && dir.is_dir()
+            && let Some(_lock) = lock(dir, LOCK_WAIT)
+        {
+            crate::kept::old_name(dir, server);
         }
     }
 
@@ -223,7 +251,7 @@ impl Message {
         self.note.take()
     }
 
-    /// The folder that keeps what is typed, and the server's pid.
+    /// The folder that keeps what is typed, and the server ([`crate::kept::mark`]).
     pub(crate) fn files(&self) -> Option<&(PathBuf, String)> {
         self.files.as_ref()
     }
@@ -268,17 +296,70 @@ impl Message {
         }
         self.hear();
         match ps.iter().find(|p| p.id == self.kept.pane) {
-            Some(p) => (self.name, self.gone) = (p.full_label().name(&th.g), false),
+            Some(p) => {
+                (self.name, self.gone) = (p.full_label().name(&th.g), false);
+                self.back(p);
+            }
             None => self.gone = !self.kept.pane.is_empty(),
         }
         self.closed(ps);
         self.note.is_some() || was != (self.went.clone(), self.name.clone(), self.kept.clone(), self.gone)
     }
 
+    /// The words that were typed for the conversation of `p` under a server that is gone come back into its box
+    /// (#3428). Once for each conversation the pane has, and only into a box with no words. A file whose words the
+    /// agent has, as its sender said, goes and is none of them. A send that was under way comes back as one, with
+    /// what its sender said, so the box says how it went and keeps only the words the agent does not have. The agent
+    /// behind the words stays the one they were typed for, so a send asks once more, as for any box whose agent changed.
+    fn back(&mut self, p: &Pane) {
+        if self.sought.as_deref() == Some(p.sess.as_str()) || !super::is_session_id(&p.sess) {
+            return;
+        }
+        self.sought = Some(p.sess.clone());
+        let (Some((dir, server)), Some(to)) = (self.files.clone(), self.both.path.clone()) else {
+            return;
+        };
+        if !self.kept.text.is_empty() {
+            return;
+        }
+        let Some(_lock) = lock(&dir, LOCK_WAIT) else {
+            self.sought = None;
+            return;
+        };
+        // another board may have written the first letter while this one waited
+        if to.exists() {
+            return;
+        }
+        let of = |path: &Path, text: &str| {
+            let k = Kept::of(text)?;
+            let id = crate::kept::conversation(&k.who.claude)?.to_string();
+            let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
+            if k.left(&said).is_empty() {
+                drop_file(path, k.at);
+                return None;
+            }
+            Some((id, k))
+        };
+        let Some((from, k)) = crate::kept::one_of(crate::kept::left_over(&dir, &server), "message", &p.sess, of) else {
+            return;
+        };
+        let k = Kept {
+            pane: self.kept.pane.clone(),
+            ..k
+        };
+        let Some(line) = k.line() else { return };
+        match super::write_own(&to, line.as_bytes()) {
+            Ok(()) => {
+                let _ = std::fs::rename(beside(&from, ".said"), beside(&to, ".said")); // none: the sender said nothing
+                drop_file(&from, k.at); // a file that stays is seen as another's words, and waits
+                self.read();
+            }
+            Err(e) => super::log(&format!("cockpit-tui: board: words from before a restart did not come back: {e}")),
+        }
+    }
+
     fn beside(&self, end: &str) -> Option<PathBuf> {
-        let mut path = self.both.path.clone()?.into_os_string();
-        path.push(end);
-        Some(path.into())
+        Some(beside(self.both.path.as_ref()?, end))
     }
 
     fn load(&mut self, id: &str) {
@@ -304,12 +385,16 @@ impl Message {
             .unwrap_or_default()
     }
 
-    /// The send is over, and a new one can start. What the sender said stays for another board.
-    fn close(&mut self) {
+    /// The send is over, and a new one can start. What the sender said stays for another board. The words that
+    /// went stay known when it ended in `doubt`.
+    fn close(&mut self, doubt: bool) {
         if let Some(f) = self.beside(&format!(".{}.job", self.kept.at)) {
             let _ = std::fs::remove_file(f); // none there is as good
         }
-        (self.kept.at, self.kept.sent) = (0, String::new());
+        self.kept.at = 0;
+        if !doubt {
+            self.kept.sent.clear();
+        }
     }
 
     fn under_way(&self) -> bool {
@@ -341,12 +426,14 @@ impl Message {
             self.cur = self.cur.saturating_sub(self.kept.text.len() - rest.len());
             self.kept.text = rest;
         }
-        self.close();
+        self.close(matches!(went, Went::Doubt(_)));
         self.went = went;
     }
 
     /// No way leads back to the words for a pane that is closed, so tmux's paste list gets them, as those of the panel. The
-    /// file goes once tmux took them, so of two boards one does it. Words being written stay until `esc`.
+    /// file goes once tmux took them, so of two boards one does it. Words being written stay until `esc`. The same for
+    /// the words of a server that is gone which name no conversation: a shell's, and an answer, whose question went
+    /// with its server. Those that name one wait for it ([`Self::back`]).
     fn closed(&mut self, ps: &[Pane]) {
         let ids: Vec<String> = ps.iter().map(|p| p.id.clone()).collect();
         if self.looked.as_ref() == Some(&ids) || crate::data::readonly() {
@@ -359,7 +446,18 @@ impl Message {
         };
         let all = self.all().into_iter().filter_map(|(name, path)| Some((of(&name)?, path)));
         let all: Vec<_> = all.filter(|(id, _)| !ids.contains(id) && self.writes() != Some(id)).collect();
-        if !all.is_empty() {
+        let left = || {
+            let _lock = lock(&dir, Duration::ZERO)?;
+            let left = crate::kept::left_over(&dir, &server).into_iter();
+            let left = left.filter_map(|f| Some((format!("%{}", f.pane("message").or(f.pane("answer"))?), f.path)));
+            Some(left.collect::<Vec<_>>())
+        };
+        let left = if self.looked.is_none() {
+            left().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !all.is_empty() || !left.is_empty() {
             // a send to such a pane may go on for a while, and the board's loop comes here many times a second
             if self.asked.is_some_and(|t| t.elapsed() < ASKS) {
                 return;
@@ -368,29 +466,44 @@ impl Message {
             let Some(panes) = crate::data::tmux(&["list-panes", "-a", "-F", "#{pane_id}"]) else {
                 return;
             };
-            for (id, path) in all.iter().filter(|(id, _)| panes.lines().all(|p| p != id)) {
+            let closed = all.iter().filter(|(id, _)| panes.lines().all(|p| p != id)).map(|f| (f, false));
+            for ((id, path), before) in closed.chain(left.iter().map(|f| (f, true))) {
                 let Some(_lock) = lock(&dir, Duration::ZERO) else {
                     return;
                 };
-                let Ok(text) = std::fs::read_to_string(path) else {
-                    continue;
+                let text = match std::fs::read_to_string(path) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        let name = path.display();
+                        super::log(&format!(
+                            "cockpit-tui: board: {name}, for a pane that is gone, can't be read, it stays: {e}"
+                        ));
+                        continue;
+                    }
                 };
-                let (name, words) = match Kept::of(&text) {
+                let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
+                let (name, words, at) = match Kept::of(&text) {
+                    Some(kept) if before && crate::kept::conversation(&kept.who.claude).is_some() => continue,
                     // its sender still says how it went
                     Some(kept) if kept.at > 0 && now_ms().saturating_sub(kept.at) <= LATE_MS => return,
-                    Some(kept) => (kept.name, kept.text),
-                    None => Popup::kept(&text).unwrap_or_default(),
+                    Some(kept) => (kept.name.clone(), kept.left(&said).to_string(), kept.at),
+                    None => match Popup::kept(&text) {
+                        Some((name, words)) => (name, words, 0),
+                        // a file that was cut short: a person gets all that is in it
+                        None => ("An agent".into(), text.replace('\0', "\n"), 0),
+                    },
                 };
                 let took = words.trim().is_empty() || {
                     let took = crate::data::tmux_keep(&words, id);
+                    let why = if before { "ran before tmux restarted" } else { "is gone" };
                     self.note = Some(match &took {
-                        Ok(_) => format!("{name} is gone. Your words are kept in tmux's paste list"),
-                        Err(e) => format!("{name} is gone, and tmux took no copy of your words: {e}"),
+                        Ok(_) => format!("{name} {why}. Your words are kept in tmux's paste list"),
+                        Err(e) => format!("{name} {why}, and tmux took no copy of your words: {e}"),
                     });
                     took.is_ok()
                 };
                 if took {
-                    let _ = std::fs::remove_file(path); // else the next look hands over a second copy
+                    drop_file(path, at); // else the next look hands over a second copy
                 }
             }
         }
@@ -413,6 +526,10 @@ impl Message {
             s.full = f(&mut s.kept.text, &mut s.cur);
             if was != s.kept.text && !s.under_way() {
                 s.went = Went::None;
+                // words that no longer stand as they went are new ones
+                if !s.kept.doubt() {
+                    s.kept.sent.clear();
+                }
             }
         });
     }
@@ -504,7 +621,9 @@ impl Message {
             Went::None if self.writes && p.is_some_and(|p| p.state == State::Running) => {
                 ("It is working, so it reads this when it can", false)
             }
+            Went::None if self.kept.doubt() => (DOUBT, true),
             Went::None => ("", false),
+            Went::Doubt(says) => (*says, true),
             Went::Well(says) => (*says, false),
             Went::Not(why) => (why.as_str(), true),
         };
