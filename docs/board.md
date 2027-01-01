@@ -352,8 +352,9 @@ While you write, the key line has the box's keys alone, and every letter is text
 | `esc` | back to the board. Your words stay in the box |
 | `F1` | the help |
 
-The box takes three rows and grows to six as you write. In a low window, as with the keyboard up, the screen and the box
-have the whole board until `esc`. A tap on the list leaves the box and does nothing else than select.
+The box takes three rows and grows to six as you write. In a low window, as with the keyboard up, and on a board that few
+agents keep low, the screen and the box have the whole board until `esc`. A tap on the list leaves the box and does nothing
+else than select.
 
 The message goes to the agent that the box names, whatever happens to the list, and only while it is the same Claude in
 the same conversation as at your first letter. When that changed, the box says so, and one more `Enter` sends it there.

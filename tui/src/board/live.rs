@@ -90,7 +90,8 @@ fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
     let under = at.height - over;
     let rows = match under.saturating_sub(SCREEN) {
         room if room < 3 && !writes => 0,
-        room => rows.min(room.max(3)).min(under),
+        // one row of words, and one for what the box says
+        room => rows.min(room.max(4)).min(under),
     };
     // an empty row over the box, where the screen has rows to give
     let air = u16::from(rows > 0 && under - rows >= GAP_FROM);
@@ -201,7 +202,7 @@ impl Nav {
         let at = chrome::room(side.unwrap_or(area)).body;
         let (plan, _) = self.head(ps, area);
         let air = u16::from(plan.air).min(at.height);
-        let height = if side.is_some() || self.covers(area) {
+        let height = if side.is_some() || self.covers(ps, area) {
             at.height
         } else {
             self.over(ps, area).min(at.height).saturating_sub(1)
@@ -213,10 +214,12 @@ impl Nav {
         })
     }
 
-    /// Whether the screen and its box have the whole board of `area`, as they do in a low window while a person writes.
-    pub(super) fn covers(&self, area: Rect) -> bool {
+    /// Whether the screen and its box have the whole board of `area`, as they do while a person writes in a low window, or
+    /// on a board that is low as it has few agents.
+    pub(super) fn covers(&self, ps: &[Pane], area: Rect) -> bool {
         let area = screen(area);
-        self.live && self.msg.writes().is_some() && self.low(area.height) && split(area, true).1.is_none()
+        let few = self.low(area.height) || self.head(ps, area).1 < ROWS;
+        self.live && self.msg.writes().is_some() && few && split(area, true).1.is_none()
     }
 
     /// The agent whose screen shows: the one a person writes to, else the selected one.

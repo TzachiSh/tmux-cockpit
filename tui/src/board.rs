@@ -2876,7 +2876,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let (area, side) = live::split(area, nav.live);
     let mut drawn = frame(f, area, v, hints, count);
     live::draw(f, whole, v, nav, &mut drawn);
-    if nav.covers(whole) {
+    if nav.covers(v.panes, whole) {
         return drawn;
     }
     let mut body = chrome::with_margin(area, chrome::room(area).body);
