@@ -66,13 +66,17 @@ impl Given {
     }
 }
 
-/// `words` into tmux's paste list, as the end of a line that says so.
+/// `words` into tmux's paste list, as the end of a line that says so. Once, where another board did it just before.
 fn keep(words: &str, pane: &str) -> Result<&'static str, String> {
     if words.is_empty() {
         return Ok("");
     }
+    let kept = ". Your words are kept in tmux's paste list";
+    if crate::data::last_kept(pane).is_some_and(|b| b == words) {
+        return Ok(kept);
+    }
     match crate::data::tmux_keep(words, pane) {
-        Ok(_) => Ok(". Your words are kept in tmux's paste list"),
+        Ok(_) => Ok(kept),
         Err(e) => Err(format!(", and tmux took no copy of your words: {e}")),
     }
 }
@@ -139,8 +143,9 @@ impl Popup {
     }
 
     /// The board read the agent again, and it asks `now`; `there`: it is in the list. None while this question stays: it is
-    /// the same, or it ended with a person at it who had not sent, and who leaves it with a key ([`Popup::leave`]). Until then it has the keys, or
-    /// the rest of a word would be keys of the board. Else what to say of its end, which is empty where nobody was at it.
+    /// the same, or it ended with a person at it who had not sent, and who leaves it with a key ([`Popup::leave`]). Until
+    /// then it has the keys, or the rest of a word would be keys of the board. Else what to say of its end, which is empty
+    /// where nobody was at it.
     pub fn over(&mut self, now: Option<&Ask>, there: bool) -> Option<String> {
         if self.ended.is_some() {
             return None;
@@ -154,9 +159,10 @@ impl Popup {
             self.look();
             return None;
         }
-        // of two boards the first hands the words over
+        // of two boards the first hands the words over and the file goes. The one with a person at it still shows them
         let _lock = self.both.path.as_ref().and_then(|f| lock(f.parent()?, LOCK_WAIT));
-        if !self.both.unsaved {
+        let gone = self.both.path.as_ref().is_some_and(|f| !f.exists());
+        if !(self.both.unsaved || self.on && gone) {
             self.read();
         }
         let took = self

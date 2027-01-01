@@ -1064,6 +1064,14 @@ pub(crate) fn tmux_keep(text: &str, pane: &str) -> Result<String, WriteError> {
     Ok(name)
 }
 
+/// The newest text that [`tmux_keep`] put into a buffer for `pane`.
+pub(crate) fn last_kept(pane: &str) -> Option<String> {
+    let its = format!("cockpit-unsent-{}-", pane.trim_start_matches('%'));
+    let all = tmux(&["list-buffers", "-F", "#{buffer_name}"])?;
+    let name = all.lines().filter(|n| n.starts_with(&its)).max()?;
+    tmux(&["show-buffer", "-b", name])
+}
+
 /// Starts the sh command `cmd` in the background of a tmux job, outside this process's tree, so it
 /// outlives this process and a claude above it. tmux expands a run-shell's text as a format, and
 /// past its 100 ms limit it runs nothing with no error (#2955). So the job's shell answers:
