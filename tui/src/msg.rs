@@ -621,7 +621,7 @@ impl Wakes {
 
 /// The pane this runs in and the claude that `CLAUDE_PID` names, once the pane's hooks named both it and the session `me`
 /// there. The mod's own start can run before them, and a pane that resumes a session publishes it from before. They write
-/// the address ahead of the claude ([`crate::hook::session::calls`]), so a send that finds none is one whose message was
+/// the address ahead of the claude (`calls` in hook/session.rs), so a send that finds none is one whose message was
 /// stored before this answers.
 fn own_as(w: &dyn World, me: &str, wait: Duration) -> Result<Own, String> {
     let end = Instant::now() + wait;
