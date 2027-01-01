@@ -6390,8 +6390,10 @@ ow_n=$(ow_files); ow_got2="$(ow_send 1 nobody)"
 ow_send 1 Builder > /dev/null; ow_got2="$ow_got2|$(grep -c "2 panes have that name.*(${OWI}0), .*(${OWI}1)" "$OWD/said.1")|$(($(ow_files) - ow_n))"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role api
 ow_say 1 end >/dev/null; ow_got2="$ow_got2|$(ow_send 0 api)|$(($(ow_files) - ow_n))"
+# and once that session starts again, its mod gets the line with no prompt between
+ow_say 1 note >/dev/null; ow_got2="$ow_got2|$(ow_msg 1 back)"; ow_say 1 end >/dev/null
 is "a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored" \
-   '{"refused":"Not sent: no pane of this tmux server has the name or publishes the session given as <to>. The names that can receive: Builder, api"}|1|0|{"say":"Stored for api as ID, with no wake: no agent runs there now. It gets the message when that session is opened again."}|1' "$ow_got2"
+   '{"refused":"Not sent: no pane of this tmux server has the name or publishes the session given as <to>. The names that can receive: Builder, api"}|1|0|{"say":"Stored for api as ID, with no wake: no agent runs there now. It gets the message when that session is opened again."}|1|{"text":"1 message waits from an agent, not from the user: 1 from Builder. See it: message list","ids":["ID"]}' "$ow_got2"
 # #3110: a third stand-in in a repo of its own, and a shell in a third project
 git init -q -b main "$OWD/shop"; mkdir "$OWD/else"; ow_p=${OWD##*/}
 "$TMUX_REAL" -L "$OWN" new-session -d -s shop -x 120 -y 40 -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
