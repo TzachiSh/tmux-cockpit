@@ -264,14 +264,21 @@ The payload doesn't say whose limits it has or how old they are, and it repeats 
 the account's file get them only from a line that shows a new answer, and only when they are surely of the pane's login (#3254):
 
 - the account mod bills the pane to no other account, and
-- an answer came since that last changed. `@cockpit_rl_from` holds the session's id and the payload's `cost.total_api_duration_ms`,
-  the "Total time spent waiting for API responses in milliseconds", of the first line since then. Once a line of that session has a
-  higher time, the mark is `own_<session id>_<time>`, the time of the last line. A line of another session, or with a lower time, sets the mark anew and proves nothing, as `/clear` and a
-  new claude start the time at 0 again. Each write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a
-  new claude's `SessionStart` do. The `own_` stays through a `/clear`, so the limits do too.
-- the line's time is higher than the mark's, so it is the first to show an answer. A line that is drawn again, as when the permission
-  mode changes, shows old limits, and a write would make them look new. A first line that already has an answer counts from
-  the next one on.
+- an answer came since that last changed. `@cockpit_rl_from` holds what the session's last line showed,
+  `<session id>_<time>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, where the time is the payload's `cost.total_api_duration_ms`,
+  the "Total time spent waiting for API responses in milliseconds". It starts with `own_` once an answer came on the login. Each
+  write that changes the bill unsets it in the same call, as a switch, the mod's `held` and a new claude's `SessionStart` do.
+  The `own_` stays through a `/clear`, so the limits do too.
+- the line shows a new answer: its time is higher than the mark's, or a window has another share or reset under the same time. The
+  second is for a request that is refused because the limit is used up. No run has shown what Claude Code sends then, nor whether
+  such a request adds to the time. A line that is drawn again, as when the permission
+  mode changes, repeats both, and a write would make its old limits look new. A session's first line has nothing to be compared
+  with, as `/clear` and a new claude start the time at 0 again and a resumed conversation may bring old limits, so it counts from the
+  next answer on.
+
+The mark moves to a new answer, and `@panestate_rl` gets its limits, only after the account's file has them. So when Claude Code
+cancels a run between the two, or tmux does not answer, the next line files that answer. This is one tmux call more, only for a
+line that shows something new.
 
 The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
 its limits come with the first answer after it. A payload with no such time never counts, and
@@ -1244,7 +1251,7 @@ a turn's end. With the mode off, or on a server cockpit.tmux has not loaded, whi
 `account-auto-all` runs `cockpit-tui accounts auto-all`,
 whose first act is to remove the file. It goes on only if it removed it, so of two runs one alone
 moves panes. While the file is there and the account is closed, a status line 60 s or more after the
-last try starts the run again, also one with no new answer, as a closed account gives none. A reading that leaves the account open removes the file. Claude Code
+last try starts the run again, also one with no new answer, as a closed account gives none. A new reading that leaves the account open removes the file. Claude Code
 cancels a status line still running when it draws the next (<https://code.claude.com/docs/en/statusline>).
 A start cancelled so leaves the file, so a later reading goes on from there. When `accounts/` takes
 no write, neither the edge nor the reading is kept.

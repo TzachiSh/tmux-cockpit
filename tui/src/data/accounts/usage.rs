@@ -280,7 +280,9 @@ fn keep(root: &Path, name: &str, all: &Limits, now: u64) -> Result<(), String> {
     }
     let [five, week] = windows.map(|w| w.map_or("-_-".into(), |(used, r)| format!("{used}_{}", reset(r))));
     let reading = format!("{}_{five}_{week}", now / 60 * 60);
-    if let Some(n) = plan::note("", Some(&reading), now, &|_| Some(name.into()), &kept, &|n| due::read(root, n)) {
+    if let Ok(Some(n)) = plan::note("", Some(&reading), now, &|_| Some(Some(name.into())), &kept, &|n| {
+        due::read(root, n)
+    }) {
         match n.edge {
             Edge::None => {}
             Edge::Drop => {

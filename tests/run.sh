@@ -4864,7 +4864,8 @@ is "#2983: a hand switch does not take the empty box of a killed claude for that
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
 # run-shell so: takes it, exits 0 and starts nothing. The pane idle on 3 is still restarted, by one
 # run, and no edge is left.
-printf '%s\n' '#!/bin/sh' "for a; do [ \"\$a\" != run-shell ] || [ -e $(tq "$aswd/lost") ] || { : > $(tq "$aswd/lost"); exit 0; }; done" \
+printf '%s\n' '#!/bin/sh' "[ ! -e $(tq "$aswd/cut") ] || { rm $(tq "$aswd/cut"); $(tq "$TMUX_REAL") -L $ASW \"\$@\"; kill -9 \$PPID; exit; }" \
+    "for a; do [ \"\$a\" != run-shell ] || [ -e $(tq "$aswd/lost") ] || { : > $(tq "$aswd/lost"); exit 0; }; done" \
     "exec $(tq "$TMUX_REAL") -L $ASW \"\$@\"" > "$aswd/lose-tmux"
 printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
     "export HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") COCKPIT_LOG=$(tq "$aswd/log")" \
@@ -4953,7 +4954,9 @@ case $("$TMUX_REAL" -L "$ASW" capture-pane -p -t t:accounts 2>/dev/null) in *Mov
 is "the accounts window names the agents of each account, a billed one where its use goes" "2|not 3" "$aswbill"
 "$TMUX_REAL" -L "$ASW" kill-window -t t:accounts \; set -pu -t "$aswp" @cockpit_bill \; set -pu -t "$aswp" @cockpit_role >/dev/null 2>&1
 # A status line that is drawn again shows the last answer's share, so the reading keeps its age. The next answer's is kept,
-# a lower one too by now: in the same session, after a /clear, and after a restart, which both start the time at 0.
+# a lower one too by now: in the same session, after a /clear, and after a restart, which both start the time at 0. A line
+# whose run Claude Code ends after its first tmux call is filed by the next one. Another share under the same time is a new
+# answer, but not in a session's first line.
 asw_aged() {                  # <time> <session's last digit> <share>: that line, drawn an hour later
     sed -i "s/^[0-9]*/$((aswt - 3600))/" "$aswk/3"
     "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate_rl "$(cat "$aswk/3")" >/dev/null 2>&1
@@ -4966,10 +4969,11 @@ asw_share() {
 rm -f "$aswk/"*; aswshare=
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_rl_from >/dev/null 2>&1
 asw_line 0 3 72; asw_line 9 3 72; asw_share; asw_aged 9 3 72; asw_line 12 3 70; asw_share
-asw_aged 0 4 70; asw_line 3 4 60; asw_share
+asw_aged 0 4 80; asw_line 3 4 60; asw_share
 asw_aged 0 4 60; asw_line 2 4 61; asw_share
+: > "$aswd/cut"; asw_line 5 4 63; asw_share; asw_line 5 4 63; asw_share; asw_line 5 4 64; asw_share
 is "a status line is a reading only when it shows a new answer, also after a /clear and a restart" \
-    " 72new 72old 70new 70old 60new 60old 61new" "$aswshare"
+    " 72new 72old 70new 70old 60new 60old 61new 61new 63new 64new" "$aswshare"
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_rl_from \; set -pu -t "$aswp" @panestate_rl >/dev/null 2>&1
 rm -f "$aswd/starts" "$aswd/log" "$aswk/"*
 asw_pick 100 0 '*account 3*100%*0%*'

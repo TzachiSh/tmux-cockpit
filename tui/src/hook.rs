@@ -430,8 +430,13 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     let done = env.map(|env| {
         let Some(pane) = env.pane() else { return (None, Ok(())) };
         let (look, rl) = seen.write(pane);
-        let ours = look.payer.limits();
-        (Some(look), if ours { keep(&env, pane, rl, time) } else { Ok(()) })
+        let kept = look.payer.limits().then(|| keep(&env, pane, rl, time)).transpose();
+        let (filed, edge) = kept.as_ref().ok().cloned().flatten().unwrap_or_default();
+        seen.mark(pane, &look, filed);
+        if let Some((root, name, mine)) = edge {
+            auto_edge(&root, &name, mine);
+        }
+        (Some(look), kept.map(drop))
     });
     let (look, kept) = done.unwrap_or_else(|why| (Some(statusline::Look::shipped(Payer::Unknown)), Err(why)));
     if let Some(look) = look {
@@ -440,18 +445,25 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     kept.map_err(Fault::from)
 }
 
-/// Keeps the reading `rl` of `pane` for its account ([`plan::note`], #1603), and starts auto mode when
-/// it closes that account. With none, a start that waits is tried again.
-fn keep(env: &env::Env, pane: &str, rl: Option<&str>, time: Option<Duration>) -> Result<(), String> {
-    let mut edge = None;
+/// A closing edge that auto mode is to act on: the state folder, the account, and the try.
+type Closing = (std::path::PathBuf, String, Due);
+
+/// Keeps the reading `rl` of `pane` for its account ([`plan::note`], #1603): whether that is done, and the edge when it
+/// closes that account. With none, a start that waits is tried again.
+fn keep(env: &env::Env, pane: &str, rl: Option<&str>, time: Option<Duration>) -> Result<(bool, Option<Closing>), String> {
+    let (mut edge, mut filed, mut file) = (None, false, None);
     files(env, time, |root, now| {
         let kept = |n: &str| crate::data::accounts::reading(root, n);
         let waits = |n: &str| due::read(root, n);
         if rl.is_none() && !due::any(root) {
             return Ok(Vec::new()); // most lines, so tmux is not asked for the account
         }
-        let Some(n) = plan::note(pane, rl, now, &crate::data::note_account_at, &kept, &waits) else {
-            return Ok(Vec::new());
+        let n = match plan::note(pane, rl, now, &crate::data::note_account_at, &kept, &waits) {
+            Ok(Some(n)) => n,
+            other => {
+                filed = other.is_ok(); // no reading for the file, now or later
+                return Ok(Vec::new());
+            }
         };
         match n.edge {
             plan::Edge::None => {}
@@ -459,22 +471,22 @@ fn keep(env: &env::Env, pane: &str, rl: Option<&str>, time: Option<Duration>) ->
                 due::take(root, &n.name);
             }
             // Before the reading, which uses the edge up. An edge that cannot be kept
-            // keeps no reading either, so the next one makes the edge again. It is
+            // keeps no reading either, so the next line makes the edge again. It is
             // unsaid, as any write that cannot happen is ([`apply`]).
             plan::Edge::Try(told) => {
                 let mine = Due::new(now, told);
                 if due::write(root, &n.name, mine).is_err() {
                     return Ok(Vec::new());
                 }
-                edge = Some((root.to_path_buf(), n.name, mine));
+                edge = Some((root.to_path_buf(), n.name.clone(), mine));
             }
         }
+        file = Some((root.to_path_buf(), n.name));
         Ok(n.op.into_iter().collect())
     })?;
-    if let Some((root, name, mine)) = edge {
-        auto_edge(&root, &name, mine);
-    }
-    Ok(())
+    // a write that failed is unsaid, so the file tells
+    filed |= file.is_some_and(|(root, n)| matches!(crate::data::accounts::reading(&root, &n), Ok(Some(k)) if Some(k.as_str()) == rl));
+    Ok((filed, edge))
 }
 
 /// #1604: auto mode at the closing edge of account `name`, kept as `mine` under `root`

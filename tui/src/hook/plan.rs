@@ -121,12 +121,12 @@ pub fn sweep(dir: Dir, now: u64) -> Op {
 }
 
 /// #1603: the reading the status line wrote in `pane`'s `@panestate_rl`, kept whole in `accounts/` in the file of the pane's account.
-/// `account` names that account, by the board's rule. Nothing for a
+/// `account` names that account, by the board's rule, and its outer `None` is no answer. Nothing for a
 /// reading the board would not draw at `now`, or a pane with no listed account, the scrub's
 /// unseen one included. `kept` reads the account's file as it is: a reading that gives a window a
 /// lower share than the kept one under the same reset is not kept while the kept one is not [`OUTLIVED`], as it can be of an
-/// answer that came before. Nor is any while that file
-/// cannot be read: `cockpit-tui accounts` says so on that account's line. A kept reading names the
+/// answer that came before. `Err` when the next line has to ask again: tmux did not answer, or that file
+/// cannot be read, which `cockpit-tui accounts` says on that account's line. A kept reading names the
 /// closing edge (#1604) when it closes the account and the one it replaces did not, both as
 /// [`said`](crate::data::accounts::said) reads them at `now`
 /// ([`Said::closed`](crate::data::accounts::Said::closed)). A first reading, with nothing kept
@@ -139,18 +139,20 @@ pub fn note(
     pane: &str,
     reading: Option<&str>,
     now: u64,
-    account: &dyn Fn(&str) -> Option<String>,
+    account: &dyn Fn(&str) -> Option<Option<String>>,
     kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
     due: &dyn Fn(&str) -> Option<Due>,
-) -> Option<Note> {
-    if let Some(new) = reading {
-        crate::data::Allowance::parse(new, now, crate::data::Lines::NONE)?;
+) -> Result<Option<Note>, Again> {
+    if reading.is_some_and(|new| crate::data::Allowance::parse(new, now, crate::data::Lines::NONE).is_none()) {
+        return Ok(None);
     }
-    let name = account(pane).filter(|n| n != crate::data::accounts::UNSEEN)?;
+    let Some(name) = account(pane).ok_or(Again)?.filter(|n| n != crate::data::accounts::UNSEEN) else {
+        return Ok(None);
+    };
     let was = kept(&name);
     match (&was, reading) {
-        (Err(_), _) => return None,
-        (Ok(Some(k)), Some(new)) if lower(k, new, now) => return None,
+        (Err(_), _) => return Err(Again),
+        (Ok(Some(k)), Some(new)) if lower(k, new, now) => return Ok(None),
         _ => {}
     }
     let closed = |k: crate::data::accounts::Kept| {
@@ -162,10 +164,11 @@ pub fn note(
     let edge = match (reading.map_or(was_closed, |new| closed(Ok(Some(new.to_string())))), due(&name)) {
         (true, _) if !was_closed => Edge::Try(false),
         (true, Some(d)) if d.again(now) => Edge::Try(d.told),
-        (false, Some(_)) => Edge::Drop,
+        // a line drawn again may come between another line's edge and its reading
+        (false, Some(_)) if reading.is_some() => Edge::Drop,
         _ => Edge::None,
     };
-    Some(Note {
+    Ok(Some(Note {
         op: reading.map(|new| Op::Replace {
             dir: Dir::Accounts,
             name: name.clone(),
@@ -173,8 +176,12 @@ pub fn note(
         }),
         name,
         edge,
-    })
+    }))
 }
+
+/// [`note`] could not tell where the reading goes, so it is not filed yet.
+#[derive(Debug)]
+pub struct Again;
 
 /// What [`note`] keeps for one reading.
 #[derive(Debug, PartialEq)]
