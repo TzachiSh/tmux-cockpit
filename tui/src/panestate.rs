@@ -931,7 +931,8 @@ pub(crate) fn ended_tasks(read: &str) -> Vec<String> {
     let start = crate::behind::turn(turn).map_or(0, |t| t.0);
     let roots = crate::data::transcript::roots(&crate::data::accounts::listed());
     let ended = crate::data::transcript::ended_tasks(&roots, path, start);
-    held.into_iter().map(|b| b.id).filter(|i| ended.contains(i)).collect()
+    let over = |b: &crate::behind::Behind| ended.iter().any(|(id, at)| *id == b.id && b.over(*at));
+    held.into_iter().filter(over).map(|b| b.id).collect()
 }
 
 /// The body of a turn's end that no Stop tells of, Esc's: the turn's end, then [`BEHIND`] without the agents the

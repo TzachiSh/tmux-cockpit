@@ -3,7 +3,7 @@
 //! A new one comes through the board's fold ([`super::fold`]). One that began before what the fold holds can be hours back,
 //! so it is looked for once, from the file's end, off the board's own threads: one transcript at a time, first that of
 //! the agent the board is on. What is found stays in memory.
-use super::transcript::task_note;
+use super::transcript::{row_second, task_end};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
@@ -18,8 +18,12 @@ const LEAST: Duration = Duration::from_secs(30);
 pub(super) enum Found {
     /// the input of its Bash call, and when that was made
     Call(Value, Option<SystemTime>),
-    Ended,
+    /// the notice of its end, and the second of that
+    Ended(u64),
 }
+
+/// An id to look for, and the second before which nothing tells of it, where that is known.
+type Wanted = (String, Option<u64>);
 
 /// The ids to look for in the transcript at `path`.
 pub(super) struct Look {
@@ -28,7 +32,7 @@ pub(super) struct Look {
     pub pane: String,
     /// the fold that asks: what is found in a file that was replaced since is no other fold's
     pub fold: u64,
-    pub ids: Vec<String>,
+    pub ids: Vec<Wanted>,
 }
 
 /// Each id looked for, with what was found.
@@ -104,17 +108,17 @@ pub fn start() {
 const PART: u64 = 1 << 20;
 
 /// Looks for `ids` in the transcript at `path` from its end. The first row that names one decides: the notice of its end, or
-/// the result of its call, and then the call is looked for too.
-fn back(path: &str, ids: Vec<String>) -> Landed {
+/// the result of its call, and then the call is looked for too. One that nothing older can tell of is looked for no further.
+fn back(path: &str, ids: Vec<Wanted>) -> Landed {
     let (mut left, mut calls, mut out) = (ids, vec![], vec![]);
     let _ = look_back(path, &mut left, &mut calls, &mut out);
-    let lost = left.into_iter().chain(calls.into_iter().map(|(_, id)| id));
+    let lost = left.into_iter().map(|(id, _)| id).chain(calls.into_iter().map(|(_, id)| id));
     out.extend(lost.map(|id| (id, None)));
     out
 }
 
 /// [`back`]: `left` the ids that no row named yet, `calls` the calls still to find, each with its task's id.
-fn look_back(path: &str, left: &mut Vec<String>, calls: &mut Vec<(String, String)>, out: &mut Landed) -> std::io::Result<()> {
+fn look_back(path: &str, left: &mut Vec<Wanted>, calls: &mut Vec<(String, String)>, out: &mut Landed) -> std::io::Result<()> {
     let mut f = File::open(path)?;
     let mut pos = f.metadata()?.len();
     // the end of a row whose start is not read yet
@@ -143,6 +147,12 @@ fn look_back(path: &str, left: &mut Vec<String>, calls: &mut Vec<(String, String
         if rows.contains("\"backgroundTaskId\"") || rows.contains("queue-operation") || any(calls) {
             rows.lines().rev().for_each(|r| row(r, left, calls, out));
         }
+        if !left.is_empty()
+            && let Some(at) = rows.lines().find_map(row_second)
+        {
+            let gone = left.extract_if(.., |(_, since)| since.is_some_and(|s| at < s));
+            out.extend(gone.map(|(id, _)| (id, None)));
+        }
         buf.truncate(from);
         rest = buf;
     }
@@ -150,14 +160,18 @@ fn look_back(path: &str, left: &mut Vec<String>, calls: &mut Vec<(String, String
 }
 
 /// One row of [`look_back`].
-fn row(raw: &str, left: &mut Vec<String>, calls: &mut Vec<(String, String)>, out: &mut Landed) {
-    let names = left.iter().chain(calls.iter().map(|(c, _)| c)).any(|i| raw.contains(i.as_str()));
+fn row(raw: &str, left: &mut Vec<Wanted>, calls: &mut Vec<(String, String)>, out: &mut Landed) {
+    let names = left
+        .iter()
+        .map(|(i, _)| i)
+        .chain(calls.iter().map(|(c, _)| c))
+        .any(|i| raw.contains(i.as_str()));
     let Some(v) = names.then(|| serde_json::from_str::<Value>(raw).ok()).flatten() else {
         return;
     };
-    let mut take = |id: &str| left.iter().position(|i| i == id).map(|i| left.remove(i));
-    if let Some((id, _)) = task_note(&v) {
-        out.extend(take(&id).map(|id| (id, Some(Found::Ended))));
+    let mut take = |id: &str| left.iter().position(|(i, _)| i == id).map(|i| left.remove(i).0);
+    if let Some((id, at)) = task_end(&v) {
+        out.extend(take(&id).map(|id| (id, Some(Found::Ended(at)))));
         return;
     }
     let blocks = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();

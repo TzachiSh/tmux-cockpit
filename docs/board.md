@@ -121,12 +121,13 @@ password, key or token shows as `[hidden]`.
 end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the
 one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
 of its own under the folder, `Runs`, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
-the frame. `i` lists them all in full, each with its time. Work that ended leaves the board at the next read, about a
+the frame. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
 second later.
 
 The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
 from the transcript and kept in memory only. One that began hours ago is looked for in the background, and until it is
-found its description stands there. A subagent's command and a monitor keep their description.
+found its description stands there. A monitor keeps its description. A subagent's command stands in another transcript,
+so it reads `a command` until the turn ends, and then its description.
 
 The folder is the project's name. In a worktree, a second folder of the project, `wk/` and that folder's name stand after
 it, as in `shop  wk/work-4`, and a long project is cut before they are. Outside a repo it is the path, and `i` always

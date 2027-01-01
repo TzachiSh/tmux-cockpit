@@ -52,8 +52,9 @@ struct Open {
 enum Task {
     /// its Bash call, and when that was made
     Runs(words::Raw<words::Call>, Option<SystemTime>),
-    Ended,
-    /// the transcript was looked through and has no Bash call for it, as for a subagent's
+    /// the notice of its end, and the second of that
+    Ended(u64),
+    /// the transcript was looked through and has no Bash call and no end for it
     Lost,
 }
 
@@ -213,8 +214,8 @@ impl Fold {
                 }
             }
             Some("queue-operation") => {
-                if let Some((id, _)) = transcript::task_note(&v) {
-                    self.tasks.insert(id, Task::Ended);
+                if let Some((id, at)) = transcript::task_end(&v) {
+                    self.tasks.insert(id, Task::Ended(at));
                 }
             }
             _ => {}
@@ -481,18 +482,18 @@ pub(super) fn commands(path: &str, pane: &str, behind: &mut Vec<Behind>, now: u6
             // what the fold saw meanwhile is newer
             t.fold.tasks.entry(id).or_insert_with(|| match found {
                 Some(tasks::Found::Call(input, at)) => Task::Runs(words::Raw::call("Bash", &input), at),
-                Some(tasks::Found::Ended) => Task::Ended,
+                Some(tasks::Found::Ended(at)) => Task::Ended(at),
                 None => Task::Lost,
             });
         }
         let known = &t.fold.tasks;
-        behind.retain(|b| !matches!(known.get(&b.id), Some(Task::Ended)));
+        behind.retain(|b| !matches!(known.get(&b.id), Some(Task::Ended(at)) if b.over(*at)));
         let old = |b: &&Behind| b.start.is_none_or(|s| s + NEW <= now);
-        let ids: Vec<String> = behind
+        let ids: Vec<(String, Option<u64>)> = behind
             .iter()
-            .filter(|b| b.kind == crate::behind::Kind::Shell && !known.contains_key(&b.id))
+            .filter(|b| b.noted() && !known.contains_key(&b.id))
             .filter(old)
-            .map(|b| b.id.clone())
+            .map(|b| (b.id.clone(), b.since()))
             .collect();
         if !ids.is_empty() {
             tasks::ask(tasks::Look {
