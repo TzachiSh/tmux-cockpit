@@ -69,8 +69,11 @@ or else by which of five short word lists, English, German, Turkish, French and
 Spanish, has the most of its words, and at least two. A path counts for no
 list. A request or a question that no list tells, such as a name alone, fails
 nothing, and the summary's `language` line counts those beside the ones that
-failed. A language outside the lists can be told as a near one, as Portuguese
-for Spanish. `--model`, `--runs`, `--jobs`,
+failed. The check can fail a right question in three ways. A language outside
+the lists can be told as a near one, as Portuguese for Spanish. One name in
+another script, such as a Hebrew name in an English question, makes the whole
+question that script. And a short request with words of two lists, such as
+German with "in" and "was" in it, can be told as English. `--model`, `--runs`, `--jobs`,
 `--only <id or kind>`, `--out <file.jsonl>`, `--no-hermetic` and `--show-holdout` are the knobs.
 `--pane-cwd-source` sends the work folder's source as pane-cwd, the source a
 user without the hooks gets, in place of session: on an agent's window
