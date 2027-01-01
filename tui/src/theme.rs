@@ -4,6 +4,7 @@
 use crate::data::{State, clean_option_of, log, tmux_said};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
+use std::sync::LazyLock;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,9 +66,48 @@ const ROLES: [&str; 18] = [
     "@thm_behind", // behind
 ];
 
-/// The seconds after which the circle of what still runs empties a step: 30 minutes, 1, 3 and 5 hours.
-/// scripts/lib/statusbar.conf has the same for the tabs and borders.
-pub const SINCE: [u64; 4] = [30 * 60, 3600, 3 * 3600, 5 * 3600];
+/// The sign of what an agent does, one or two cells, by the word that the part over the list has for it.
+pub struct Act {
+    pub words: &'static [&'static str],
+    sign: &'static str,
+    ascii: &'static str,
+    pub means: &'static str,
+}
+
+const fn act(words: &'static [&'static str], sign: &'static str, ascii: &'static str, means: &'static str) -> Act {
+    Act { words, sign, ascii, means }
+}
+
+/// What a command in the background is called among the [`ACTS`].
+pub const BACKGROUND: &str = "Background";
+
+/// Every sign of an action, for the rows and the help. A call of another tool has none.
+pub const ACTS: [Act; 12] = [
+    act(&["Read"], "◫", "=", "Read: reads a file"),
+    act(&["Edit", "Write"], "✎◫", "e=", "Edit or Write: changes a file, or writes a new one"),
+    act(&["Search"], "⌕◫", "/=", "Search: searches in files"),
+    act(&["Web"], "⌕⊛", "/#", "Web: searches the web"),
+    act(&["Page"], "⊛", "#", "Page: opens a web page"),
+    act(&["Run"], ">_", ">_", "Run: runs a command now"),
+    act(&[BACKGROUND], ">", ">", "a command still runs in the background, with its own time"),
+    act(&["Skill"], "★", "s", "Skill: uses a skill"),
+    act(&["MCP"], "⇄", "%", "MCP: uses a tool of an MCP server"),
+    act(&["Message"], "✉→", "m>", "Message: writes to another agent"),
+    act(&["Agent"], "♙", "&", "Agent: a subagent or a teammate works for it"),
+    act(&["Thinks"], "✻", "t", "Thinks: between two actions"),
+];
+
+/// The seconds after which the circle of what still runs is half, and then empty, from the lines of
+/// scripts/lib/statusbar.conf that the tabs and borders go by. The board's test fails
+/// when a line there has another form.
+pub static SINCE: LazyLock<[u64; 2]> = LazyLock::new(|| {
+    let conf = include_str!("../../scripts/lib/statusbar.conf");
+    ["half", "empty"].map(|step| {
+        let line = format!("set -g @cockpit_{step}_from ");
+        let secs = conf.lines().find_map(|l| l.strip_prefix(&line)?.parse().ok());
+        secs.expect("statusbar.conf has the seconds of each circle")
+    })
+});
 
 /// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
 const LIGHT: &str = "light=#{E:@cockpit_light}";
@@ -295,11 +335,13 @@ pub struct Glyphs {
     pub error: &'static str,
     pub running: &'static str,
     /// What still runs behind a turn, by its age ([`SINCE`]).
-    pub since: [&'static str; 5],
+    pub since: [&'static str; 3],
     pub done: &'static str,
     pub idle: &'static str,
     /// #301: an agent whose process is gone; the board's, never a hook state
     pub ended: &'static str,
+    /// before how many messages of other agents wait
+    pub mail: &'static str,
     pub review_pending: &'static str,
     /// an open panel
     pub panel: &'static str,
@@ -390,6 +432,15 @@ const ASCII_THICK: border::Set = border::Set {
 };
 
 impl Glyphs {
+    /// The sign of the action `word`, empty for one that has none.
+    pub fn act(&self, word: &str) -> &'static str {
+        ACTS.iter().find(|a| a.words.contains(&word)).map_or("", |a| self.sign(a))
+    }
+
+    pub fn sign(&self, act: &Act) -> &'static str {
+        if self.ascii { act.ascii } else { act.sign }
+    }
+
     /// The bar of a context or a limit in `n` cells: the part for the `used` percent, down to half a cell, and
     /// the free part. So it is full at 100 alone.
     pub fn bar(&self, used: u8, n: usize) -> (String, String) {
@@ -419,10 +470,11 @@ impl Glyphs {
             needs: "!",
             error: "✕",
             running: "●",
-            since: ["●", "◕", "◑", "◔", "○"],
+            since: ["●", "◑", "○"],
             done: "✓",
             idle: "·",
             ended: "–",
+            mail: "✉",
             review_pending: "◆",
             review_sent: "↵",
             panel: "▣",
@@ -480,10 +532,11 @@ impl Glyphs {
             needs: "!",
             error: "x",
             running: "@",
-            since: ["@", "O", "o", ":", "."],
+            since: ["@", "o", "."],
             done: "+",
             idle: "-",
             ended: "~",
+            mail: "m",
             review_pending: "*",
             review_sent: "<",
             panel: "P",

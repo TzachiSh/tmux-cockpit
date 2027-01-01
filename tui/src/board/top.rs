@@ -3,9 +3,11 @@
 //! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
 //! the agent's words change and while the selection moves.
 
-use super::{count, dimmed, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
+use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
 use crate::behind::{Behind, Kind};
+use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::Changes;
+use crate::data::pull::{self, Place, Pull};
 use crate::data::subagents::{Sub, SubState};
 use crate::data::words::Command;
 use crate::data::{Pane, State, fleet, fmt_age};
@@ -22,6 +24,8 @@ use unicode_width::UnicodeWidthStr;
 const FACTS: u16 = 4;
 /// The most rows of text in the frame.
 const TEXT: u16 = 4;
+/// The rows of the text while the agent thinks, always as many, as what stands there changes meanwhile.
+const THINKS: usize = 2;
 /// The rows it always has: the first line, the frame with one row of text, and the line over the list.
 const FIXED: u16 = 5;
 /// The most rows of all of it.
@@ -133,25 +137,45 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
             Says {
                 command: c.line.clone(),
                 also: p.commands.len() - 1,
-                ..of("Run", th.running, &c.desc, "", now(since(c, at)))
+                ..of(act(p), th.running, &c.desc, "", now(since(c, at)))
             }
         }
-        _ if runs && p.subs_running() > 0 && (!p.doing_runs || p.kind == "Agent") => {
-            of("Agent", th.running, &helpers(p), "", now(p.doing_since))
-        }
-        _ if runs && p.doing_runs => of(p.kind, th.running, &p.doing, "", now(p.doing_since)),
-        _ if runs => of("Thinks", th.running, "", "", now(p.idle_since)),
+        _ if runs && helped(p) => of(act(p), th.running, &helpers(p), "", now(p.doing_since)),
+        _ if runs && p.doing_runs => of(act(p), th.running, &p.doing, "", now(p.doing_since)),
+        _ if runs => of(act(p), th.running, "", "", now(p.idle_since)),
         State::Behind if !p.ended => {
             let (what, also) = left_running(p).unwrap_or_default();
             let c = p.behind.first().and_then(|b| p.command_of(b));
+            let word = match p.behind.first().map(|b| b.kind) {
+                Some(Kind::Shell) => "Runs in the background",
+                Some(Kind::Agent | Kind::Call) => "Waits for a subagent",
+                Some(Kind::Teammate) => "Waits for a teammate",
+                Some(Kind::Monitor) => "Waits for a monitor",
+                Some(Kind::Workflow) => "Waits for a workflow",
+                Some(Kind::More) | None => "Still runs",
+            };
             Says {
                 command: c.map(|c| c.line.clone()).unwrap_or_default(),
                 also,
-                ..of("Still runs", th.behind, c.map_or(&what, |c| &c.desc), "", time_of(p, at))
+                ..of(word, th.behind, c.map_or(&what, |c| &c.desc), "", time_of(p, at))
             }
         }
         _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
         _ => of("Said", th.meta, &p.said_all, "", age(p.since)),
+    }
+}
+
+/// What the frame says of `p` where the last action has no words: in grey, what it said last in this turn, else why there is
+/// nothing. Empty when nobody can tell.
+fn unsaid(p: &Pane) -> &str {
+    // a claude that was just started has no state yet either
+    let claude = claude_cmd(&p.cmd) || !p.claude.is_empty();
+    match () {
+        _ if p.other || p.state == State::Unknown && !claude => "Cockpit can't see what it does.",
+        _ => match p.said_now.as_deref() {
+            Some("") => "It has said nothing yet.",
+            said => said.unwrap_or_default(),
+        },
     }
 }
 
@@ -263,6 +287,7 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
         n => format!("  {n} more, "),
     };
     let key = if more.is_empty() { "" } else { "i" };
+    let time = in_background(first, time, w, th);
     let what = p.command_of(first).map_or_else(|| runs(p, first), |c| shell(&c.line));
     let what = th.g.trunc(&what, w.saturating_sub(more.width() + key.len() + time.width() + 2));
     let left = vec![
@@ -271,6 +296,16 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
         Span::styled(key, Style::new().fg(th.accent)),
     ];
     ends(left, vec![Span::styled(time, meta)], w).spans
+}
+
+/// The `time` of what runs beside or behind a turn, and that it runs in the background for a command. Where a text of `w`
+/// columns has no room for the words, the sign says it.
+fn in_background(b: &Behind, time: String, w: usize, th: &Theme) -> String {
+    match b.kind {
+        Kind::Shell if w < 60 => format!("{}  {time}", th.g.act(crate::theme::BACKGROUND)),
+        Kind::Shell => format!("in the background  {time}"),
+        _ => time,
+    }
 }
 
 /// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: messages that wait, its session, its folder, what runs in the
@@ -369,17 +404,29 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         (s.more, s.choices) = (String::new(), 0);
     }
     let w = usize::from(inside(at).width).saturating_sub(4);
-    let most = usize::from((1 + plan.facts).min(TEXT));
+    let mut most = usize::from((1 + plan.facts).min(TEXT));
+    // the words of the turn before would say the opposite of the frame, so `facts` leaves them out too
+    let bare = s.text.is_empty() && s.more.is_empty() && s.command.is_empty();
+    if bare {
+        s.more = unsaid(p).into();
+    }
+    let thinks = bare && p.state == State::Running && !p.ended;
+    if thinks {
+        most = most.min(THINKS);
+    }
     // the question comes first, and choices that don't all fit under it are only counted
     let counted = s.choices > 0 && wrap(&s.text, w).len() + wrap(&s.more, w).len() > most;
     if counted {
         s.more.clear();
     }
-    let text = rows_of(&s, most, w, th);
+    let mut text = rows_of(&s, most, w, th);
+    if thinks {
+        text.resize(most, Line::default());
+    }
     let h = text.len() as u16 + 2;
     // what the text leaves of the facts. A row that has nothing true to say stands empty over the first line
     let room = plan.facts + 3 - h;
-    let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), s.word == "Said", th);
+    let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), bare || s.word == "Said", th);
     rows.truncate(room.into());
     let facts_h = rows.len() as u16;
     let who = at.y + u16::from(plan.air) + room - facts_h;
@@ -416,12 +463,19 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
             ..inner
         },
     );
-    f.render_widget(first(p, now, usize::from(at.width), None, th), row(who, 1));
+    f.render_widget(first(p, ps, now, usize::from(at.width), None, th), row(who, 1));
 }
 
-/// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch,
-/// which is cut first.
-pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
+/// The open pull request of the branch agent `p` is on, as `#12`, by what the agents of `ps` in its folder know. Theirs is its
+/// own too: it is the branch's.
+pub(super) fn pull(p: &Pane, ps: &[Pane]) -> Option<String> {
+    let place = Place::new(&p.root, fleet::branch(&p.loc))?;
+    pull::of(&place, ps.iter().filter_map(|o| o.pr.as_ref())).map(Pull::name)
+}
+
+/// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch with
+/// its pull request. The branch is cut first, then the pull request goes.
+pub(super) fn first(p: &Pane, ps: &[Pane], now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let (sign, sign_c) = row_sign(th, p, now);
     let waits = if needs(p) {
@@ -437,7 +491,11 @@ pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme
     let branch = if left < super::BRANCH_MIN {
         String::new()
     } else {
-        g.trunc_middle(word.unwrap_or(fleet::branch(&p.loc)), left)
+        let name = word.unwrap_or(fleet::branch(&p.loc));
+        let least = name.width().min(super::BRANCH_MIN);
+        let pull = pull(p, ps).filter(|_| word.is_none()).map(|n| format!(" {n}")).unwrap_or_default();
+        let pull = if least + pull.width() > left { "" } else { &pull };
+        g.trunc_middle(name, left - pull.width()) + pull
     };
     let branch = match (account.as_str(), branch.as_str()) {
         ("", _) | (_, "") => account + &branch,
@@ -558,7 +616,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             } else {
                 runs(p, b)
             };
-            running(p.command_of(b), words, task_time(b, now))
+            running(p.command_of(b), words, in_background(b, task_time(b, now), room, th))
         });
         part(
             &mut out,
@@ -580,7 +638,8 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     out.push(Line::default());
     let branch = crate::pick::clean(fleet::branch(&p.loc));
     if !branch.is_empty() {
-        part(&mut out, head("Branch", meta), text(&branch, value));
+        let pull = pull(p, ps).map_or(String::new(), |n| format!(" {n}"));
+        part(&mut out, head("Branch", meta), text(&(branch + &pull), value));
     }
     part(&mut out, head("Session", meta), vec![Line::from(session(p, room, th))]);
     if !dir(p).is_empty() {

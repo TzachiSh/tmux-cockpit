@@ -18,9 +18,6 @@ const HIDE_HEAD: &str = "cockpit-panel-state 12";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
-/// A hidden panel older than this is dropped, not brought back: its screen and
-/// its draft are a day stale.
-pub const HIDE_AGE: u64 = 24 * 60 * 60;
 
 /// Control characters out, `\t` and `\n` kept, `\r\n` folded: a stray ESC or
 /// C1 byte pasted into a pane is a keystroke, not text. Bidi controls and the
@@ -1126,7 +1123,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file that begins with [`HIDE_HEAD`], for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file that begins with [`HIDE_HEAD`], for this very pane, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     read_body(&read_small(path, HIDE_MAX)?, pane, now)
@@ -1172,9 +1169,6 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
     // a minute of slack for a clock set back
     if saved > now.saturating_add(60) {
         return Err("it is dated in the future".into());
-    }
-    if now.saturating_sub(saved) > HIDE_AGE {
-        return Err(format!("it is older than {} h", HIDE_AGE / 3600));
     }
     let (cmd, draft) = (o.text("cmd")?, o.text("draft")?);
     let cur = boxed(&draft, o.num("cur")?)?;

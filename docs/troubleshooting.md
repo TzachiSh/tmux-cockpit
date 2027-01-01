@@ -48,9 +48,9 @@ opened`: the time from its start to the first frame drawn after a good read, whe
 rows, and the subagent files opened by then, 0 as their reads start after it. A board whose first read
 shows no agent writes no such line.
 
-**The glyphs shift the columns.** `● ◑ ✓ ◆ ←` are East-Asian Ambiguous: a terminal
-with an emoji-preferring fallback draws them two cells wide. The 2-column gutter
-absorbs that. If it still looks wrong, `set -g @cockpit_icons ascii` swaps the
+**The glyphs shift the columns.** `● ◑ ✓ ◆ ←` and `★` and `→` among the signs of the actions have no one width: some
+terminals draw such "ambiguous" characters two cells wide. The 2-column gutter
+absorbs that before the name, and nothing does before the time. If it looks wrong, `set -g @cockpit_icons ascii` swaps the
 glyphs and the borders of the screens for a tier that is byte-stable across fonts.
 
 **Screenshots and benchmarks.** `COCKPIT_READONLY=1` makes the binary skip every
@@ -231,8 +231,9 @@ are, since the next event puts each one right:
 **A busy or paused tmux server drops a read or a set.**
 The same cut can land on an option's name. tmux expands every `set-option` and
 `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so
-a cut reads it as "" and the command fails. The error says "ambiguous option" or
-"invalid option" at random, since tmux reads an int it never set (3.8 `cmd-set-option.c:238`).
+a cut reads it as "" and the command fails. On 3.8 the error says "ambiguous option" or
+"invalid option" at random, since tmux reads an int it never set (3.8 `cmd-set-option.c:238`), and
+3.9 always says "invalid option". So cockpit tells a cut by the empty name after it (#3446).
 A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tmux a \; b`
 call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
 line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call

@@ -10,6 +10,7 @@ mod activein;
 mod fold;
 pub mod gitsafe;
 pub mod info;
+pub mod pull;
 pub mod sessions;
 // an agent's subagents (#313)
 pub mod subagents;
@@ -716,6 +717,9 @@ pub enum TmuxError {
     Unreachable,
     /// A tmux that ran and failed, in its words: tmux's own, or how it exited.
     Failed(String),
+    /// tmux's format time limit cut each try of a call of [`tmux_owned`]'s, in [`cut_words`]. What
+    /// the call was to do is not done, and it says nothing of a pane or a buffer.
+    Cut(String),
 }
 
 impl std::fmt::Display for TmuxError {
@@ -723,7 +727,7 @@ impl std::fmt::Display for TmuxError {
         match self {
             TmuxError::NoAnswer => f.write_str(&no_answer(None)),
             TmuxError::Unreachable => f.write_str(UNREACHABLE),
-            TmuxError::Failed(said) => f.write_str(said),
+            TmuxError::Failed(said) | TmuxError::Cut(said) => f.write_str(said),
         }
     }
 }
@@ -745,7 +749,7 @@ impl std::fmt::Display for ReadFail {
             ReadFail::Call { word, err } => match err {
                 TmuxError::NoAnswer => f.write_str(&no_answer(Some(word))),
                 TmuxError::Unreachable => write!(f, "tmux {word} failed: {UNREACHABLE}"),
-                TmuxError::Failed(said) => write!(f, "tmux {word} failed: {said}"),
+                TmuxError::Failed(said) | TmuxError::Cut(said) => write!(f, "tmux {word} failed: {said}"),
             },
             ReadFail::Listing(why) => f.write_str(why),
         }
@@ -986,14 +990,17 @@ fn replaced_test(pane: &str, up: &[String]) -> String {
 /// `args` in one tmux call, behind this process's test when it has one ([`speaks_for`]). The test
 /// is an unset of the option it names, first in the call and without `-q`: tmux fails on `refused`
 /// and drops the rest of the call (cmd-queue.c, `cmdq_remove_group`). A name that tmux's format time
-/// limit cut is empty, which is no refusal: the call goes again, and the last of [`READ_TRIES`]
-/// goes without the test. A name cut later in the call reads the same, and is sent again too.
+/// limit cut is empty, which is no refusal: the call goes again, [`READ_TRIES`] times in all and
+/// each behind the test, then fails ([`TmuxError::Cut`]). A name cut later in the call reads the same, and
+/// is sent again too. Only the name after `option:` tells the two apart, as tmux calls an empty one
+/// ambiguous or invalid by its version (#3446). `am_tmux` in scripts/agent-state is this rule for a
+/// script.
 pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
     let Some((pane, test)) = SPEAKS.get() else { return tmux_said(args) };
     let call = [&["set-option", "-gu", "-t", pane, test, ";"], args].concat();
-    for n in 1..READ_TRIES {
+    for n in 1..=READ_TRIES {
         match tmux_said(&call) {
-            Err(TmuxError::Failed(said)) if said.starts_with("ambiguous option:") => cut_line("claude test", Some(pane), n),
+            Err(TmuxError::Failed(said)) if said.ends_with("option:") => cut_line("claude test", Some(pane), n),
             Err(TmuxError::Failed(said)) if said == "invalid option: refused" => {
                 REPLACED.store(true, Ordering::Relaxed);
                 return Err(TmuxError::Failed(said));
@@ -1001,7 +1008,7 @@ pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
             r => return r,
         }
     }
-    tmux_said(args)
+    Err(TmuxError::Cut(cut_words(&format!("claude test {pane}"))))
 }
 
 /// `text` in a file in memory, for a tmux call to read: as an argument it shows in `ps`.
@@ -1400,6 +1407,8 @@ pub struct Pane {
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
+    /// What it said last in its newest turn ([`said_now`]): empty when nothing, `None` when that isn't known
+    pub said_now: Option<String>,
     pub asked: String,
     pub loc: String,
     pub pm: String,
@@ -1460,6 +1469,8 @@ pub struct Pane {
     pub account: Option<String>,
     /// the number of its session, `@cockpit_num` (Field::SessionNum), none for a tenth session
     pub session_num: Option<u8>,
+    /// what its status line said last of its branch's pull request (Field::Pr)
+    pub pr: Option<pull::Said>,
     /// That account's email, or why nobody can tell it
     pub account_more: String,
     /// its claude pays with a key or token of its own (#3408)
@@ -1816,6 +1827,7 @@ impl Hash for Pane {
             tasks,
             said,
             said_all,
+            said_now,
             asked,
             loc,
             pm,
@@ -1842,6 +1854,7 @@ impl Hash for Pane {
             account_more,
             own_key,
             session_num,
+            pr,
             state_from_transcript,
             turn,
             behind,
@@ -1891,8 +1904,9 @@ impl Hash for Pane {
             account_more,
         ]
         .hash(h);
-        (state, subs_n, ended, part, num, ctx, account, kind, session_num, own_key, permit).hash(h);
-        (state_from_transcript, spent, other, work, doing_runs).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
+        (pr, own_key, permit).hash(h);
+        (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
@@ -3097,6 +3111,8 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
     // SessionNum the number that the go keys give the session (#3287). Last, so no reader before it moves.
     concat!("\u{1f}", clean_option!("@cockpit_num")),
+    // Pr what the pane's status line said last of its branch's pull request ([`pull::PR`]). Last, so no reader before it moves.
+    concat!("\u{1f}", clean_option!("@cockpit_pr")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3166,6 +3182,7 @@ pub enum Field {
     Unread,
     Mail,
     SessionNum,
+    Pr,
 }
 
 impl Field {
@@ -3175,7 +3192,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::SessionNum.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Pr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3297,7 +3314,8 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
 /// waits for the git scans it starts ([`fill_git_at`]): the board passes none, starts them itself ([`start_git`]), and
 /// its next read takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
-/// the board's fetch does not, as its subagent thread does (#2876). The fleet holds how long each
+/// the board's fetch does not, as its subagent thread does (#2876). That fetch alone asks for the words of the turn
+/// ([`said_now`]), as only the board's frame shows them. The fleet holds how long each
 /// part took ([`Parts`]), its previews none.
 pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
@@ -3337,10 +3355,14 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             continue;
         };
         log_ended_flip(&p, live_by);
-        if p.sess.is_empty() && !p.other {
+        let named = !p.sess.is_empty();
+        if !named && !p.other {
             p.sess = find_session(&p.pid, &mut procs_t);
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
+        if !read_subs && !p.other {
+            p.said_now = said_now(&p, named, &f, &roots);
+        }
         if !p.other {
             if accounts.len() > 1 {
                 (p.account, p.account_more) = named_account(&f, &accounts, p.ended);
@@ -3368,6 +3390,16 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         poll_err: poll_err.to_string(),
         parts,
     })
+}
+
+/// What `p` said last in its newest turn, off its FIELDS row `f`: empty when nothing, `None` when that isn't known.
+/// `named` is whether its hooks named its session.
+fn said_now(p: &Pane, named: bool, f: &[&str], roots: &[std::path::PathBuf]) -> Option<String> {
+    match transcript::locate(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
+        Some(t) => fold::said_since(&t.to_string_lossy(), p.turn.map(|t| t.0), TAIL_MAX),
+        // one that never got a prompt has no turn and no transcript yet
+        None => (named && f[Field::Turn.i()].is_empty()).then(String::new),
+    }
 }
 
 /// #3281: a message to an address, which holds the process of the claude that gets it, says that agent's name.
@@ -3487,6 +3519,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         unread: f[Field::Unread.i()].parse().unwrap_or(0),
         wakes: f[Field::Mail.i()] == "1",
         session_num: f[Field::SessionNum.i()].parse().ok(),
+        pr: pull::Said::parse(f[Field::Pr.i()]),
         permit: words::permit(f[Field::Ask.i()]),
         own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
@@ -4942,7 +4975,7 @@ pub fn note_account_at(pane: &str) -> Option<Option<String>> {
 /// pane ends: its state with the text, ask, wait and allowance that go with it and its context
 /// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
 /// transcript and start folder, its subagent count, its foreground and agent-view marks, the review
-/// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
+/// marks of its Stop, the pull request its status line named ([`pull::PR`]), and the session's name that line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
 /// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the turn's times
@@ -5126,6 +5159,7 @@ const HOOKS_RECORD: &[&str] = &[
     "@cockpit_review_queued",
     "@cockpit_review_err",
     "@cockpit_title",
+    pull::PR,
     "@cockpit_claude_pid",
     "@cockpit_agent_cmd",
     SANDBOXED,
