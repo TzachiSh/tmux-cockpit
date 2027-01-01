@@ -57,7 +57,6 @@ The list, shown here 97 columns wide, with the first agent selected:
 ```
 ╭─ Board  1 waits for you · 4 working ──────────────────────────────────────────────────────────╮
 │                                                                                               │
-│                                                                                               │
 │  ! Server · waits for you                                                    feat/rate-limit  │
 │    ╭ Asks ───────────────────────────────────────────────────────────────────────────── 4m ╮  │
 │    │ Which limit should an anonymous caller get? The docs name two, and the tests use the  │  │
@@ -65,17 +64,15 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    │ 60 a minute · 100 a minute                                                            │  │
 │    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
 │    Folder   ~/src/api                                                                         │
-│    Changes  3 files +42 -7                                                                    │
-│    Commit   Add the token bucket                                                         12m  │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
 │▎ ! Server                    Adds a rate limit to the API                                 4m  │
 │                                                                                               │
-│  ▶ Tests                     Runs the API suite on the new limiter            Run         1m  │
-│  ▶ Docs                      Writes the page about limits                     Edit       22s  │
-│  ▶ Builder · shop            Card form: labels for screen readers             Search      9s  │
-│  ‖ Builder · infra           Moves the DNS records                     ‖ 14m  Run        41m  │
+│  ● Tests ←                   Runs the API suite on the new limiter            Run         1m  │
+│  ● Docs                      Writes the page about limits                     Edit       22s  │
+│  ● Builder · shop            Card form: labels for screen readers             Search      9s  │
+│  ● Builder · infra           Moves the DNS records                 quiet 14m  Run        41m  │
 │                                                                                               │
-│  ◑ Site                      Finished, still running: dev server                          1h  │
+│  ◑ Site                      Runs: dev server                                             1h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -119,13 +116,19 @@ Under the frame stand the folder, the changes since the commit that `r` compares
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
-A short text leaves free rows over the name, so the list never moves, whatever the agent says and whichever agent you are
-on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
-shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
+The part has one line of text in the frame and three rows under it, whichever agent you are on, so the list never moves.
+A longer text takes the rows under the frame, from the last one up, and they come back when the text is short again. `i`
+always shows them. An agent with no changes or no commit shows its task there, and then the last thing it said. A row with
+nothing true to show stands empty over the name. In a low window the rows under the frame go first, from the last one up.
+Only after that does the list scroll. The popup is as high as what it lists.
+
+**Where you are.** The agent whose pane you opened the board from has a blue `←` after its name. It is never cut: a long
+name gives way first. Its row always shows. When that agent is done or idle, the row stands right over the done line, which
+does not count it. A board opened from a pane with no agent has no `←`.
 
 **A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
-question. An agent that did nothing new for 12 minutes has `‖` with the time since its last sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
+question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
 question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
 part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
@@ -138,6 +141,12 @@ claude lends it no state, text, title, session, subagents or account (#2976). On
 claude that still waits there stays, as `claude, stopped behind it: <question>`. The selection is
 `▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. Text
 with no room is cut at its end, with `…`.
+
+**What blinks.** A sign blinks between the bright and the dim shade of its color, and never goes away. A red `!` changes
+each second until you answer. A yellow circle is steady for its first hour. From 1 hour on it dims for a second every 6
+seconds, and from 3 hours on it blinks like the `!`, as the work may be stuck. That stops when the work ends, or when you
+open the agent's pane in any terminal. If you opened it before the 3 hours, it blinks again when they pass. Nothing else
+blinks. With 16 colors or `NO_COLOR` the dim shade is the terminal's own.
 
 **How a pane is named.** A row has the name alone. Only where two agents have the same name does the project stand after
 it, as in `Builder · shop`, or its first words where they are enough to tell the two apart. A pane with no name shows its description there, else its title, else its folder.
@@ -191,7 +200,7 @@ with no match hides. The count at the end of the key line says how many match:
 │                                                                                                  │
 │  ! Server                    Which limit should an anonymous caller get?…                    4m  │
 │                                                                                                  │
-│▎ ▶ Tests                     Runs the API suite on the new limiter          Run              1m  │
+│▎ ● Tests                     Runs the API suite on the new limiter          Run              1m  │
 │                                                                                                  │
 │  ✓ 1 done                                                                                        │
 │  ✓ Evals                     Writes the test report                                          2h  │
@@ -371,7 +380,7 @@ area, not the terminal's.
 ```
  Board  1 waits for you · 2 working
 
-┌ 1 ! Setup · vpn ─────────────────────────────────────────┐┏▎2 ▶◆ Tests · cockpit ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◂ ┓
+┌ 1 ! Setup · vpn ─────────────────────────────────────────┐┏▎2 ●◆ Tests · cockpit ← ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ┓
 │Ask  to run: sudo openvpn --config                      4m│┃Run  shellcheck cockpit.tmux tests/run.sh              32s┃
 │/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log   │┃While the suite runs: shellcheck on the two scripts.      ┃
 │Bash command                                              │┃$ make check                                              ┃
@@ -379,7 +388,7 @@ area, not the terminal's.
 │Do you want to proceed?                                   │┃$ shellcheck cockpit.tmux tests/run.sh                    ┃
 │❯ 1. Yes   2. Yes, don't ask again   3. No                │┃                                                          ┃
 └─────────────────────────────────────── main · opus · 46k ┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ main · opus · 84k ┛
-┌ 3 ▶ Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
+┌ 3 ● Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
 │Agent   Review of phase 1                               4m││Said  Pushed the branch and opened the pull request.   12m│
 │The review agent runs. I wait for its report.             ││  ✓ pushed to origin/fix/left-click                       │
 │⏺ Agent (fleet-gate-review)                               ││❯                                                         │
@@ -403,8 +412,7 @@ A tile says what a row of the list says, in the same form: the number, the mark,
 border, then the kind, the text and the age. Tile 1 waits, so its border is red, as it is on an
 agent that failed; the footer says `a answer` while it is selected. Tile 2 is the selection: the thick border, `▎`
 and its name in bold, all blue, also on an agent that waits, so it still shows under
-`NO_COLOR`. It is also the pane you came from, the `◂` (`@` in the ascii tier) at
-its top-right end. The `◆` after its state glyph is a pending review.
+`NO_COLOR`. It is also the pane you opened the board from, with `←` after its name. The `◆` after its state glyph is a pending review.
 
 The tiles have the list's order and its digits, so who waits for you is on page 1 when the board opens, and no tile
 moves while it is open.
@@ -619,7 +627,7 @@ sentence alone when nothing runs. The board, the sessions and the menu ask with 
 They don't promise that the agent can be resumed.
 A pane can hold more agents than the one in front: `^Z` stops one behind
 the shell, where a second can start. `x` reads the pane's process tree, counts them and names each one that is not in front
-(#2978): `2 agents close, ▶ 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
+(#2978): `2 agents close, ● 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
 `claude is stopped in its shell.` with no agent in front, and `codex, claude are behind it.` It names the other programs
 too: `It also runs top.` An agent that another agent runs is not named. When the agent or the tree cannot be read, or
 which agent is in front, the question says `It may hold other agents, cockpit cannot tell.`,
@@ -668,7 +676,7 @@ note says so, as `jump` and `panel` do. The review's own lines go to the board's
 failure or a refusal (#2613): the board draws its `✕` and keeps it until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. One that does not fit on the key line takes up to three rows, over the last rows of the
-board: no row moves, and they are back when it goes. Over a list of three rows it takes two at most, and never the
+board: no row moves, and they are back when it goes. Over a list cut to three rows it takes two at most, and never the
 selected agent's. What still does not fit is cut at its start, as its end says what to do. Any other note fades after 5 s. A kill that succeeds leaves
 `✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
 after the kill fails (#2718), the note is
@@ -768,14 +776,15 @@ Keys
 signs
 !         waiting for you
 ✕         failed
-▶         works
-‖         works, but nothing new for 12 minutes
-○         the turn ended and something still runs. It fills after 30m, 1h, 3h and 5h
+●         works
+●         the turn ended and something still runs. It empties at 30m, 1h, 3h and 5h,
+          and blinks from 1h until you open it
 ✓         done
 ·         idle
 82%       in a tab: the agent's context is that full, from 80%
 –         ended
 ◆         changes for you to review
+←         where you are, the pane you opened the board from
 5m        for how long, such as waiting or working
 ▎         the row you are on
 not updated  tmux does not answer, so what you see is old
@@ -815,8 +824,7 @@ The rows on the numbers stand there only while a key of the prefix table is boun
 ([Session numbers](status-bar.md#session-numbers)), and name your own prefix and key. Each mark has the color that it has on a row.
 
 The tiles' help lists `h l ← →` as columns, `1-9` as tiles by number, `[ ]` as
-pages. It has three marks more, which only a tile draws: `↵` for a review that the agent has, `▣` for an open panel, and
-`◂` for the pane you came from.
+pages. It has two marks more, which only a tile draws: `↵` for a review that the agent has, and `▣` for an open panel.
 
 ## The triage overlay
 

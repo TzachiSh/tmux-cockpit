@@ -274,7 +274,7 @@ restart_all() {
         [ "${#lost[@]}" = 0 ] || note+=" · $(join_cut "${lost[@]}")"
         printf '%s\n' "$note" > "$said_f"
     else
-        note="cockpit: ${#ok[@]} of $n restarted. ${failed[0]}"
+        note="cockpit: ${#ok[@]} of $n restarted. ${failed[0]#not restarted, }"
         if [ $((${#failed[@]} + ${#left[@]} + ${#lost[@]})) -gt 1 ] && [ -n "$LOG" ]; then
             home_path "$LOG"
             # the reason may name the log itself
@@ -337,6 +337,7 @@ while :; do
                 tmux switch-client -c "$CLIENT" -t "$target" 2>/dev/null || true
                 tmux select-window -t "$target" 2>/dev/null
                 tmux select-pane   -t "$target" 2>/dev/null
+                tmux run-shell -C -t "$target" '#{E:@cockpit_opened_mark}' 2>/dev/null
                 exit 0
             fi
             ;;

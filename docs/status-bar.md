@@ -15,10 +15,10 @@ happening.
 ```
 
 - **The bottom line holds only the window tabs.** Each tab shows the
-  window's worst agent state: `!` waiting for you, `✕` failed, `▶` works, `‖` works, but nothing
-  new for 12 minutes, a yellow circle when the turn ended and something it started still runs, `✓` done, `·` idle.
-  The circle fills with the time since that work began: `○`, `◔` from 30 minutes, `◑` from 1 hour, `◕` from 3, `●` from 5.
-  It is `○` too when the start is not known. A tab with an unread review also shows `◆`. The current tab's
+  window's worst agent state: `!` waiting for you, `✕` failed, a green `●` works, a yellow circle when the turn ended and something it started still runs, `✓` done, `·` idle.
+  The circle empties with the time since that work began: `●`, `◕` from 30 minutes, `◑` from 1 hour, `◔` from 3, `○` from 5.
+  The `!` blinks, and so does a circle from 3 hours on, until you open that pane. This is the terminal's own blinking: one that
+  does not show it, as some on a phone, keeps the signs steady. A tab with an unread review also shows `◆`. The current tab's
   number is in the accent colour.
 - **`NN%` on a tab, in orange,** once the window's agent has filled 80% of its context
   (`@panestate_ctx`, written by `scripts/agent-context` as Claude Code's
@@ -115,8 +115,8 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, `◆`, the held-prefix ≡, and in tmux's copy mode the found word you are on and the mark |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `!` and `✕`: who waits for you, and what failed |
 | `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, a tab's `NN%`, and a line that warns |
-| `@thm_running` | `#5fd38d` | `#1d7439` | `▶`, the used part of a limit's bar, and what was added or went well |
-| `@thm_behind` | `#e6c84f` | `#806200` | `‖` and the circles |
+| `@thm_running` | `#5fd38d` | `#1d7439` | the green `●`, the used part of a limit's bar, and what was added or went well |
+| `@thm_behind` | `#e6c84f` | `#806200` | the circles that empty, and `quiet 14m` |
 | `@thm_done` | `#9097a3` | `#5c626c` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | tmux's marked pane, and code inside a line of an answer in the panel |
 | `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
@@ -165,7 +165,7 @@ own light or dark set:
 - With `@cockpit_statusbar off` the plugin leaves the slots alone, so tmux's
   own (or yours) stay.
 - On a 16-colour client the slots fall back to ANSI: a warning is magenta, so it
-  never shares yellow with `‖` and the circles.
+  never shares yellow with the circles.
 - The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
   whose key or click opened the popup): the light one when tmux draws that
@@ -251,7 +251,7 @@ If you used the plugin's catppuccin setup, delete all of it:
 ## Tab labels
 
 A pane with a name of its own (`@cockpit_role`), from its Claude or from the menu's Name this pane, shows that
-name alone on its window's tab, a shell's pane too: `2 PanelBuilder ▶`. What it does now is always on
+name alone on its window's tab, a shell's pane too: `2 PanelBuilder ●`. What it does now is always on
 the board, and on its border, at the top, when that is not hidden and has room. With the panel in front, the tab
 keeps the name of the pane under it. The rest of this part is about a pane with no name.
 
@@ -262,7 +262,7 @@ So with several agents running you see what each is working on instead of three
 tabs all reading `claude`:
 
 ```text
- Color scheme for code … ▶     Openvpn setup with voi… ·     build
+ Color scheme for code … ●     Openvpn setup with voi… ·     build
 ```
 
 A Claude that described its work with `cockpit-msg name` (#3064) shows that text, `@cockpit_desc`, in

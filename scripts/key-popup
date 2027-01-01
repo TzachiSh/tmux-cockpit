@@ -49,8 +49,9 @@ case ${script##*/} in
 esac
 popup_fit "${script##*-}" "$pane" "$cw" "$ch" || { say "cockpit: $REPLY"; exit 0; }
 tenv=()
-# The board gives a low window other parts, which its own rows don't tell: the popup is as high as its list.
-[ "${script##*/}" != cockpit-board ] || tenv+=(-e "COCKPIT_BOARD_ROWS=$h/$free")
+# The board gives a low window other parts, which its own rows don't tell: the popup is as high as its list. And it marks
+# the pane it was opened from.
+[ "${script##*/}" != cockpit-board ] || tenv+=(-e "COCKPIT_BOARD_ROWS=$h/$free" -e "COCKPIT_BOARD_FROM=$pane")
 for e in "$@"; do tenv+=(-e "$e"); done
 popup_open "$client" "$pane" "$w" "$h" "$name" "$fact" ${tenv[@]+"${tenv[@]}"} -- "${words[@]}" ||
     { say "cockpit: $REPLY"; exit 0; }

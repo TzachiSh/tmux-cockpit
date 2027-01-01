@@ -139,7 +139,7 @@ impl Plugin for PaneState {
                 Caller::Agent(id) => Req::AgentEnded(id.clone()),
                 _ => return Ok(Effects::default()),
             },
-            Body::Stop(e) => match subs::held(e, &rest) {
+            Body::Stop(e) => match subs::held(e, &rest, cx.now) {
                 h if h.record.is_empty() => Req::Stopped,
                 h => Req::Behind(h.subs, h.record),
             },

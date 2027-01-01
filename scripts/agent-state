@@ -47,7 +47,8 @@
 #                                          A UserPromptExpansion's typed skill goes to the
 #                                          session's file in used/ alone (#3238)
 #          agent-state recount [pane-id]   the pane's window, session and fleet summaries, after
-#                                          its review mark changes: cockpit-tui state recount
+#                                          its review mark changes or someone opens it:
+#                                          cockpit-tui state recount
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the poller that serves the server (#448): cockpit-tui
 #                                          state sweep, which first ends the state of each pane
@@ -548,7 +549,8 @@ token-kept)
     ;;
 # recount and sweep: cockpit-tui's state verb writes the bar's sums (tui/src/panestate.rs, #2112).
 # recount [pane-id] writes the pane's window, session and fleet sums and wakes every board, in one
-# tmux call, after the review's approve changed @cockpit_review. sweep [seq] writes
+# tmux call, after the review's approve changed @cockpit_review or someone opened the pane
+# (@cockpit_opened_mark in cockpit.tmux). A pane that is gone by then is no fault. sweep [seq] writes
 # every window's, session's and the fleet's, from the hooks for what moves or ends panes with no
 # transition (cockpit.tmux), and the load. The verb exits 0 when done, 1 when tmux refused a call
 # (its words on stderr), and a sweep 3 when it walked nothing: no server, or a newer event's seq.

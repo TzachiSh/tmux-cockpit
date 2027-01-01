@@ -10,7 +10,7 @@ the file it names, at that line.
 ```text
 ── ≡ ─ cockpit  ! elsewhere ───~/src/api ⎇ feat/jwt   [z]  ┬── ! Allow Bash: rm -rf .next? ───
 ⋮
- 1 Rotate the JWT signing key ▶  2 docs  3 Terraform plan ✕  4 Weekly notes ✓ ◆  5 logs
+ 1 Rotate the JWT signing key ●  2 docs  3 Terraform plan ✕  4 Weekly notes ✓ ◆  5 logs
 ```
 
 Each tab and each item on the top and active borders is a click, or a tap on a
@@ -20,9 +20,8 @@ phone.
 |-------|--------|--------|-------|
 | blocked | `!` | red | waiting on **you**: a permission prompt |
 | failed | `✕` | red | a turn failed (an API error) |
-| works | `▶` | green | its turn runs |
-| quiet | `‖` | yellow | its turn runs, with nothing new for 12 minutes |
-| still runs | `○ ◔ ◑ ◕ ●` | yellow | its turn ended, and something it started still runs. The circle fills with the time |
+| works | `●` | green | its turn runs |
+| still runs | `● ◕ ◑ ◔ ○` | yellow | its turn ended, and something it started still runs. The circle empties with the time |
 | done | `✓` | grey | finished, and nothing runs any more |
 | idle | `·` | grey | an agent with nothing happening |
 | unread review | `◆` | blue | finished work nobody has read yet |

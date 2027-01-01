@@ -1,8 +1,9 @@
 //! The part over the board's list (#3281): the agent the selection is on, with its sign, its name and its branch, a frame
 //! that says what it does or asks, and the facts of its folder. Its height comes from the window and the list alone, never
-//! from the agent, so the list stays where it is while the agent's words change and while the selection moves.
+//! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
+//! the agent's words change and while the selection moves.
 
-use super::{dimmed, lasts, left_running, needs, pane_word, row_sign, runs};
+use super::{age_text, dimmed, left_running, needs, pane_word, row_sign, runs, time_of};
 use crate::behind::Kind;
 use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
@@ -16,12 +17,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
+/// The rows under the frame: the facts, and the rows of text past the first.
+const FACTS: u16 = 3;
 /// The most rows of text in the frame.
-const TEXT: u16 = 4;
-/// The rows it always has: the first line, the frame's two borders and the line over the list.
-const FIXED: u16 = 4;
+const TEXT: u16 = 1 + FACTS;
+/// The rows it always has: the first line, the frame with one row of text, and the line over the list.
+const FIXED: u16 = 5;
 /// The most rows of all of it.
-pub const MOST: u16 = 1 + FIXED + TEXT + 3;
+pub const MOST: u16 = 1 + FIXED + FACTS;
 /// The columns before the frame and the facts: the sign and a space.
 const IN: u16 = 2;
 /// The column of the facts' names, `Changes` and two of air.
@@ -32,48 +35,32 @@ const NAMES: usize = 9;
 pub struct Plan {
     /// the empty row over the first line, which stays in a low window too
     pub air: bool,
-    /// the most rows of text in the frame
-    pub text: u16,
-    pub folder: bool,
-    pub changes: bool,
+    /// the rows under the frame
+    pub facts: u16,
+    /// whether one of the facts is the newest commit: the rows of the list don't show it
     pub commit: bool,
 }
 
 impl Plan {
-    /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the commit goes first, then
-    /// the changes, then the folder, and then the frame down to one row of text. The list gives way only after that.
-    /// `air`: whether the window has no empty row there already. `commit`: whether the rows of the list don't show it.
+    /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the facts go, from the last
+    /// one up. The list gives way only after that. `air`: whether the window has no empty row there already.
     pub fn of(rows: u16, list: u16, air: bool, commit: bool) -> Plan {
-        let mut plan = Plan {
+        let need = u16::from(air) + FIXED + FACTS;
+        let over = need.saturating_add(list).saturating_sub(rows);
+        Plan {
             air,
-            text: TEXT,
-            folder: true,
-            changes: true,
+            facts: FACTS.saturating_sub(over),
             commit,
-        };
-        let over = |p: &Plan| p.rows().saturating_add(list) > rows;
-        for part in 0..3 {
-            if over(&plan) {
-                *[&mut plan.commit, &mut plan.changes, &mut plan.folder][part] = false;
-            }
         }
-        while over(&plan) && plan.text > 1 {
-            plan.text -= 1;
-        }
-        plan
     }
 
     pub fn rows(&self) -> u16 {
-        u16::from(self.air) + FIXED + self.text + self.facts()
+        u16::from(self.air) + FIXED + self.facts
     }
 
-    /// Whether it has all its parts, the commit aside.
+    /// Whether it has all its rows.
     pub fn whole(&self) -> bool {
-        self.text == TEXT && self.folder && self.changes
-    }
-
-    fn facts(&self) -> u16 {
-        [self.folder, self.changes, self.commit].map(u16::from).iter().sum()
+        self.facts == FACTS
     }
 }
 
@@ -136,7 +123,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         State::Behind if !p.ended => {
             let (what, more) = left_running(p).unwrap_or_default();
             let more = if more > 0 { format!(", {more} more") } else { String::new() };
-            of("Still runs", th.behind, &format!("{what}{more}"), &p.said, age(lasts(p, at)))
+            of("Still runs", th.behind, &format!("{what}{more}"), "", time_of(p, at))
         }
         _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
         _ => of("Said", th.meta, &p.said_all, "", age(p.since)),
@@ -199,14 +186,15 @@ fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Li
     Line::from(left)
 }
 
-/// The facts of its folder that `plan` has room for, each a row of `w` columns.
-fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, th: &Theme) -> Vec<Line<'static>> {
+/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: its folder, what it changed, its
+/// newest commit where `plan` has it, its task, and its last words where the frame doesn't `say` them.
+fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &Theme) -> Vec<Line<'static>> {
     let meta = Style::new().fg(th.meta);
     let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
     let room = w.saturating_sub(NAMES);
     let mut out = vec![];
     let dir = if p.root.is_empty() { &p.dir } else { &p.root };
-    if plan.folder && !dir.is_empty() {
+    if !dir.is_empty() {
         let tree = if fleet::worktree(&p.loc).is_empty() { "" } else { "  worktree" };
         let dir = th.g.trunc_left(&short(dir), room.saturating_sub(tree.len()));
         out.push(Line::from(vec![
@@ -215,8 +203,13 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, th: &Theme) -> V
             Span::styled(tree, meta),
         ]));
     }
+    // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
+    if p.work.is_none() && !p.root.is_empty() {
+        out.resize(usize::from(FACTS), Line::default());
+        return out;
+    }
     let work = p.work.as_ref().filter(|_| !shares(p, ps));
-    if let Some(c) = work.and_then(|w| w.changes.as_ref()).filter(|c| plan.changes && c.files > 0) {
+    if let Some(c) = work.and_then(|w| w.changes.as_ref()).filter(|c| c.files > 0) {
         let mut row = vec![
             name("Changes"),
             Span::styled(
@@ -235,6 +228,14 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, th: &Theme) -> V
         let subject = th.g.trunc(&subject, room.saturating_sub(age.len() + 2));
         let subject = Span::styled(subject, Style::new().fg(th.value));
         out.push(ends(vec![name("Commit"), subject], vec![Span::styled(age, meta)], w));
+    }
+    for (what, text) in [("Task", p.desc.as_str()), ("Said", if say { "" } else { &p.said })] {
+        if !text.is_empty() {
+            out.push(Line::from(vec![
+                name(what),
+                Span::styled(th.g.trunc(text, room), Style::new().fg(th.value)),
+            ]));
+        }
     }
     out
 }
@@ -263,9 +264,8 @@ fn names(c: &Changes, w: usize) -> String {
 
 /// Draws the top for agent `p` in `at`, with the parts of `plan`. `line` is `at` with the window's margins, for the line
 /// under it, and `now` is the clock in epoch seconds.
-pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Plan, now: u64, th: &Theme) {
+pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, now: u64, th: &Theme) {
     let row = |y: u16, h: u16| Rect { y, height: h, ..at };
-    let end = at.bottom();
     let inside = |r: Rect| Rect {
         x: r.x + IN,
         width: r.width.saturating_sub(IN),
@@ -273,7 +273,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Pla
     };
     let mut s = says(p, now, th);
     let w = usize::from(inside(at).width).saturating_sub(4);
-    let most = usize::from(plan.text);
+    let most = usize::from((1 + plan.facts).min(TEXT));
     // the question comes first, and choices that don't all fit under it are only counted
     let counted = s.choices > 0 && wrap(&s.text, w).len() + wrap(&s.more, w).len() > most;
     if counted {
@@ -281,17 +281,15 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Pla
     }
     let text = rows_of(&s, most, w, th);
     let h = text.len() as u16 + 2;
-    // where the list's rows have the commits, `at` has one row for this one and the last row of the text, which goes before it
-    let taken = u16::from(plan.air) + 1 + h + plan.facts();
-    plan.commit &= taken <= at.height;
-    let rows = facts(p, ps, plan, now, usize::from(inside(at).width), th);
-    // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
-    let reads = p.work.is_none() && !p.root.is_empty();
-    let facts_h = if reads { plan.facts() } else { rows.len() as u16 };
-    f.render_widget(Paragraph::new(rows), inside(row(end - facts_h, facts_h)));
+    // what the text leaves of the facts. A row that has nothing true to say stands empty over the first line
+    let room = plan.facts + 3 - h;
+    let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), s.word == "Said", th);
+    rows.truncate(room.into());
+    let facts_h = rows.len() as u16;
+    let who = at.y + u16::from(plan.air) + room - facts_h;
+    let frame = inside(row(who + 1, h));
+    f.render_widget(Paragraph::new(rows), inside(row(frame.bottom(), facts_h)));
 
-    // the frame stands on the facts and grows upward
-    let frame = inside(row(end - facts_h - h, h));
     let color = Style::new().fg(s.color);
     let time_c = if s.color == th.needs { s.color } else { th.meta };
     let mut block = Block::bordered()
@@ -319,13 +317,13 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Pla
             ..inner
         },
     );
-    f.render_widget(first(p, now, usize::from(at.width), None, th), row(frame.y - 1, 1));
+    f.render_widget(first(p, now, usize::from(at.width), None, th), row(who, 1));
 }
 
 /// The first line: the sign, the name, whether it waits for you, and at the right `word` or the branch, which is cut first.
 pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
     let g = &th.g;
-    let (sign, color) = row_sign(th, p, now);
+    let (sign, sign_c) = row_sign(th, p, now);
     let waits = if needs(p) {
         format!(" {} waits for you", g.dot)
     } else {
@@ -341,7 +339,7 @@ pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme
     let name_c = if dimmed(p) { th.meta } else { th.value };
     ends(
         vec![
-            Span::styled(format!("{sign} "), Style::new().fg(color)),
+            Span::styled(format!("{sign} "), sign_c),
             Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
             Span::styled(waits, Style::new().fg(th.needs)),
         ],
@@ -356,7 +354,7 @@ const FILES: usize = 5;
 /// The first line of the page of `i`: the sign, the name, the project, and what the agent is, with for how long.
 pub(super) fn title(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
     let g = &th.g;
-    let (sign, color) = row_sign(th, p, now);
+    let (sign, sign_c) = row_sign(th, p, now);
     let state = match p.state {
         _ if p.ended => pane_word(p),
         State::NeedsInput => "waits for you",
@@ -364,13 +362,16 @@ pub(super) fn title(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
         State::Behind => "finished",
         _ => pane_word(p),
     };
-    let age = lasts(p, now).map(|s| format!(", {}", fmt_age(s))).unwrap_or_default();
+    let age = Some(time_of(p, now))
+        .filter(|t| !t.is_empty())
+        .map(|t| format!(", {t}"))
+        .unwrap_or_default();
     let name = p.full_label().name(g);
     let rest = format!(" {0} {1} {0} {state}{age}", g.dot, super::place_of(p).0);
     let rest = g.trunc(&rest, w.saturating_sub(sign.width() + 1 + name.width()));
     let meta = if needs(p) { th.needs } else { th.meta };
     Line::from(vec![
-        Span::styled(format!("{sign} "), Style::new().fg(color)),
+        Span::styled(format!("{sign} "), sign_c),
         Span::styled(name, Style::new().fg(th.value).add_modifier(Modifier::BOLD)),
         Span::styled(rest, Style::new().fg(meta)),
     ])
@@ -409,7 +410,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             } else {
                 runs(b)
             };
-            let age = b.start.map(|t| fmt_age(now.saturating_sub(t))).unwrap_or_default();
+            let age = b.start.map(|t| age_text(now.saturating_sub(t), b.seen)).unwrap_or_default();
             let words = g.trunc(&words, room.saturating_sub(age.len() + 2));
             ends(vec![Span::styled(words, value)], vec![Span::styled(age, meta)], room)
         });
