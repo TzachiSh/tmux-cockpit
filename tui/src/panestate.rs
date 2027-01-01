@@ -1342,11 +1342,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
     };
     match r {
         Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
-        Req::Gone(_) | Req::Left(_) => {
-            let b = crate::hook::queued(pane);
-            let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
-            buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).chain(call).collect()
-        }
+        Req::Gone(_) | Req::Left(_) => queued_drop(pane, &when).into_iter().chain(call).collect(),
         // its entry goes after the test that asks for it. Others may still run, and the tab shows the oldest start.
         Req::AgentEnded(id) => {
             let rest = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
@@ -1803,9 +1799,19 @@ pub fn claude_pane() -> String {
     format!("#{{?{},{RESTARTING},{PANE_PID}}}", crate::data::restarting!())
 }
 
-/// The call that ends the state of `pane`, as a SessionStart sends it, for a restart that ends the claude there.
+/// The call that ends the state of `pane` and drops its queued review, as a SessionStart does, for a restart that ends
+/// the claude there.
 pub fn ended_call(pane: &str) -> Vec<String> {
-    request_call(pane, Req::Off(Some(crate::hook::queued(pane))), None, None)
+    let off = request_call(pane, Req::Off(None), None, None);
+    queued_drop(pane, "1").into_iter().chain(off).collect()
+}
+
+/// The command that deletes the buffer of the review queued for `pane` while `when` reads 1 and the pane still names
+/// it, with the `;` after it.
+fn queued_drop(pane: &str, when: &str) -> Vec<String> {
+    let b = crate::hook::queued(pane);
+    let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
+    buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).collect()
 }
 
 /// What [`left_behind`] asks of a pane, for one tmux read after its [`claude_pane`]. The server's pid ends
