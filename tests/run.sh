@@ -1124,7 +1124,15 @@ for min in 1 2; do
     done
     is "a tab's circle empties after 30 minutes, 1, 3 and 5 hours, agents in the window: $min" '●◕◑◔○' "$migot"
 done
-"$TMUX_REAL" -L "$MI" kill-window -t "${MIP[1]}" >/dev/null 2>&1; unset -f mih mileft mitab
+# The first of the two asks, and then moves into a window that stays as its own does.
+TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1
+mimove() { "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[2]}" "$1,#{@cockpit_win_state}"; "$TMUX_REAL" -L "$MI" display-message -p -t 't:^' '#{@cockpit_win_state}'; }
+until_out 'needs-input*' "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[2]}" '#{@cockpit_win_state}' >/dev/null
+miasked=$(mimove asked); "$TMUX_REAL" -L "$MI" join-pane -d -s "${MIP[1]}" -t 't:^'
+until_out $'moved,behind\nneeds-input' mimove moved >/dev/null
+is "an agent that waits for you takes its sign along into another window" \
+    $'asked,needs-input\n/moved,behind\nneeds-input' "$miasked"$'\n'"/$(mimove moved)"
+"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft mitab mimove
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
@@ -6879,6 +6887,12 @@ HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
     "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
 until_file "$alsd/out.up" up
 until_cap "$ALS" t:1 '*Enter to skip:*'
+# a token pasted at the offer by mistake goes too
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+until_cap "$ALS" t:1 "*$alstv*"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*once more.*Enter to skip:*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in *"$alstv"*) alsoff=kept ;; *) alsoff=gone ;; esac
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
 until_cap "$ALS" t:1 "*$alstv*"
 alsts=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
@@ -6895,7 +6909,7 @@ case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
     *) alstc="$alstc|gone" ;;
 esac
 is "after the setup-token step the window's screen and history hold neither the token nor its screen (#1817)" \
-    "seen|gone" "$alstc"
+    "gone|seen|gone" "$alsoff|$alstc"
 case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null) in
     *"removed 1 tmux buffers that held the token"*) alstc=said ;;
     *) alstc=unsaid ;;
@@ -6903,8 +6917,19 @@ esac
 is "a tmux buffer that is exactly the kept token goes and is counted, one that holds more stays (#1817)" \
     "said|zzpart" \
     "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
+# and when Ctrl-C ends the question with the token typed in it
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1
+HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
+    "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
+until_cap "$ALS" t:1 '*Enter to skip:*'
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+until_cap "$ALS" t:1 "*$alstv*" && alsoff=seen || alsoff=unseen
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*stopped by Ctrl-C*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in *"$alstv"*) alsoff="$alsoff|kept" ;; *) alsoff="$alsoff|gone" ;; esac
+is "a token pasted at the setup-token question goes from the window at Ctrl-C too (#1817)" "seen|gone" "$alsoff"
 end_block "$alsd" -L "$ALS"
-unset alsd alsh alsp alstv alsts alstc
+unset alsd alsh alsp alstv alsts alstc alsoff
 fi
 
 echo "== a partial clone's lazy fetch cannot run the repo's planted remote config through git.sh's git (#217) =="
