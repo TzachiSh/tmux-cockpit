@@ -381,14 +381,14 @@ impl Note {
         let whole = self.whole().map_or(String::new(), |p| {
             let other = self
                 .other()
-                .map_or(String::new(), |o| format!(" {} is another folder, made since.", short(o)));
+                .map_or(String::new(), |o| format!(" {} is a new folder that was made since.", short(o)));
             format!(
                 " The account with its login and conversations is in {}, and you can start it.{other}",
                 short(p)
             )
         });
         format!(
-            "The rename of account {} to {} isn't finished: {why}.{whole} Put that right, then open the accounts again",
+            "The rename of account {} to {} isn't finished: {why}.{whole} Put right what stopped it, then open the accounts again",
             self.old, self.new
         )
     }

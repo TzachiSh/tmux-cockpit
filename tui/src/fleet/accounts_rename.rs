@@ -215,8 +215,8 @@ fn settled(root: &Path) -> Result<Option<String>, String> {
     Ok(Some(match note.settle(root, &Live)? {
         End::Done => format!("{old} is now {new}"),
         End::Forward => format!(
-            "{old} is now {new}, with its login and conversations. {} is there again: something made it since. Look into it, \
-             and delete it when you don't need it",
+            "{old} is now {new}, with its login and conversations. {} is there again, a new folder that was made since. \
+             Look into it, and delete it when you don't need it",
             short(&at(&note.old))
         ),
         End::Back => format!("a rename of {old} was cut off. It was put back"),
