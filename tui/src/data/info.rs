@@ -160,11 +160,12 @@ pub fn cksum(data: &[u8]) -> u32 {
     !crc
 }
 
-/// The tmux server this process talks to: its socket, the mark of its process
-/// ([`super::agents::proc_mark`], its pid and start) and when it started, in seconds.
+/// The tmux server this process talks to, by tmux's own word: its socket, its pid and when it
+/// started, in seconds. Not read from /proc: an agent's shell in a sandbox has a /proc of its
+/// own, and its review must get the same name there (#3428).
 struct Server {
     socket: String,
-    mark: String,
+    pid: String,
     start: u64,
 }
 
@@ -176,21 +177,23 @@ fn server() -> Result<Server, String> {
     if !socket.starts_with('/') {
         return Err("tmux did not say where its socket is".into());
     }
-    let mark = super::agents::proc_mark(&super::agents::proc_root(), pid);
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("tmux did not say its server's pid".into());
+    }
     let start = start.parse().map_err(|_| "tmux did not say when its server started".to_string())?;
     Ok(Server {
         socket: socket.clone(),
-        mark: mark.ok_or("the start of the tmux server's process can't be read")?,
+        pid: pid.clone(),
         start,
     })
 }
 
 /// The name of pane `id` across tmux servers and their restarts (#3357, #3428):
-/// [`crate::hook::review::socket_pane`] on the server this process talks to, then `-` and that
-/// server's mark, which starts with the pid as [`crate::hook::review::key`] has it. A pane id starts again at `%0` with each server, so a later server on the same socket
-/// gets another name.
+/// [`crate::hook::review::socket_pane`] on the server this process talks to, then `-`, that
+/// server's pid as [`crate::hook::review::key`] has it, `:` and its start. A pane id starts again at
+/// `%0` with each server, so a later server on the same socket gets another name.
 fn pane_key(s: &Server, id: &str) -> String {
-    format!("{}-{}", crate::hook::review::socket_pane(&s.socket, id), s.mark)
+    format!("{}-{}:{}", crate::hook::review::socket_pane(&s.socket, id), s.pid, s.start)
 }
 
 /// `review/` in [`crate::store::state_root`] (#1588). None with no state folder, where tmux-review keeps none.
@@ -211,18 +214,23 @@ fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf
     })
 }
 
-/// #3428: whether `old`, a review folder named with no server mark, is this server's own: it or a
-/// file in it was written since the server started at `start`. Any other is an earlier server's,
-/// for a pane that is gone, and no pane gets it. This is the one name of before #3428 that is
-/// read, as the owner's unsent comments must outlive the update. It can go once no server that
-/// ran before the update still runs.
+/// A server that started at or after this, 2027-01-15 UTC, runs a cockpit whose reviews have the
+/// server in their name, so it has no folder under the name of before #3428.
+const OLD_NAME_UNTIL: u64 = 1_799_971_200;
+
+/// #3428: whether `old`, a review folder named with no server in it, is this server's own. The
+/// server started before [`OLD_NAME_UNTIL`] at `start`, and the folder or a file in it was written
+/// since. Any other is an earlier server's, for a pane that is gone, and no pane gets it.
+///
+/// This is the one name of before #3428 that is read. The owner's rule that saved drafts survive
+/// an update allows it, and the issue records that. The reader goes on 2027-02-01.
 fn before_mark(old: &std::path::Path, start: u64) -> bool {
     let written = |p: &std::path::Path| {
         let at = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
         Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
     };
     let inside = std::fs::read_dir(old).into_iter().flatten().flatten().map(|e| e.path());
-    inside.chain([old.to_path_buf()]).filter_map(|p| written(&p)).any(|at| at >= start)
+    start < OLD_NAME_UNTIL && inside.chain([old.to_path_buf()]).filter_map(|p| written(&p)).any(|at| at >= start)
 }
 
 /// `cockpit-tui review-name %N [<root>]` (#3357), for tmux-review: with a root the pane's

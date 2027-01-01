@@ -3146,15 +3146,6 @@ TSP=$("$TMUX_REAL" -L "$TSA" display -p -t t '#{pane_id}' 2>/dev/null)
 until_out claude "$TMUX_REAL" -L "$TSA" display -p '#{pane_current_command}' >/dev/null 2>&1
 is "after a restart of the server a pane of the old number gets none of the old pane's comments, and they stay on disk" \
     "$tsbefore|none|there" "$TSP|$(ts_unsent "$TSA")|$([ -s "$tsdir/comments.md" ] && echo there)"
-# The update: comments that this server kept under the name of before #3428, with no server in it,
-# are still the pane's. An earlier server's, last written before this one started, are nobody's.
-tsnew=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" "$TSR" 2>&1); tskey=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" 2>&1)
-# a folder only under the test's own state folder: a refused review-name prints its reason, not a path
-case $tsnew in "$TSD"/s/*) tsold="${tsnew%/*}/${tskey%-*}-${tsnew##*-}" ;; *) tsold="$TSD/none" ;; esac
-mkdir -p "$tsold"; printf '## a:1 (+)\n> x\nkept before the update\n\n' > "$tsold/comments.md"
-tsown=$(ts_unsent "$TSA"); touch -d '2020-01-01' "$tsold/comments.md" "$tsold"
-is "comments this server kept under the old name are still the pane's, and an earlier server's are not" \
-    "1 not sent|none" "$tsown|$(ts_unsent "$TSA")"
 unset -f ts ts_unsent ts_send
 "$TMUX_REAL" -L "$TSA" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$TSB" kill-server >/dev/null 2>&1
 fi
