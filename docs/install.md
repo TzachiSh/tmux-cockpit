@@ -321,9 +321,9 @@ none or a shorter one, and `install.sh --check` and the load's hooks hint name s
 (`SessionEnd agent-state sub-end with no timeout`, or `with a timeout under 15 s`). The run
 replaces such a line whole with the example's, so a field you added to it is not kept. A longer
 timeout of yours stays. It also sets cockpit's `statusLine`, which writes the
-context fill, the usage reading and the session's title, in a `settings.json`
-that has none. One that is there stays, and the run says so (#1813). Only
-`scripts/agent-context` writes the title and usage, and cockpit reads your `statusLine`'s
+context fill, the usage reading, the session's title and its branch's pull request
+(`@cockpit_pr`), in a `settings.json` that has none. One that is there stays, and the run says so (#1813). Only
+`scripts/agent-context` writes these, and cockpit reads your `statusLine`'s
 command alone, so its row in `install.sh --check` is a skip, no fault: it cannot tell whether yours runs that
 script (#2430). If it does not, `install.sh --hooks --wrap-statusline` wraps your own
 (#2115). Its command becomes

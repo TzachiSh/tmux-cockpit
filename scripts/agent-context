@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code statusLine shim: hands the payload to cockpit-tui's `hook statusline` (#1627,
 # tui/src/hook/statusline.rs), which records the pane's context fill, its allowance (#1600) and its
-# session's title (#2091), keeps the account's reading (#1603) and prints the status line.
+# session's title (#2091) and its branch's pull request (#3439), keeps the account's reading (#1603) and prints the status line.
 # Bad input is a silent no-op, never an error, but for a TMUX_PANE that is no pane id: that run
 # says so on the client, writes nothing on tmux and still prints its line (#2521).
 # An agent-view background worker's run writes nothing on tmux (#174), and its line carries the job

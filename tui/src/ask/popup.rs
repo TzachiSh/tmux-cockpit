@@ -2,7 +2,7 @@
 //! in place of the board, and takes the answer while a hook waits for it (`give.rs`, #1507). Else the pane does, which
 //! Enter opens. A question that fits stands in the box beside the agent's screen instead ([`Popup::boxed`]).
 use crate::ask::answer::Open;
-use crate::ask::give::{Given, Went};
+use crate::ask::give::{Enters, Given, Went};
 use crate::ask::model::Ask;
 use crate::ask::rules::ActionKind;
 use crate::ask::tags::{self, Action, Risk, Tags};
@@ -268,27 +268,42 @@ impl Popup {
         if small {
             return Step::Stay;
         }
+        // one with a modifier is a new line in the words, or nothing
+        let enters = match self.enters() {
+            _ if code != KeyCode::Enter => None,
+            Enters::Line => Some(Enters::Line),
+            does => k.modifiers.is_empty().then_some(does),
+        };
+        match enters {
+            Some(Enters::Nothing) => return Step::Stay,
+            Some(Enters::Back) => return Step::Close,
+            Some(Enters::Opens) => return Step::Jump,
+            Some(Enters::Line | Enters::Gives) | None => {}
+        }
         if self.writes() && self.risks.is_none() {
-            let was = (self.step, self.cur[self.step], self.given.own[self.step].len());
-            if let Some(step) = self.give(k, boxed.unwrap_or_else(|| Self::own_w(area))) {
-                if boxed.is_none() && was.0 == self.step && was != (self.step, self.cur[self.step], self.given.own[self.step].len()) {
+            let was = (self.step, self.row(), self.given.own[self.step].len());
+            let step = match enters {
+                Some(Enters::Line) => Some(self.line()),
+                Some(_) => Some(self.enter()),
+                None => self.give(k, boxed.unwrap_or_else(|| Self::own_w(area))),
+            };
+            if let Some(step) = step {
+                if boxed.is_none() && was.0 == self.step && was != (self.step, self.row(), self.given.own[self.step].len()) {
                     let top = self.top[self.step];
-                    self.light(th, area, self.cur[self.step], top);
+                    self.light(th, area, self.row(), top);
                 }
                 return step;
             }
         }
         match code {
-            KeyCode::Enter if self.ended.is_some() => return Step::Close,
-            KeyCode::Enter if !self.takes() => return Step::Jump,
             KeyCode::F(1) => self.help = Some(0),
             KeyCode::F(2) => self.risks = Some(0),
             KeyCode::Left | KeyCode::BackTab => self.go(self.step.saturating_sub(1)),
             KeyCode::Right | KeyCode::Tab => self.go((self.step + 1).min(self.ask.questions.len().saturating_sub(1))),
             KeyCode::Up | KeyCode::Down if boxed.is_some() => {
-                let c = self.cur[self.step];
+                let c = self.row();
                 let to = if code == KeyCode::Up { c.saturating_sub(1) } else { c + 1 };
-                self.light_row(to.min(self.ask.questions[self.step].options.len()));
+                self.light_row(to.min(self.rows().saturating_sub(1)));
             }
             KeyCode::Up => self.mv(th, area, true),
             KeyCode::Down => self.mv(th, area, false),
@@ -307,7 +322,7 @@ impl Popup {
         if std::mem::replace(&mut self.step, step) != step {
             self.risks = self.risks.map(|_| 0);
             self.caret = self.given.own[step].len();
-            if !self.sending() {
+            if !self.sent() {
                 self.went = Went::None;
             }
         }
@@ -328,12 +343,15 @@ impl Popup {
             self.go(i);
             return Step::Stay;
         };
-        if self.sending() || self.ended.is_some() || option > options {
+        if self.sending() || self.ended.is_some() || option >= self.rows() {
             return Step::Stay;
         }
-        let there = option == self.cur[self.step];
+        let there = option == self.row();
         if there && !self.takes() {
-            return Step::Jump;
+            return match self.enters() {
+                Enters::Opens => Step::Jump,
+                _ => Step::Stay,
+            };
         }
         if boxed {
             self.light_row(option);
@@ -353,14 +371,17 @@ impl Popup {
     fn light(&mut self, th: &Theme, area: Rect, next: usize, top: usize) {
         let s = self.step;
         self.top[s] = top;
-        if next != self.cur[s] {
+        if next != self.row() {
             self.light_row(next);
         }
         // the option as it draws with the cursor on it: only then does its preview
         // show, and the one left behind folds, which can leave top past the last one
         // the lines allow, so the move starts from the top that lay draws (#2665)
         let moved = self.lay(th, area);
-        self.top[s] = shown(moved.top, &moved.options[next].at, moved.rows);
+        // a question without options has no row
+        if let Some(o) = moved.options.get(next) {
+            self.top[s] = shown(moved.top, &o.at, moved.rows);
+        }
     }
 
     /// ↑ (`up`) or ↓ over `area`. On a question: a line within the cursor's option while it runs
@@ -374,7 +395,7 @@ impl Popup {
             self.risks = Some(if up { t.saturating_sub(1) } else { t + 1 });
             return;
         }
-        let c = self.cur[s];
+        let c = self.row();
         // with no options the head is all there is to read
         let at = b.options.get(c).map(|o| o.at.clone()).unwrap_or(0..b.lines.len());
         self.top[s] = if up && at.start < t {
@@ -471,7 +492,7 @@ impl Popup {
             th,
             &clean_lines(&text),
             &rows,
-            if self.on { self.cur[s] } else { usize::MAX },
+            if self.on { self.row() } else { usize::MAX },
             w - 1,
             w,
         );
@@ -486,7 +507,7 @@ impl Popup {
         }
         let mut at = vec![];
         for (i, mut o) in options.into_iter().enumerate() {
-            if i == self.cur[s]
+            if i == self.row()
                 && let Some(p) = &q.options[i].preview
             {
                 let mark = if rows[i].mark.is_empty() { "" } else { "[ ] " };
@@ -494,7 +515,7 @@ impl Popup {
                 o.lines.extend(preview(th, p, pad, w, cap(room)));
             }
             // the number is a key, so it has the color of one on each row; the lit row has it already
-            if !(self.on && i == self.cur[s]) {
+            if !(self.on && i == self.row()) {
                 let first = o.lines.remove(0);
                 let (key, label) = first.spans[0].content.split_at(1 + (i + 1).to_string().len());
                 let mut spans = vec![
@@ -556,8 +577,8 @@ impl Popup {
     /// What it says of itself under the answers, in `w` columns.
     fn said(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
         match self.says() {
-            ("", _) => vec![],
-            (says, bad) => many(says, w, " ", Style::new().fg(if bad { th.needs } else { th.meta })),
+            (says, _) if says.is_empty() => vec![],
+            (says, bad) => many(&says, w, " ", Style::new().fg(if bad { th.needs } else { th.meta })),
         }
     }
 
@@ -569,23 +590,26 @@ impl Popup {
             kv("space", "pick the answer you are on, where you can choose several"),
             kv("letters", "type your own answer"),
         ];
-        let reads = [kv("Enter", if self.ended.is_some() { "back" } else { "open the pane to answer" })];
-        let (first, click) = match self.takes() {
-            true => (
-                &gives[..],
-                "move to an answer or show a question; a second click on the answer gives it",
+        let moves = "move to an answer or show a question";
+        let (first, click) = match self.enters() {
+            _ if self.takes() => (gives.to_vec(), "; a second click on the answer gives it"),
+            Enters::Line => {
+                let says = "a new line. Only esc goes back while your words stand here";
+                (vec![kv("Enter", says)], "")
+            }
+            Enters::Back => (vec![kv("Enter", "back")], ""),
+            Enters::Opens => (
+                vec![kv("Enter", "open the pane to answer")],
+                "; a second click on the answer opens the pane",
             ),
-            false => (
-                &reads[..],
-                "move to an answer or show a question; a second click on the answer opens the pane",
-            ),
+            Enters::Nothing | Enters::Gives => (vec![], ""),
         };
-        let mut rows = first.to_vec();
+        let mut rows = first;
         rows.extend([
             kv("↑ ↓", "move, and scroll a long option"),
             kv("⇥ ⇧⇥", "change question"),
             kv("F2", "the risks, why one is suggested, and the action"),
-            kv("click", click),
+            kv("click", &format!("{moves}{click}")),
             kv("esc", "back. What you typed is kept"),
             kv("F1", "this help"),
         ]);
@@ -615,11 +639,12 @@ impl Popup {
         let back = if boxed { "to the board" } else { "back" };
         let one = self.ask.questions.len() == 1;
         let digits = format!("1-{}", q.options.len().min(9));
-        let enter = match () {
-            _ if self.ended.is_some() => "",
-            _ if !self.takes() => "open",
-            _ if self.last() => "send",
-            _ => "next",
+        let enter = match self.enters() {
+            Enters::Line => "new line",
+            Enters::Nothing | Enters::Back => "",
+            Enters::Opens => "open",
+            Enters::Gives if self.last() => "send",
+            Enters::Gives => "next",
         };
         let mut hints = if self.risks.is_some() {
             vec![("F2", "answers"), (updown, "move"), ("esc", "back")]
@@ -708,7 +733,7 @@ impl Popup {
         // mid-way stays put, and a head taller than the view is read from its first line.
         let view = |rows: usize| {
             let top = stored.min(lines.len().saturating_sub(rows));
-            let c = self.cur.get(self.step).copied().unwrap_or(0);
+            let c = self.row();
             match options.get(c).map(|o| &o.at) {
                 Some(r) if r.end <= top || c > 0 && r.start >= top + rows => shown(top, r, rows),
                 _ => top,
@@ -781,10 +806,9 @@ impl Popup {
             ..rest
         };
         // the name and the warning of the answer you are on stay in sight while you scroll through it
-        let held = self
-            .cur
-            .get(self.step)
-            .and_then(|&c| b.options.get(c))
+        let held = b
+            .options
+            .get(self.row())
             .filter(|o| (o.at.start + 1..o.at.end).contains(&b.top) && o.head < b.rows);
         let held = held.map_or(0..0, |o| o.at.start..o.at.start + o.head);
         let from = b.top + held.len();

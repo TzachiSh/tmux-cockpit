@@ -1340,7 +1340,7 @@ impl App {
 
     /// The kept file `--resume <file> --last kept` names, back where it was, with the work folder that the
     /// panel was for (#1344); or a note on why it was dropped. Its text then goes beside `action`, where
-    /// cockpit-panel keeps each unsent.* as the panel closes. A file with no text to read stays. `now` is unix seconds, for the state's age.
+    /// cockpit-panel keeps each unsent.* as the panel closes. A file with no text to read stays. `now` is unix seconds: a state dated after it is refused.
     pub fn unhide_file(&mut self, file: &Path, now: u64, action: &Path) {
         let (read, was, text) = super::action::read_kept(file, &self.pane, now);
         match read {
