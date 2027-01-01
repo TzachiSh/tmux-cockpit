@@ -998,7 +998,7 @@ mod tests {
         let since = 1_798_704_300;
         assert_eq!(ids(since), [("b".to_string(), since + 300), ("c".to_string(), since + 360)]);
 
-        // `again` ended before, and got more work since. A quick command's end can stand before the result of its call:
+        // `again` and `mate` ended before, and got more work since. A quick command's end can stand before the result of its call:
         // `fast` does so far back in the file, and `near` in the part that the board reads
         let quick = |id: &str, m: u32| {
             let call = format!(
@@ -1011,7 +1011,14 @@ mod tests {
         };
         let said = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"On it\"}]}}\n";
         let ends = ["sh", "mon", "flow", "sub"].map(|id| note(id, "completed", 10)).concat();
-        let rows = note("again", "completed", 1) + &filler + &ends + &quick("fast", 10) + &filler + &quick("near", 10) + said;
+        let rows = note("again", "completed", 1)
+            + &filler
+            + &ends
+            + &quick("fast", 10)
+            + &filler
+            + &quick("near", 10)
+            + &note("mate", "completed", 1)
+            + said;
         std::fs::write(&t, &rows).unwrap();
         let path = t.to_str().unwrap();
         let all = [
@@ -1020,6 +1027,7 @@ mod tests {
             "workflow 2 flow",
             "agent 3 sub",
             "agent 4 again",
+            "teammate 4 mate",
             "shell 301 fast",
             "shell 301 near",
         ];
@@ -1042,8 +1050,8 @@ mod tests {
                 }
             })
         };
-        assert!(until(&["again"]), "{:?}", left());
-        std::fs::write(&t, rows + &note("again", "completed", 12)).unwrap();
+        assert!(until(&["again", "mate"]), "{:?}", left());
+        std::fs::write(&t, rows + &note("again", "completed", 12) + &note("mate", "completed", 12)).unwrap();
         assert!(until(&[]), "{:?}", left());
         std::fs::remove_dir_all(&dir).unwrap();
     }

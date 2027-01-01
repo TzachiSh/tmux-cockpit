@@ -82,7 +82,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_review_key` | `r` | **Board, second key.** Opens the board too. There r reviews an agent's changes. | a tmux key name, or off | after a reload |
 | `@cockpit_info_key` | `i` | **Info.** Opens the info screen of the pane. | a tmux key name, or off | after a reload |
 | `@cockpit_branch_key` | `b` | **Branches.** Opens the branches of the pane's repo, where you switch to one. | a tmux key name, or off | after a reload |
-| `@cockpit_start_key` | `y` | **Accounts.** Opens the accounts, where you start Claude on one of them. | a tmux key name, or off | after a reload |
+| `@cockpit_start_key` | `q` | **Accounts.** Opens the accounts, where you start Claude on one of them. | a tmux key name, or off | after a reload |
 | `@cockpit_move_key` | `M` | **Move the window.** Moves the window to another session, or to a new one. | a tmux key name, or off | after a reload |
 | `@cockpit_fullscreen_key` | `e` | **Full screen.** Hides the bar and the borders of the session, and shows them again. | a tmux key name, or off | after a reload |
 | `@cockpit_reload_key` | `R` | **Reload.** Loads the tmux config and cockpit again. | a tmux key name, or off | after a reload |
@@ -343,29 +343,12 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | `prefix + w` | the board: a list of every agent pane, who waits for you first, and `v` shows them as live tiles. It needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup. After `r`, `f`, `x`, `m`, `R`, a refused `o` or a cancelled `L` (the layout saves) the board comes back on the same pane, with a note when the action left one; `r` leaves none. `i` never leaves the board. `@cockpit_board_return off` makes them one-way, but a `✕` note still brings the board back once |
 | `prefix + R` | reload the tmux config, the file tmux actually loaded, XDG included. `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu. The client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`). `@cockpit_move_key` rebinds, `off` restores stock. Also `prefix + a M` |
-| `prefix + y` | the accounts picker: a row per account with its login's email and what is used of its 5-hour and weekly limit, a closed one too; `1` to `9` or Enter opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in. The menu's `Accounts…` row opens it too. `@cockpit_start_key` rebinds, `off` disables. See [Accounts](../accounts.md#accounts), and tmux-yank and prefix + y below when you use tmux-yank |
+| `prefix + q` | the accounts picker: a row per account with its login's email and what is used of its 5-hour and weekly limit, a closed one too; `1` to `9` or Enter opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in. The menu's `Accounts…` row opens it too. It replaces stock `display-panes`, the pane numbers, which `bind-key <key> display-panes` in your tmux.conf puts on another key. `@cockpit_start_key` rebinds, `off` restores stock. See [Accounts](../accounts.md#accounts) |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf. A bare `;` ends the `set`
 command there, and tmux refuses it.
 
 Every key on one page, a line each: [KEYS.md](../../KEYS.md).
-
-### tmux-yank and prefix + y
-
-tmux-yank binds `prefix + y` as well, to copy the command line, and tmux keeps the last binding
-of a key. tpm loads plugins at its run line, in the order of your `@plugin` lines. So with
-tmux-yank listed after cockpit, or with cockpit loaded by its own `run-shell` line before tpm's,
-`prefix + y` is tmux-yank's. This line, after tpm's run line, gives it back to the accounts picker:
-
-```tmux
-run '~/.tmux/plugins/tpm/tpm'
-bind-key y switch-client -T cockpit \; send-keys -K y
-```
-
-It presses `y` in cockpit's own key table, which holds the picker. A reload runs your config again
-in the same order, so the line still comes last. `examples/full.tmux.conf` ends with it. To keep
-tmux-yank's copy-line on `prefix + y`, leave the line out and give the picker another key with
-`@cockpit_start_key`. The menu's `Accounts…` row (`prefix + a y`) opens it either way.
 
 ## Review options
 
@@ -383,7 +366,7 @@ set -g @cockpit_sessions_key   s       # off keeps stock choose-tree
 set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
 set -g @cockpit_branch_key     b       # the branch popup; off disables
-set -g @cockpit_start_key      y       # the accounts picker; off disables
+set -g @cockpit_start_key      q       # the accounts picker; off restores stock display-panes
 set -g @cockpit_popup_corners  square  # round unless set
 set -g @cockpit_popup_width    80%     # the most a popup takes; unset, each fits its screen
 set -g @cockpit_popup_height   80%

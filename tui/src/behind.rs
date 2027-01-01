@@ -81,11 +81,12 @@ impl Behind {
         format!("{kind} {start} {} {}", self.id, self.words)
     }
 
-    /// Whether the task is over by a notice of its end that the transcript took at second `at`. Only a subagent runs again
-    /// under its id, when it gets more work, so a notice older than its start told of the run before. Any other task is over
-    /// by any notice: the hook may note the start of a quick one after its end.
+    /// Whether the task is over by a notice of its end that the transcript took at second `at`. A shell, a monitor and a
+    /// workflow run once under their id, so any notice ends them: the hook may note the start of a quick one after its end.
+    /// A subagent, which is a teammate here while it starts after the lead's turn, runs again under its id when it gets more
+    /// work. A notice older than its start told of the run before.
     pub fn over(&self, at: u64) -> bool {
-        self.kind != Kind::Agent || self.start.is_none_or(|s| at >= s)
+        matches!(self.kind, Kind::Shell | Kind::Monitor | Kind::Workflow) || self.start.is_none_or(|s| at >= s)
     }
 
     /// The second before which nothing in the transcript tells of the task's end or its call. None where that is not known:
