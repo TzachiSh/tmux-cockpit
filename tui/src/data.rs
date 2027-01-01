@@ -1461,6 +1461,9 @@ pub struct Pane {
     pub quiet_at: Option<u64>,
     /// When a client last opened the pane while something still ran behind its turn ([`crate::behind::OPENED`])
     pub opened: Option<u64>,
+    /// How many messages of other agents it has not read, and whether its mod is the one that wakes it for them
+    pub unread: usize,
+    pub wakes: bool,
     /// The board was opened from this pane. Set by the board
     pub here: bool,
     /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
@@ -1825,6 +1828,8 @@ impl Hash for Pane {
             behind,
             quiet_at,
             opened,
+            unread,
+            wakes,
             here,
             spent,
             ask,
@@ -1840,7 +1845,7 @@ impl Hash for Pane {
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
         (commands, tasks).hash(h);
-        (turn, behind, quiet_at, opened, here).hash(h);
+        (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`.
@@ -3029,6 +3034,9 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_behind")),
     concat!("\u{1f}", clean_option!("@cockpit_quiet")),
     concat!("\u{1f}", clean_option!("@cockpit_opened")),
+    // how many messages of other agents wait unread, and whether the claude there now has a mod that takes wakes (crate::msg)
+    concat!("\u{1f}", clean_option!("@cockpit_unread")),
+    "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3095,6 +3103,8 @@ pub enum Field {
     Behind,
     Quiet,
     Opened,
+    Unread,
+    Mail,
 }
 
 impl Field {
@@ -3104,7 +3114,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Opened.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Mail.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3411,6 +3421,8 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
         opened: f[Field::Opened.i()].parse().ok(),
+        unread: f[Field::Unread.i()].parse().unwrap_or(0),
+        wakes: f[Field::Mail.i()] == "1",
         other,
         ..Default::default()
     };
@@ -4573,8 +4585,6 @@ pub struct PaneDir {
     pub dir: String,
     /// @cockpit_session as the pane holds it, empty when unset (#1575)
     pub session: String,
-    /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
-    pub label: Option<Label>,
     /// The pane's name and description ([`ROLE`], [`crate::name::DESC`]), empty when unset (#3064)
     pub name: String,
     pub desc: String,
@@ -4590,7 +4600,7 @@ pub struct PaneDir {
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
 /// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Each row's
 /// folder is the one rule's ([`pane_dir`]). Cockpit's own panes are left out (#1248). Each
-/// carries the session its pane publishes (#1575) and its label ([`row_label`], #2683).
+/// carries the session its pane publishes (#1575).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
 pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
@@ -4626,7 +4636,6 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     let ended =
         f[Field::Restarting.i()].is_empty() && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
     let lent = ended && pane.as_ref().is_some_and(|p| p.other);
-    let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))
         .map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w)
@@ -4636,7 +4645,6 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         agent,
         dir,
         session: if lent { String::new() } else { unsentinel(f[Field::Sess.i()]) },
-        label,
         name: unsentinel(f[Field::Role.i()]),
         desc: unsentinel(f[Field::Desc.i()]),
         project: fleet::project_at(f[Field::Path.i()]),

@@ -11,10 +11,10 @@ folders in your home, with nothing to set (#1814):
 - `~/.claude`, Claude Code's default, is `main`.
 - Each `~/.claude-<name>` folder is `<name>`: `~/.claude-2` is `2`. The name is letters, digits,
   `-` and `_`, and not `main`. A link to a folder listed already is left out.
-- Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when its
-  name is one Add account gives, `~/.claude-2` to `~/.claude-999` with no leading zero, and it is
-  a folder, not a link (#2714). Use is a login in its `.claude.json` or a `projects` folder,
-  which a session on any login leaves. So a folder another tool made under that name, holding
+- Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when
+  Add account made it, which marks it with an empty file in it, `.cockpit-made` (#2714). Use is a
+  login in its `.claude.json` or a `projects` folder, which a session on any login leaves. So
+  a folder another tool made under that name, holding
   only its own settings, is none. One used is an account whether or not it is still logged in:
   the picker asks its claude and marks one that is not (#1846). The pool is read only when a
   folder needs it.
@@ -150,12 +150,19 @@ too. With no account at all, the key shows why. With no state folder, when neith
 `XDG_STATE_HOME` nor `HOME` is an absolute path, it says so and opens no picker. The key is bound
 with one account or none too.
 
-Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
+Add account, the picker's `a`, asks for the new account's name under the list. Enter makes
+`~/.claude-<name>` with it at once, and Enter with no name makes the next free `~/.claude-<N>`, from
+2 up. A name has letters, digits, `-` and `_`, and at most 12 of them. One that breaks this, `main`,
+or one whose folder is there already is refused with the reason, and what you typed stays. `esc`
+goes back to the list. An account whose folder you named yourself may have a longer name. The folder
+gets an empty file, `.cockpit-made`, which only you can read. It says that Add account made the
+folder, and a folder without it is an account all the same once it is used. Then Add account opens
 a window beside this one that runs `claude auth login` under it, with your own Anthropic
 configuration folder, since a sign-in to a Console account without an API key is kept there as a
 profile (#2612). If tmux refuses that window, the folder goes again. If tmux does not answer in
-2 s, the window may still open, so the folder stays, and Add account names it and says it is
-empty and safe to remove if no Add account window opens (#2695). Once the login ends, by itself, by
+2 s, the window may still open, so the folder stays, and Add account names it and says that
+nobody is logged in there and it is safe to remove, if no Add account window opens (#2695). Once the
+login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
 profile from your environment, and Anthropic profiles read from the same empty
@@ -172,11 +179,11 @@ not cut them short: they run to their end with no window to show what they did. 
 `/dev/null`, which the window opens before the login; when it cannot, it says so there.
 
 Once logged in, the window says so with the login's email,
-`account <N> is logged in as <email>, its folder <dir>`, or says
-`account <N> is logged in with no account email (an API key or token login), its folder <dir>`
+`account <name> is logged in as <email>, its folder <dir>`, or says
+`account <name> is logged in with no account email (an API key or token login), its folder <dir>`
 for a login by API key or token, which leaves no email in the folder's `.claude.json`. A
 `.claude.json` that cannot be read, or that is not JSON, is not taken for such a login: the window says
-`account <N> is logged in, but its config could not be read: <why>, its folder <dir>`. When another
+`account <name> is logged in, but its config could not be read: <why>, its folder <dir>`. When another
 account has the same login, the same email in the same organization (`oauthAccount.organizationUuid`
 in both `.claude.json` files), the window says
 `account <M> has the same login (<email>, same organization); both folders stay. If you didn't mean

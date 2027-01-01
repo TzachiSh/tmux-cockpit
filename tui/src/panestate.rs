@@ -1894,6 +1894,7 @@ pub fn heal() -> Vec<String> {
     let mut refused = Vec::new();
     for (p, r) in l.lines().filter_map(|r| r.split_once(' ')) {
         let Some(c) = named(r).and_then(|r| gone(p, r)) else { continue };
+        refused.extend(crate::msg::crashed(p).err());
         if let Err(e) = summed(&c, false) {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }

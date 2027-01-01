@@ -2783,6 +2783,20 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     Line::from(spans)
 }
 
+/// How many messages of other agents wait for an agent, and what brings it to them. None in a running turn, which a
+/// wake reaches. A sentence that says to type would not do: an agent that was told and did not
+/// read hears nothing new then, nor does one whose person did not let a held wake in.
+fn mail(p: &Pane) -> Option<(usize, &'static str)> {
+    let by = match () {
+        _ if p.ended => "resume that conversation",
+        _ if !p.wakes => "run /reload-plugins there",
+        _ if p.unread == 1 => "tell it to read it",
+        _ => "tell it to read them",
+    };
+    let shown = !p.other && (p.ended || p.state != State::Running);
+    (shown && p.unread > 0).then_some((p.unread, by))
+}
+
 /// What a row says of its agent: the question it waits with or what failed, else its task. The row you are on names the
 /// task of an agent that waits too, as the question stands in the frame over the list.
 fn task(p: &Pane, sel: bool) -> String {
@@ -2818,6 +2832,7 @@ fn rest_words(agents: &[&Pane], w: usize, th: &Theme) -> Vec<Span<'static>> {
     let all = [
         (count(&done), "done"),
         (count(&|p| done(p) && p.review == "pending"), "to review"),
+        (count(&|p| mail(p).is_some()), "with messages"),
         (count(&|p| !done(p) && !p.ended), "idle"),
         (count(&|p| p.ended), ENDED),
     ];
