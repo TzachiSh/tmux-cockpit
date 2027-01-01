@@ -110,7 +110,7 @@ account's email. [accounts.md](accounts.md) says what cockpit goes by.
 
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
-`Page` for a web page, `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question, and `Failed` after
+`Page` for a web page, `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question and for a permission whose tool the hooks could not name, and `Failed` after
 an error. At the right stands for how long: `now, 4s` for an action that still runs.
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
@@ -156,10 +156,10 @@ does not count it. A board opened from a pane with no agent has no `←`.
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes says so in yellow before that sign, as `quiet 14m`. One whose turn ended while something of it still runs has the time since that began. What runs stands in the part over the list. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
 gave of its work with its name, and it stands there in every state. With none it is the session's title, and with no title the
-folder. An agent that waits for you or failed has `Asks`, `Allow?` or `Failed` in red beside its time. `Allow?` is for a permission or a plan, `Asks` for the rest. The question itself
+folder. An agent that waits for you or failed has `Asks`, `Allow?` or `Failed` in red beside its time. `Allow?` is for a permission or a plan, `Asks` for the rest, also for a permission whose tool the hooks could not name. The question itself
 stands in the part over the list while you are on that agent, and `i` shows all of it. In a window of 154 columns or more a row also has the agent's newest commit, and the
 part over the list has none. `spent`, in red, stands beside the time for an account that ran out, also in place of `Failed`. Such a word takes its room from the end of its own row's
-description, so no column moves.
+description, or of the commit's subject where the row has one, so no column moves.
 
 **The signs of the actions.** In place of a word each row has a dim sign of one or two cells right before its time. The part over the
 list says in words what it is, and `?` lists them all.
