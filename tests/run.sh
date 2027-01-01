@@ -4875,10 +4875,10 @@ asw_mark '0 own'
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_bill main \; set -pu -t "$aswp" @cockpit_rl_from \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
-rm -f "$aswd/state/tmux-cockpit/accounts/3"
+rm -f "$aswd/state/tmux-cockpit/accounts/3"; aswr=$(( $(date +%s) + 3600 ))
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-asw_line() {                  # <time spent on answers> [<session's last digit>]: a status line whose limit is used up
-    feed '{"session_id":"11111111-2222-3333-4444-55555555555'"${2:-1}"'","cost":{"total_api_duration_ms":'"$1"'},"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
+asw_line() {                  # <time spent on answers> [<session's last digit> [<share>]]: a status line, its limit used up
+    feed '{"session_id":"11111111-2222-3333-4444-55555555555'"${2:-1}"'","cost":{"total_api_duration_ms":'"$1"'},"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":'"${3:-100}"',"resets_at":'"$aswr}}}"$'\n' \
         env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
             TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
             "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
@@ -4915,8 +4915,8 @@ is "#2955: a turn's end whose first start of auto mode tmux loses still restarts
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 # The accounts window asks account 3's claude for its limits. A share 1 under the kept one is that one rounded
-# otherwise and counts as read now. One 12 under it is of an old answer: the reading keeps its age. It is the new one once the kept one is older than any answer,
-# as after a change of the plan. One it finds used
+# otherwise and counts as read now. One 12 under it is of an old answer: the reading keeps its age. It is the new one
+# once the kept one is older than any answer, as after a change of the plan. One it finds used
 # up before a status line does still lets the next status line start auto mode.
 asw_mark '0 own'
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -p -t "$aswp" @panestate done \; \
@@ -4952,6 +4952,25 @@ until_out '*▎3 account 3*' "$TMUX_REAL" -L "$ASW" capture-pane -p -t t:account
 case $("$TMUX_REAL" -L "$ASW" capture-pane -p -t t:accounts 2>/dev/null) in *Mover*) aswbill="$aswbill|3 too" ;; *) aswbill="$aswbill|not 3" ;; esac
 is "the accounts window names the agents of each account, a billed one where its use goes" "2|not 3" "$aswbill"
 "$TMUX_REAL" -L "$ASW" kill-window -t t:accounts \; set -pu -t "$aswp" @cockpit_bill \; set -pu -t "$aswp" @cockpit_role >/dev/null 2>&1
+# A status line that is drawn again shows the last answer's share, so the reading keeps its age. The next answer's is kept,
+# a lower one too by now: in the same session, after a /clear, and after a restart, which both start the time at 0.
+asw_aged() {                  # <time> <session's last digit> <share>: that line, drawn an hour later
+    sed -i "s/^[0-9]*/$((aswt - 3600))/" "$aswk/3"
+    "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate_rl "$(cat "$aswk/3")" >/dev/null 2>&1
+    asw_line "$@"; asw_share
+}
+asw_share() {
+    case $(cat "$aswk/3" 2>&1) in "$((aswt - 3600))_"*) aswage=old ;; *) aswage=new ;; esac
+    aswshare="$aswshare $(cut -d_ -f2 "$aswk/3")$aswage"
+}
+rm -f "$aswk/"*; aswshare=
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_rl_from >/dev/null 2>&1
+asw_line 0 3 72; asw_line 9 3 72; asw_share; asw_aged 9 3 72; asw_line 12 3 70; asw_share
+asw_aged 0 4 70; asw_line 3 4 60; asw_share
+asw_aged 0 4 60; asw_line 2 4 61; asw_share
+is "a status line is a reading only when it shows a new answer, also after a /clear and a restart" \
+    " 72new 72old 70new 70old 60new 60old 61new" "$aswshare"
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_rl_from \; set -pu -t "$aswp" @panestate_rl >/dev/null 2>&1
 rm -f "$aswd/starts" "$aswd/log" "$aswk/"*
 asw_pick 100 0 '*account 3*100%*0%*'
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
@@ -4960,7 +4979,7 @@ until_file "$aswd/log" '*moved from 3 to main*'
 is "the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode" \
     "|shown new|shown old|shown|shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
-unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line asw_pick
+unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line asw_pick asw_aged asw_share
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="

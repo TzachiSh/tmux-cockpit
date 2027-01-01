@@ -258,18 +258,20 @@ plans. The status line page says it "appears only for claude.ai Pro, Max, and Ul
 subscribers, or behind a Claude apps gateway that sets a spend limit for you"
 (https://code.claude.com/docs/en/statusline, "Fields that may be absent"). The verb reads its
 `five_hour` and `seven_day` windows, not the gateway's `spend_limit`. A payload that carries a
-context figure and neither window unsets the option. The minute is part of the value, so
-figures that stay the same are written once a minute at most.
+context figure and neither window unsets the option.
 
-The payload doesn't say whose limits it has, and it repeats those of the last answer. So the option and
-the account's file get them only when they are surely of the pane's login (#3254):
+The payload doesn't say whose limits it has or how old they are, and it repeats those of the last answer. So the option and
+the account's file get them only from a line that shows a new answer, and only when they are surely of the pane's login (#3254):
 
 - the account mod bills the pane to no other account, and
 - an answer came since that last changed. `@cockpit_rl_from` holds the session's id and the payload's `cost.total_api_duration_ms`,
   the "Total time spent waiting for API responses in milliseconds", of the first line since then. Once a line of that session has a
-  higher time, the mark is `own`. A line of another session sets the mark anew and proves nothing, as `/clear` starts the
-  time at 0 again. Each write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a
-  new claude's `SessionStart` do. An `own` mark stays through a `/clear`, so the limits do too.
+  higher time, the mark is `own_<session id>_<time>`, the time of the last line. A line of another session, or with a lower time, sets the mark anew and proves nothing, as `/clear` and a
+  new claude start the time at 0 again. Each write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a
+  new claude's `SessionStart` do. The `own_` stays through a `/clear`, so the limits do too.
+- the line's time is higher than the mark's, so it is the first to show an answer. A line that is drawn again, as when the permission
+  mode changes, shows old limits, and a write would make them look new. A first line that already has an answer counts from
+  the next one on.
 
 The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
 its limits come with the first answer after it. A payload with no such time never counts, and
@@ -1241,15 +1243,15 @@ a turn's end. With the mode off, or on a server cockpit.tmux has not loaded, whi
 
 `account-auto-all` runs `cockpit-tui accounts auto-all`,
 whose first act is to remove the file. It goes on only if it removed it, so of two runs one alone
-moves panes. While the file is there and the account is closed, a reading 60 s or more after the
-last try starts the run again. A reading that leaves the account open removes the file. Claude Code
+moves panes. While the file is there and the account is closed, a status line 60 s or more after the
+last try starts the run again, also one with no new answer, as a closed account gives none. A reading that leaves the account open removes the file. Claude Code
 cancels a status line still running when it draws the next (<https://code.claude.com/docs/en/statusline>).
 A start cancelled so leaves the file, so a later reading goes on from there. When `accounts/` takes
 no write, neither the edge nor the reading is kept.
 
 The run takes each pane the board names the account for through the per-pane move. A first reading,
 with nothing kept before it, counts as an edge when it closes the account. The status line keeps
-a reading each time it moves: its minute stamp, a share or a reset. A turn's end runs
+a reading with each new answer. A turn's end runs
 `account-auto` while `@cockpit_switch` and `@cockpit_state_cmd` are set (above, #1604).
 The limits are in docs/accounts.md, "Auto mode".
 
