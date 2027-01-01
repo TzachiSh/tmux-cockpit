@@ -166,8 +166,12 @@ with one account or none too.
 **Rename an account.** The picker's `n` asks for a new name of the chosen account. Its name is its folder's, so the folder moves
 from `~/.claude-2` to `~/.claude-work`. `main` can't be renamed, as its folder is Claude Code's own. The name follows the rules of a new
 account's, below. Nothing moves while a Claude runs on the folder, in tmux or outside it, or while the account pays for an agent
-on another one: the picker names them, and what you typed stays. Cockpit finds them by the processes of this computer and by the
-folder's `sessions/` files. It can't see a Claude in a container or on another computer that shares your home.
+on another one: the picker names them, and what you typed stays. Cockpit finds them by the processes of this computer, by the
+folder's `sessions/` files and by what its hooks noted for each pane, also where the account shows as `account ?`. It can't see a
+Claude on another computer that shares your home, nor one in a container whose folder its hooks didn't see.
+
+Nothing moves either while another account uses the folder by a link, such as a shared `projects`, as its agents would lose what
+the link leads to. The picker names the link and where to point it after the rename.
 
 With the folder go the account's reading, its token, `@cockpit_pool` in tmux and in cockpit's saved settings, the folder in each
 saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder each whole path that lies under it is corrected in
@@ -175,8 +179,7 @@ saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder each 
 other byte of them. Your login comes along as the file it is, and old conversations aren't touched: they open with
 `--resume` as before.
 
-The picker names what it leaves to you: files of your own in the folder that still have the old path, such as `CLAUDE.md` or a hook's script, links in
-another account's folder that lead to the old one, each line of your tmux.conf that still says the old name, and each open shell that still
+The picker names what it leaves to you: files of your own in the folder that still have the old path, such as `CLAUDE.md` or a hook's script, each line of your tmux.conf that still says the old name, and each open shell that still
 points at the old folder. A Claude started there makes that folder again, empty. Only the tmux server you are in is changed. In another one the
 options and the environment keep the old name, and the picker can't see them.
 

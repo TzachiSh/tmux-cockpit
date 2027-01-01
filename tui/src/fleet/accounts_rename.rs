@@ -86,22 +86,22 @@ fn window_of(pane: &str) -> Option<String> {
     Some(said.trim_end().to_string()).filter(|w| !w.is_empty())
 }
 
-/// What `found` calls each claude, one for a pane.
-fn called(found: &Found) -> Vec<String> {
+/// What each claude on the folder is called: those of `found`, and the agents in the panes `on`, one for a pane.
+fn called(found: &Found, on: &[String]) -> Vec<String> {
     let server = server_pid();
     let agents = crate::data::agents_paid(&[]).unwrap_or_default();
-    let mut panes: Vec<&str> = vec![];
-    let mut all = vec![];
+    let in_pane = |pane: &str, window: &str| {
+        let name = agents.iter().find(|a| a.id == pane);
+        format!("{} (window {window})", name.map_or("a Claude".into(), crate::data::Pane::called))
+    };
+    let mut panes: Vec<&str> = on.iter().map(String::as_str).collect();
+    let mut all: Vec<String> = on.iter().filter_map(|p| Some(in_pane(p, &window_of(p)?))).collect();
     for c in &found.claudes {
         let here = c.pane.as_ref().filter(|(s, _)| Some(*s) == server).map(|(_, p)| p.as_str());
         if let Some((pane, window)) = here.and_then(|p| Some((p, window_of(p)?))) {
             if !panes.contains(&pane) {
                 panes.push(pane);
-                let name = agents
-                    .iter()
-                    .find(|a| a.id == pane)
-                    .map_or("a Claude".into(), crate::data::Pane::called);
-                all.push(format!("{name} (window {window})"));
+                all.push(in_pane(pane, &window));
             }
             continue;
         }
@@ -121,10 +121,14 @@ fn listed(all: &[String]) -> String {
     }
 }
 
-/// Who runs on `folder`, and why that stops a rename of account `name`.
+/// Who runs on `folder`, whoever pays, and why that stops a rename of account `name`. The processes name one outside tmux, and
+/// the panes' record one in a sandbox, whose process says nothing here.
 fn free(name: &str, folder: &Path) -> Result<Found, String> {
     let found = runs::on(folder)?;
-    match called(&found) {
+    // a rename that was cut off can have left a name that is no account, which no pane is listed for
+    let known = accounts::read()?.accounts.iter().any(|(n, _)| n == name);
+    let on = if known { crate::data::agents_in(name)? } else { vec![] };
+    match called(&found, &on) {
         all if all.is_empty() => Ok(found),
         all => {
             let end = if all.len() == 1 { "End it first" } else { "End them first" };
@@ -137,15 +141,14 @@ fn free(name: &str, folder: &Path) -> Result<Found, String> {
 fn pays(name: &str) -> Result<(), String> {
     let rows = slot_listing(
         "rename bills",
-        "#{pane_id}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_bill}",
+        "#{pane_id}\u{1f}#{@cockpit_bill}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{pane_pid}",
         '\u{1f}',
     );
     let rows = rows.map_err(crate::data::listing_why)?;
     let paid = rows.iter().filter_map(|r| {
         let f: Vec<&str> = r.split('\u{1f}').collect();
-        let [pane, claude, bill] = f[..] else { return None };
-        let ended = crate::data::agents::split_key(claude).is_some() && !crate::data::agents::alive(claude);
-        (bill == name && !ended).then_some(pane)
+        let [pane, bill, claude, stored, pid] = f[..] else { return None };
+        (bill == name && !crate::data::agents::claude_ended(claude, stored, pid)).then_some(pane)
     });
     let agents = crate::data::agents_paid(&[]).unwrap_or_default();
     let name_of = |p: &str| agents.iter().find(|a| a.id == p).map_or(p.to_string(), crate::data::Pane::called);
@@ -385,34 +388,31 @@ fn plan_inside(p: &mut Plan, at: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Links in the other accounts' folders that lead into the folder `old`. Cockpit makes none, so they are the user's.
-fn links_to(old: &str, new: &str) -> Vec<String> {
-    let folder = format!(".claude-{old}");
-    let others = accounts::read().map(|f| f.accounts).unwrap_or_default();
-    let others = others.into_iter().filter(|(n, _)| n != old && n != new);
-    let links = others.flat_map(|(_, dir)| inside(&dir).0);
-    let into = links.filter_map(|l| {
-        let to = std::fs::read_link(&l).ok()?;
-        to.components().any(|c| c.as_os_str() == folder.as_str()).then(|| {
-            let now: PathBuf = to
-                .components()
-                .map(|c| {
-                    if c.as_os_str() == folder.as_str() {
-                        format!(".claude-{new}").into()
-                    } else {
-                        c.as_os_str().to_owned()
-                    }
-                })
-                .collect();
-            format!(
-                "The link {} leads to {}, which has moved. Point it at {}",
-                short(&l),
-                short(&to),
-                short(&now)
-            )
-        })
-    });
-    into.collect()
+/// Why a link in another account's folder that leads into the folder of account `old` stops the rename to `new`: a claude of that
+/// account would lose what the link leads to, such as its conversations, as it runs. Cockpit makes no such link.
+fn shared(home: &str, old: &str, new: &str) -> Result<(), String> {
+    let (folder, then) = (accounts::folder_of(home, old), accounts::folder_of(home, new));
+    let real = std::fs::canonicalize(&folder).map_err(|e| format!("cannot read {}: {e}", short(&folder)))?;
+    for (name, dir) in accounts::read()?.accounts.into_iter().filter(|(n, _)| n != old) {
+        let each = std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten();
+        let links = inside(&dir).0.into_iter().chain(each.map(|e| e.path()).filter(|p| p.is_symlink()));
+        for l in links {
+            let named = std::fs::read_link(&l).is_ok_and(|to| to.components().any(|c| Some(c.as_os_str()) == folder.file_name()));
+            let lands = std::fs::canonicalize(&l).ok();
+            let within = lands.as_deref().and_then(|at| at.strip_prefix(&real).ok());
+            // a folder that is itself a link moves as one, and what it leads to stays
+            if named || (within.is_some() && !folder.is_symlink()) {
+                let to = within.map_or_else(|| then.clone(), |w| then.join(w));
+                return Err(format!(
+                    "{} uses this folder by the link {}. End its agents, remove the link, rename, then link again to {}",
+                    shown(&name),
+                    short(&l),
+                    short(&to)
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The whole plan. `settings` is cockpit's settings file, and `saves` the saved layouts.
@@ -520,6 +520,7 @@ pub(super) fn rename(old: &str, new: &str) -> Result<Vec<String>, String> {
     let at = accounts::folder_of(&home, old);
     let found = free(old, &at)?;
     pays(old)?;
+    shared(&home, old, new)?;
     let _asks = accounts::usage::hold_asks(&root, old)?;
     let saves = crate::layout::held_saves()?;
     let (_settings, settings) = crate::settings::saved::held()?;
@@ -532,7 +533,7 @@ pub(super) fn rename(old: &str, new: &str) -> Result<Vec<String>, String> {
         free(old, &at).map(drop)
     })?;
     let mut says = vec![format!("{} is now {}.", shown(old), shown(new))];
-    let left = p.says.iter().cloned().chain(links_to(old, new)).chain(conf_lines(&p.note));
+    let left = p.says.iter().cloned().chain(conf_lines(&p.note));
     says.extend(left.map(|s| s + "."));
     let server = server_pid();
     let shells = found
