@@ -998,13 +998,31 @@ mod tests {
         let since = 1_798_704_300;
         assert_eq!(ids(since), [("b".to_string(), since + 300), ("c".to_string(), since + 360)]);
 
-        // `again` ended before, and got more work since
+        // `again` ended before, and got more work since. A quick command's end can stand before the result of its call:
+        // `fast` does so far back in the file, and `near` in the part that the board reads
+        let quick = |id: &str, m: u32| {
+            let call = format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"t{id}\",\"name\":\"Bash\",\"input\":{{\"command\":\"x\"}}}}]}}}}\n"
+            );
+            let result = format!(
+                "{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"t{id}\"}}]}},\"toolUseResult\":{{\"backgroundTaskId\":\"{id}\"}}}}\n"
+            );
+            call + &note(id, "failed", m) + &result
+        };
         let said = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"On it\"}]}}\n";
         let ends = ["sh", "mon", "flow", "sub"].map(|id| note(id, "completed", 10)).concat();
-        let rows = note("again", "completed", 1) + &filler + &ends + &filler + said;
+        let rows = note("again", "completed", 1) + &filler + &ends + &quick("fast", 10) + &filler + &quick("near", 10) + said;
         std::fs::write(&t, &rows).unwrap();
         let path = t.to_str().unwrap();
-        let all = ["shell 0 sh", "monitor 1 mon", "workflow 2 flow", "agent 3 sub", "agent 4 again"];
+        let all = [
+            "shell 0 sh",
+            "monitor 1 mon",
+            "workflow 2 flow",
+            "agent 3 sub",
+            "agent 4 again",
+            "shell 301 fast",
+            "shell 301 near",
+        ];
         let all = all.map(|e| e.split_once(' ').unwrap()).map(|(kind, e)| {
             let (after, id) = e.split_once(' ').unwrap();
             format!("{kind} {} {id} Works", since + after.parse::<u64>().unwrap())

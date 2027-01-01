@@ -117,7 +117,7 @@ end. What only leads up to it is left out, such as `cd` and `export`. With sever
 one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
 of its own under the folder, `Runs`, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
 the frame. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
-second later.
+second later. Claude Code leaves out the end of about 1 in 100 commands of subagents, and such a row stays until the turn ends.
 
 The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
 from the transcript and kept in memory only. One that began hours ago is looked for in the background, and until it is

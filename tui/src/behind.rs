@@ -81,10 +81,11 @@ impl Behind {
         format!("{kind} {start} {} {}", self.id, self.words)
     }
 
-    /// Whether the task is over by a notice of its end that the transcript took at second `at`. One older than the start
-    /// told of an earlier run: a subagent that gets more work keeps its id, and ends again.
+    /// Whether the task is over by a notice of its end that the transcript took at second `at`. Only a subagent runs again
+    /// under its id, when it gets more work, so a notice older than its start told of the run before. Any other task is over
+    /// by any notice: the hook may note the start of a quick one after its end.
     pub fn over(&self, at: u64) -> bool {
-        self.start.is_none_or(|s| at >= s)
+        self.kind != Kind::Agent || self.start.is_none_or(|s| at >= s)
     }
 
     /// The second before which nothing in the transcript tells of the task's end or its call. None where that is not known:
