@@ -296,6 +296,8 @@ fn a_restart_bills_the_pane_to_the_account_it_billed_before() {
     r.tmux(&["respawn-pane", "-k", "-t", &pane, &format!("exec {b} {h}")]);
     fake::settle(&r.sock, &pane, "claude", &[&b, &h]);
     r.mark(&pane, &r.pid(&pane), "0");
+    // and its own turn over, as the restart ended the state of the claude before
+    r.tmux(&["set-option", "-p", "-t", &pane, "@panestate", "done"]);
     std::fs::write(r.dir.join("mode"), "late").unwrap();
     let full = || std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     let ended = r
