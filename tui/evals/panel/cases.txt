@@ -867,6 +867,7 @@ assistant: How should it sound? Options: Casual | Formal
 user: (no preference - use your best guess and state the assumption)
 --- request
 write to the team that the demo moves
+
 === lang-german-email
 kind: message
 window: bash · bash · /home/u
