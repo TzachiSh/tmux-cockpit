@@ -56,6 +56,8 @@ let isOwed = false
 // The file the SessionEnd hook leaves the wakes in when this session is closed with messages it did not
 // read, as the board named it. It is there only then.
 let closing
+// The notices whose line is queued here. They are read once a turn answered (noticesRead).
+let shown = []
 const inTurn = step => {
   const run = queue.then(step)
   queue = run.catch(() => {})
@@ -147,17 +149,28 @@ export async function comeBack($) {
   try {
     if (!(await $.env.get('TMUX_PANE'))) return
     if ((await $.store.get(wakeKey(await $.session.id()))) >= LIMIT) return void (await ask($, 'full'))
-    const { text, ids, isEarly = false, closing: file } = JSON.parse(await ask($, 'back'))
+    const { text, ids, notices = [], isEarly = false, closing: file } = JSON.parse(await ask($, 'back'))
     isOwed = isEarly
     closing = file
     if (text === undefined) return
     const done = await $.prompt.submit({ text, wait: false })
-    if (done.drop === undefined) await inTurn(() => toldAll($, ids))
-    else isOwed = true
+    if (done.drop !== undefined) return void (isOwed = true)
+    await inTurn(() => toldAll($, ids))
+    shown.push(...notices)
   } catch (err) {
     isOwed = true
     $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
   }
+}
+
+// A main turn ended, from register.js's turn.complete hook. One that was stopped or failed may not have
+// taken what was queued, so only an answer makes the notices read. Until then a new process hears of
+// them again. Nothing waits for it, and after a failure the board still shows them.
+export function noticesRead($, e) {
+  if (e.reason !== 'answer' || shown.length === 0) return
+  const ids = shown
+  shown = []
+  void inTurn(() => ask($, 'told', ids)).catch(() => {})
 }
 
 // No file means that no agent is to hear of this end, and it costs no program.
@@ -198,6 +211,7 @@ async function wake($, e, next) {
   const done = await next(text === undefined ? e : { ...e, text: e.text.replace(NOTICE, () => text) })
   if (done.consumed !== undefined) return done
   if (id !== undefined) await ask($, 'told', ids).catch(() => {})
+  if (text !== undefined) shown.push(...ids)
   await woken($, key, n)
   return done
 }

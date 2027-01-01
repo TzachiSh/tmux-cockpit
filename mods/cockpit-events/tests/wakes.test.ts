@@ -758,6 +758,7 @@ test('message: an agent that is closed wakes its writers, and notices that wait 
       if (text === undefined) throw new Error('no such file')
       return { value: text }
     })
+    on('turn.complete', (_, e) => ({ text: e.answer }))
     on('session.send', (_, e) => {
       sent.push(`${e.to} ${e.text}`)
       return { isDelivered: true }
@@ -779,6 +780,16 @@ test('message: an agent that is closed wakes its writers, and notices that wait 
     await w.wake({ text: WAKE.replace(/Scout.*/, notice(`Docs was closed. (message ${MSG})`)) })
     expect(w.queued).toEqual([WAKE.replace(/Scout.*/, notice('two were closed.'))])
     expect(w.board.runs).toEqual([`seen ${MSG}`, `told ${MSG} ${OTHER}`])
+    // told again, which makes them read, once a turn answered: a stopped one may not have taken the line
+    const turn = (reason: 'answer' | 'aborted') =>
+      $.turn.complete({ reason, answer: 'ok', durationMs: 1, isAborted: reason === 'aborted', turnId: 't' })
+    await turn('aborted')
+    await clock.settle()
+    expect(w.board.runs).toHaveLength(2)
+    await turn('answer')
+    await turn('answer')
+    await clock.settle()
+    expect(w.board.runs.slice(2)).toEqual([`told ${MSG} ${OTHER}`])
   })
 
 test('message: a line dropped after Esc comes after the next prompt the person sends', async ($, on) => {

@@ -700,6 +700,9 @@ fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     let waits = (!rest.is_empty()).then(|| waiting(&rest, &panes, me));
     answer["text"] = [said, waits].into_iter().flatten().collect::<Vec<_>>().join(" ").into();
     answer["ids"] = json!(ids);
+    if !notices.is_empty() {
+        answer["notices"] = notices.iter().map(|r| r.id.as_str()).collect();
+    }
     Ok(answer)
 }
 
@@ -717,10 +720,11 @@ fn seen(w: &dyn World, me: &str, id: &str) -> Result<Value, String> {
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let dir = root.join("msg").join(me).join("told");
-    if rows.iter().all(|r| r.id != id) || dir.join(told_name(id, &claude)).exists() {
+    let is_told = |id: &str| dir.join(told_name(id, &claude)).exists();
+    if rows.iter().all(|r| r.id != id) || is_told(id) {
         return Ok(json!({ "isTold": true }));
     }
-    let notices: Vec<&Row> = rows.iter().filter(|r| r.notice.is_some()).collect();
+    let notices: Vec<&Row> = rows.iter().filter(|r| r.notice.is_some() && !is_told(&r.id)).collect();
     if notices.iter().all(|r| r.id != id) {
         return Ok(json!({}));
     }
@@ -729,20 +733,20 @@ fn seen(w: &dyn World, me: &str, id: &str) -> Result<Value, String> {
 }
 
 /// The wake of each message of `ids`, or the line for them, is queued for this session: a marker for each that still
-/// waits. One that is there already stays. A notice is read with it, as its line said all of it.
+/// waits. One that is there already stays, and then a notice is read: the mod says it again once the agent's turn took the
+/// line, which says all of it. One whose agent is closed before that is told to its next process.
 fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
     let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let inbox = root.join("msg").join(me);
     for r in rows.iter().filter(|r| ids.contains(&r.id)) {
-        if r.notice.is_some() {
-            held(w, me, &r.id)?.mark(w, me)?;
-            continue;
-        }
         own_leaf(&inbox, euid())?;
         own_dir(&inbox.join("told"), euid())?;
-        put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
+        let is_first = put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
+        if !is_first && r.notice.is_some() {
+            held(w, me, &r.id)?.mark(w, me)?;
+        }
     }
     Ok(())
 }
@@ -788,7 +792,8 @@ pub(crate) fn closed(root: &Path, session: &str, pane: Option<&str>) -> Result<(
 }
 
 /// The claude of `pane` is gone with no SessionEnd, as after a crash: its notices, before the pane forgets it. No mod is
-/// left to send a wake, so the board alone shows them, until the writer's own mod comes back.
+/// left to send a wake, so the board alone shows them, until the writer's own mod comes back. It is tried once: after a
+/// failure no writer hears, and the messages stay stored.
 pub(crate) fn crashed(pane: &str) -> Result<(), String> {
     let w = &Os;
     let panes = listed_panes(w)?;

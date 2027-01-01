@@ -418,16 +418,21 @@ Cockpit, not the user: Tests was closed with 2 of your messages unread. It gets 
 The SessionEnd hook stores it like any message, so it waits when nobody can be woken. Right after the hook, the mod of
 the closed agent wakes the writers, within the 1.5 seconds that Claude Code gives a session's end. A wake that this cuts
 off is lost, the notice is not. If several agents close together, the writer gets one line for all of them. The notice
-counts as read once that line is queued, as it says everything. With nothing unread the end starts no program.
+counts as read once the writer's next turn has answered, as the line says everything. A writer that is closed before
+that gets the line again at its next start. One Claude process hears of a notice once, also when its turn is stopped with
+Esc, and that counts as a wake. With nothing unread the end starts no program.
 
 A `/clear`, a `/resume` and a restart by cockpit are no end. After a `/clear` the new conversation takes the messages
 over. After a `/resume` to another conversation they wait in the one that was left.
 
-Two cases remain:
+Three cases remain:
 
 - A Claude that crashed or was killed has no SessionEnd. Cockpit's next check stores the notices, but no mod is left to
   wake anyone. The board shows the writer's notice under `Unread`, and the writer hears of it when its mod comes back.
-- If the pane goes with the crash, nothing is left to check, and nobody hears. The messages stay stored.
+- If the pane goes with the crash, nothing is left to check, and nobody hears. The messages stay stored. So it is when a
+  notice can't be stored, as when tmux gives no answer: cockpit tries it once.
+- A line that comes while the writer writes the last words of a turn counts as read with that turn. If the writer is
+  closed in that moment, before its next turn begins, nobody hears.
 
 ### An agent that comes back
 
