@@ -139,7 +139,7 @@ mod tests {
     fn each_popup_fits_its_screen_and_the_users_size_is_its_most() {
         let at = |screen, size, most, rows| fit(screen, size, most, (0, rows)).unwrap();
         for (screen, wide, high) in [
-            ("board", (201, 16), (98, 16)),
+            ("board", (201, 17), (98, 17)),
             ("review", (146, 34), (92, 35)),
             ("files", (146, 26), (92, 26)),
             ("settings", (152, 24), (92, 34)),
@@ -152,7 +152,7 @@ mod tests {
         }
         assert_eq!(at("sessions", (209, 49), ("", ""), 90), (92, 45));
         // a phone: the whole width, and a share of 70% leaves the board and info enough to show their rows
-        assert_eq!(at("board", (44, 26), ("", ""), 9), (44, 22));
+        assert_eq!(at("board", (44, 26), ("", ""), 9), (44, 23));
         assert_eq!(at("board", (44, 26), ("70%", "70%"), 9), (42, 18));
         assert_eq!(at("info", (44, 26), ("70%", "30%"), 0), (42, 10));
         assert_eq!(at("info", (30, 8), ("", ""), 0), (30, 8));

@@ -24,6 +24,7 @@ pub(crate) mod usage;
 pub const MAIN: &str = "main";
 
 /// The account `name` as a screen shows it: its folder's name, as `account work` for `~/.claude-work`, and `main`.
+/// [`UNSEEN`] is `account ?`.
 pub(crate) fn shown(name: &str) -> String {
     if name == MAIN { name.into() } else { format!("account {name}") }
 }
@@ -216,6 +217,24 @@ const LOGIN_ENV: [&str; 13] = [
     "ANTHROPIC_FEDERATION_RULE_ID",
     "ANTHROPIC_ORGANIZATION_ID",
 ];
+
+/// #3408: whether the claude `pid` logs in with a key or token of its own, one of [`LOGIN_ENV`], and not with its folder's
+/// login. Its hook asks. Claude Code hands them not every variable it has, `CLAUDE_CODE_OAUTH_TOKEN` never, so the
+/// environment that it was started with is looked at too. No value leaves here. One that a settings file sets and the hooks
+/// don't get stays unseen.
+pub(crate) fn own_login(pid: Option<&str>) -> bool {
+    let set = |v: &str| std::env::var_os(v).is_some_and(|v| !v.is_empty());
+    let started = pid
+        .and_then(|p| super::proc_bytes(p, "environ", super::CMDLINE_MAX))
+        .unwrap_or_default();
+    LOGIN_ENV.iter().any(|v| set(v)) || started.split(|b| *b == 0).any(names_login)
+}
+
+/// Whether `var`, `NAME=value`, sets one of [`LOGIN_ENV`] to something.
+fn names_login(var: &[u8]) -> bool {
+    let at = var.iter().position(|b| *b == b'=').unwrap_or(var.len());
+    var.len() > at + 1 && LOGIN_ENV.iter().any(|v| v.as_bytes() == &var[..at])
+}
 
 /// #2671: whether a variable named `name` changes the session a claude runs, so that `resume
 /// restart` refuses to start its claude without it unless the person said yes to that
@@ -626,8 +645,8 @@ pub(crate) fn renamed(dir: &Path) -> Option<String> {
 }
 
 /// The name of the account in `listed` whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an
-/// empty `cfg` is Claude Code's default dir. `?` when `unseen`: the pane's hooks ran under Claude
-/// Code's env scrub and saw no dir, so the default is not assumed. `None` when no account is listed
+/// empty `cfg` is Claude Code's default dir. `?` when `unseen`: the pane's hooks saw no dir, so the default is
+/// not assumed, or a login that is not the dir's (#3408). `None` when no account is listed
 /// or none has that dir.
 pub(crate) fn name_of(listed: &[(String, PathBuf)], cfg: &str, unseen: bool) -> Option<String> {
     if listed.is_empty() {
@@ -641,8 +660,7 @@ pub(crate) fn name_of(listed: &[(String, PathBuf)], cfg: &str, unseen: bool) -> 
     listed.iter().find(|(_, d)| *d == dir).map(|(n, _)| n.clone())
 }
 
-/// The name [`name_of`] gives a pane whose hooks ran under the env scrub. No listed name is
-/// this, so no reading is kept under it (#1603).
+/// The name of an account nobody can tell. No listed name is this, so no reading is kept under it (#1603).
 pub(crate) const UNSEEN: &str = "?";
 
 /// #1603: the state folder's `tmux-cockpit/accounts/`. It holds one file per listed account,
@@ -883,6 +901,32 @@ pub(crate) fn login(path: &Path) -> Result<Option<Login>, String> {
 /// [`login`] of account `name` in folder `dir`, off its [`account_config`].
 pub(crate) fn login_at(name: &str, dir: &Path) -> Result<Option<Login>, String> {
     login(&account_config(Path::new(&home()?), name, dir))
+}
+
+/// The email of account `name`, whose dir is `dir`, for the board, which asks at each refresh: its file is read again only
+/// once it changed. Empty where none can be read.
+pub(crate) fn email(name: &str, dir: &Path) -> String {
+    use std::{collections::HashMap, sync::Mutex, time::SystemTime};
+    type Read = (Option<SystemTime>, u64, String);
+    static READ: Mutex<Option<HashMap<PathBuf, Read>>> = Mutex::new(None);
+    let Ok(home) = home() else { return String::new() };
+    let path = account_config(Path::new(&home), name, dir);
+    let Ok(m) = std::fs::metadata(&path) else { return String::new() };
+    let (at, len) = (m.modified().ok(), m.len());
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    let read = read.get_or_insert_default();
+    if let Some((a, l, email)) = read.get(&path)
+        && (*a, *l) == (at, len)
+    {
+        return email.clone();
+    }
+    let email = login(&path)
+        .ok()
+        .flatten()
+        .map(|l| crate::pick::clean(&l.email))
+        .unwrap_or_default();
+    read.insert(path, (at, len, email.clone()));
+    email
 }
 
 /// What an account's kept reading says at `now`, each window held against `lines`: the line

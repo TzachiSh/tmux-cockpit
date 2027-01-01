@@ -918,7 +918,7 @@ fn accounts_switch(
     // would read as one that started working (#2695)
     let label = p.full_label().spelled("·");
     let claude = crate::data::claude_id(p);
-    let read = Read::new(pane, found, root, on, login)?;
+    let read = Read::new(p, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
         crate::data::Seen::Idle { by, free: doubt.is_none() },
@@ -1577,26 +1577,33 @@ struct Read {
     said: String,
 }
 
+/// Why the account of the claude in `p` can't be changed, as the board names none that pays for it.
+pub(crate) fn no_account(p: &crate::data::Pane) -> Refused {
+    let pane = &p.id;
+    let said = if p.own_key {
+        format!("account not changed, {pane} pays with a key of its own, so cockpit can't move it")
+    } else {
+        format!("account not changed, the account of {pane} isn't known. Send it a prompt first")
+    };
+    Refused::new(format!("the board names no account for {pane}"), said)
+}
+
 impl Read {
-    /// `pane`'s read, off `found` and `root`, with `on` and `login` as [`agent_at`](crate::data::agent_at)
+    /// `p`'s read, off `found` and `root`, with `on` and `login` as [`agent_at`](crate::data::agent_at)
     /// named them. Refused, with why: no account named for the pane (with the pool's note when the
     /// pool cannot be read, #2714), no pool or one that leaves the pane's account out, and no answer
     /// from tmux on the pane's process and marks.
     fn new(
-        pane: &str,
+        p: &crate::data::Pane,
         found: crate::data::accounts::Found,
         root: std::path::PathBuf,
         on: Option<String>,
         login: Option<String>,
     ) -> Result<Read, Unswitched> {
         use crate::data::accounts;
+        let pane = p.id.as_str();
         let on = on.filter(|n| n != accounts::UNSEEN).ok_or_else(|| {
-            Refused::new(
-                found.with_pool_note(format!(
-                    "the board names no account for {pane}, so the switch cannot tell which one it leaves"
-                )),
-                format!("account not changed, the account of {pane} isn't known. Send it a prompt first"),
-            )
+            no_account(p).because(|why| found.with_pool_note(format!("{why}, so the switch cannot tell which one it leaves")))
         })?;
         let silent = |why: String| Refused::new(why, "account not changed, tmux didn't answer. Try again");
         let raw = crate::data::global_option("@cockpit_pool").map_err(silent)?;
@@ -1689,7 +1696,7 @@ pub(crate) fn restarts(pane: &str) -> Option<Loses> {
     let found = crate::data::accounts::read().ok()?;
     let root = kept_root(&found.accounts).ok()?;
     let restarting = crate::data::restart_read(pane, &found.accounts).ok()??;
-    let read = Read::new(pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
+    let read = Read::new(&restarting.pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
     let (next, way) = read.pick(pane, &[]).ok()?;
     if matches!(way, Way::Mod | Way::Clear) || read.free(pane, Asker::Person { yes: Default::default() }).is_err() {
         return None;
@@ -3004,7 +3011,7 @@ struct Trust {
 
 /// #1815, #1816: main's trust values into account `name` at `dir`
 /// ([`copy_trust`](crate::data::accounts::trust::copy_trust), main's config under `HOME`), once the
-/// board can tell that no claude runs on it ([`agents_on`](crate::data::agents_on)). While one runs
+/// board can tell that no claude uses it ([`agents_in`](crate::data::agents_in)). While one runs
 /// there, or when the board cannot tell, it copies none and says why. The one rule for Add account,
 /// `accounts start` and `accounts switch` (#1725).
 fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
@@ -3013,7 +3020,7 @@ fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
         seen: None,
         copy: Err(why),
     };
-    match crate::data::agents_on(name) {
+    match crate::data::agents_in(name) {
         Err(e) => not(format!(
             "the board cannot tell whether a claude runs on account {name}, so no trust was copied: {e}"
         )),

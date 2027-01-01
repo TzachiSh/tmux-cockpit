@@ -1037,8 +1037,9 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let fullest = acct_parts(p, g, Limits::Fullest).filter(|_| low).map(|mut ps| {
         let over = cells(&ps).saturating_sub(w);
         if let Some(name) = p.account.as_ref().filter(|_| over > 0) {
+            let name = crate::data::accounts::shown(name);
             match name.width().checked_sub(over).filter(|&n| n >= 3) {
-                Some(n) => ps[0].0 = g.trunc(name, n),
+                Some(n) => ps[0].0 = g.trunc(&name, n),
                 None => drop(ps.remove(0)),
             }
         }
@@ -1054,7 +1055,7 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let spent = spent_shown(p).then(|| vec![(spent_tile(g), Tone::Low)]);
     let named = spent
         .clone()
-        .map(|s| p.account.iter().map(|n| (n.clone(), Tone::Calm)).chain(s).collect::<Vec<_>>());
+        .map(|s| account(p).into_iter().map(|n| (n, Tone::Calm)).chain(s).collect::<Vec<_>>());
     let parts = accts.into_iter().chain([named, fullest, spent, ctx]).flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
@@ -1079,7 +1080,7 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
 /// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with its tone,
 /// the notice's the one of a low limit; `None` with neither.
 fn acct_parts(p: &Pane, g: &Glyphs, say: Limits) -> Option<Vec<(String, Tone)>> {
-    let name = p.account.iter().map(|n| (n.clone(), Tone::Calm));
+    let name = account(p).into_iter().map(|n| (n, Tone::Calm));
     let spent = spent_shown(p).then(|| (spent_tile(g), Tone::Low));
     let parts: Vec<(String, Tone)> = name.chain(spent).chain(p.allow.iter().flat_map(|a| allow_parts(a, say))).collect();
     (!parts.is_empty()).then_some(parts)
@@ -1388,6 +1389,20 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
     }
     all.push((here_mark(th), "where you are, the pane you opened the board from"));
+    if list {
+        all.push((
+            Span::styled(format!("{} shop", th.g.dot), Style::new().fg(th.meta)),
+            "behind a name: the agent's tmux session",
+        ));
+        all.push((
+            Span::styled("account ?", Style::new().fg(th.meta)),
+            "cockpit can't tell which account pays. i says why",
+        ));
+        all.push((
+            Span::styled("wk/", Style::new().fg(th.meta)),
+            "a worktree, a second folder of the project",
+        ));
+    }
     all.push((
         age(300, th),
         "for how long: the turn, or the oldest of what runs after it. The details have the time of each command",
@@ -2633,36 +2648,47 @@ fn place_of(p: &Pane) -> (String, String) {
     }
 }
 
-/// The agent as its row names it (#3281): its name, and where others have the same name the first words of its project that
-/// no other of them starts with, such as `tmux` for tmux-tools beside blueprint.
-fn row_label(p: &Pane, ps: &[Pane], g: &Glyphs) -> String {
+/// The account that pays for the agent, as every screen names it ([`accounts::shown`](crate::data::accounts::shown)).
+fn account(p: &Pane) -> Option<String> {
+    p.account.as_deref().map(crate::data::accounts::shown)
+}
+
+/// The agent as a message and a row in `w` columns name it: its name, and behind it what tells it from the others of `ps`. Its
+/// session where `all` have that, and where another has the same name. With two of one name in one session it is the first words
+/// of its project that no other of them starts with, such as `tmux` for tmux-tools beside blueprint.
+fn row_label(p: &Pane, ps: &[Pane], g: &Glyphs, all: bool, w: usize) -> String {
     let name = p.full_label().name(g);
-    let twins: Vec<String> = ps
-        .iter()
-        .filter(|o| o.id != p.id && o.full_label().name(g) == name)
-        .map(|o| place_of(o).0)
-        .collect();
+    let twins: Vec<&Pane> = ps.iter().filter(|o| o.id != p.id && o.full_label().name(g) == name).collect();
+    let near: Vec<String> = twins.iter().filter(|o| session(o) == session(p)).map(|o| place_of(o).0).collect();
     let whole = place_of(p).0;
-    // one that they all share tells nothing
-    if twins.iter().all(|t| *t == whole) {
-        return name;
+    // a project that they all share tells nothing
+    let behind = if near.iter().any(|t| *t != whole) {
+        let ends = whole.match_indices(['-', '_', '.', ' ']).map(|(i, _)| i).filter(|i| *i > 0);
+        let short = ends.map(|i| &whole[..i]).find(|s| !near.iter().any(|t| t.starts_with(s)));
+        short.unwrap_or(&whole)
+    } else if all || twins.iter().any(|o| session(o) != session(p)) {
+        session(p)
+    } else {
+        ""
+    };
+    beside(&name, behind, g, w)
+}
+
+/// `name` and `behind` in `w` columns. Of a label that is too long `behind` is cut first, and goes whole before the name is.
+fn beside(name: &str, behind: &str, g: &Glyphs, w: usize) -> String {
+    if behind.is_empty() {
+        return g.trunc(name, w);
     }
-    let ends = whole.match_indices(['-', '_', '.', ' ']).map(|(i, _)| i).filter(|i| *i > 0);
-    let short = ends.map(|i| &whole[..i]).find(|s| !twins.iter().any(|t| t.starts_with(s)));
-    format!("{name} {} {}", g.dot, short.unwrap_or(&whole))
+    let head = format!("{name} {} ", g.dot);
+    let left = w.saturating_sub(head.width());
+    if left < behind.width().min(SESSION_MIN) {
+        return g.trunc(name, w);
+    }
+    format!("{head}{}", g.trunc(behind, left))
 }
 
 fn tile_label(p: &Pane, g: &Glyphs, w: usize) -> String {
-    let name = p.full_label().name(g);
-    let head = format!("{name} {} ", g.dot);
-    let whole = format!("{head}{}", session(p));
-    if whole.width() <= w {
-        return whole;
-    }
-    match w.saturating_sub(head.width()) {
-        SESSION_MIN.. => format!("{head}{}", g.trunc(session(p), w - head.width())),
-        _ => g.trunc(&name, w),
-    }
+    beside(&p.full_label().name(g), session(p), g, w)
 }
 
 /// The least a cut session keeps.
@@ -2698,6 +2724,11 @@ fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
 const SIGN_W: usize = 2;
 /// The name's column, a space behind it counted, and that of what the agent does where the last commit stands beside it.
 const NAME_W: usize = 26;
+/// From this width, that of the list in a window of 120 columns, each name has its session behind it, and its column is this wide.
+const SESSION_FROM: usize = 106;
+const NAME_AND_SESSION_W: usize = 34;
+/// The least a row keeps for its text beside a long account.
+const TEXT_MIN: usize = 12;
 /// A new task has 45 columns at most (`cockpit-tui name`), one from before that limit 60, so neither is cut there.
 const TASK_W: usize = 62;
 /// The last action's column and that of the time. The longest action is `Message`, and two spaces stand after it.
@@ -2719,18 +2750,30 @@ struct Look<'a> {
     /// the row's columns before the sign and those behind it
     lead: usize,
     w: usize,
+    /// the columns of the longest account of the list, and at least those of `account ?`, 0 with none to tell
+    account_w: usize,
     /// the epoch seconds of the read
     now: u64,
     th: &'a Theme,
 }
 
-/// The agent's line: `! Builder14   Draws the new board   The board shows a long question   Run   4m`. Every column stands
+/// The agent's line: `! Builder14   main   Draws the new board   The board shows a long question   Run   4m`. Every column stands
 /// at the same place in each row, whatever is in it.
 fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
     let (sign, sign_c) = row_sign(th, p, look.now);
     let wide = w >= ACTION_FROM;
-    let name_w = if wide { NAME_W } else { (w * 2 / 5).min(NAME_W) };
+    // the name's column goes by the window alone, so that nothing moves when an agent comes or goes
+    let sessions = w >= SESSION_FROM;
+    let name_w = match () {
+        _ if sessions => NAME_AND_SESSION_W,
+        _ if wide => NAME_W,
+        _ => (w * 2 / 5).min(NAME_W),
+    };
+    // in a narrower list the part over it alone has the account
+    let account_w = if wide && look.account_w > 0 { look.account_w + 2 } else { 0 };
+    // the text gives way to the account, as long as it has room to do so
+    let account_w = account_w.min(w.saturating_sub(SIGN_W + name_w + ACTION_W + TIME_W + TEXT_MIN));
     let commits = commits_in_rows(w.try_into().unwrap_or(u16::MAX));
     let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(2)), w), Style::new().fg(color));
     // #301: an ended agent is dim besides its colour (D17)
@@ -2741,12 +2784,13 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     spans.push(Span::styled(pad(sign.into(), SIGN_W), sign_c.add_modifier(dim)));
     let here = if p.here { vec![Span::raw(" "), here_mark(th)] } else { vec![] };
     let here_w: usize = here.iter().map(Span::width).sum();
-    let label = g.trunc(&row_label(p, look.ps, g), name_w.saturating_sub(1 + here_w));
+    let label = row_label(p, look.ps, g, sessions, name_w.saturating_sub(1 + here_w));
     let rest = name_w.saturating_sub(label.width() + here_w);
     let name_c = if p.ended { th.quote } else { th.value };
     spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));
     spans.extend(here);
     spans.push(Span::raw(" ".repeat(rest)));
+    spans.push(col(&account(p).unwrap_or_default(), account_w, th.meta));
     let text_c = if rests { th.meta } else { th.value };
     let (action, action_c) = match () {
         _ if !wide => ("", th.meta),
@@ -2757,7 +2801,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let time = time_of(p, look.now);
     // a row that names no action has the room up to its time for the text
     let (action_w, time_w) = if action.is_empty() { (0, time.width()) } else { (ACTION_W, TIME_W) };
-    let left = w.saturating_sub(SIGN_W + name_w + action_w + time_w);
+    let left = w.saturating_sub(SIGN_W + name_w + account_w + action_w + time_w);
     // how long nothing came from the agent takes its cells off the end of this one row, so no column keeps room for it
     let quiet = p.quiet_at.filter(|_| p.state == State::Running && !p.ended);
     let quiet = quiet
@@ -2950,6 +2994,11 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             ps: v.panes,
             lead,
             w: w - lead,
+            account_w: (v.panes.iter().filter_map(account))
+                // a new agent is `account ?` until its first hook, and no row moves when its account is known
+                .map(|a| a.width().max(crate::data::accounts::shown(crate::data::accounts::UNSEEN).width()))
+                .max()
+                .unwrap_or(0),
             now: nav.clock,
             th,
         };
@@ -3182,7 +3231,7 @@ fn named(text: &str, ps: &[Pane], g: &Glyphs) -> String {
     for part in parts {
         let (id, rest) = part.split_at(part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len()));
         match ps.iter().find(|p| !id.is_empty() && p.id.strip_prefix('%') == Some(id)) {
-            Some(p) => out.push_str(&row_label(p, ps, g)),
+            Some(p) => out.push_str(&row_label(p, ps, g, false, usize::MAX)),
             None => out.push_str(&format!("%{id}")),
         }
         out.push_str(rest);
@@ -3194,7 +3243,10 @@ fn named(text: &str, ps: &[Pane], g: &Glyphs) -> String {
 /// that is no agent's, and why when there is no list to name it from.
 pub(crate) fn row_name(id: &str) -> Result<Option<String>, String> {
     let ps = crate::data::list_panes()?;
-    Ok(ps.iter().find(|p| p.id == id).map(|p| row_label(p, &ps, &Theme::load().g)))
+    Ok(ps
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| row_label(p, &ps, &Theme::load().g, false, usize::MAX)))
 }
 
 /// A key pressed under a note: `(the note goes, the key still runs)`. A sticky
@@ -3536,15 +3588,9 @@ pub static EXTRAS: &[Extra] = &[
         // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
         // pane that has moved off the account since, as after a switch tmux answered late (#2695),
         // or runs another claude, which the question was not about (#2986). No account, no value.
-        expect: Some(|p| match &p.account {
+        expect: Some(|p| match p.account.as_ref().filter(|a| *a != crate::data::accounts::UNSEEN) {
             Some(a) => Ok(format!("{a}:{}", crate::data::claude_id(p))),
-            None => Err(told(
-                p,
-                &Refused::new(
-                    format!("the board names no account for {}", p.id),
-                    format!("account not changed, the account of {} isn't known. Send it a prompt first", p.id),
-                ),
-            )),
+            None => Err(told(p, &crate::fleet::no_account(p))),
         }),
         offered: switchable,
         not_here: "switch needs a claude with no turn or subagent running",

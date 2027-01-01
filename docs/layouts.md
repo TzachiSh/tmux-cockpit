@@ -427,7 +427,7 @@ on top.
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
     `@cockpit_cfg`, `""` for Claude Code's default dir. The save keeps the dir the pane's
     hooks recorded for its session when the pane holds a session id and they did not mark the
-    dir `@cockpit_cfg_unseen`, as they do for a dir with a control character
+    dir `@cockpit_cfg_unseen` `1` or `bad`, as they do for a dir with a control character
     (docs/reference/states.md). Otherwise `config` is `null` (`data::session_cfg`, #2003).
     `@panestate` is not the test: the hooks unset it for `off` (SessionStart,
     SessionEnd, idle_prompt), `interrupted` and `input-ended`, while the dir stays the
