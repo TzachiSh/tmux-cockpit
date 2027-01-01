@@ -1949,7 +1949,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     let listed = match tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) {
         Ok(l) => l,
         Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("tmux refused a call: list-windows: {}", TmuxError::NoAnswer)]),
-        Err(TmuxError::Failed(_) | TmuxError::Unreachable) => return Swept::Nothing,
+        Err(TmuxError::Failed(_) | TmuxError::Cut(_) | TmuxError::Unreachable) => return Swept::Nothing,
     };
     let windows: Vec<&str> = listed.split_whitespace().collect();
     let Some(last) = windows.last() else {
