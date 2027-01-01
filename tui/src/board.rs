@@ -5281,9 +5281,32 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
 /// as `cockpit_noted_key` finds it, and none where no key has it.
 fn by_number() -> Option<(String, String)> {
     let key = std::env::var("COCKPIT_GO_KEY").ok().filter(|k| !k.is_empty())?;
+    Some((prefix_words()?, key_words(&key)))
+}
+
+/// tmux's prefix in words, none where it has none.
+fn prefix_words() -> Option<String> {
     let prefix = crate::data::tmux(&["display-message", "-p", "#{prefix}"])?;
     let prefix = prefix.trim_end_matches('\n');
-    (!prefix.is_empty() && prefix != "None").then(|| (key_words(prefix), key_words(&key)))
+    (!prefix.is_empty() && prefix != "None").then(|| key_words(prefix))
+}
+
+/// The sentence that says how to close a pane in tmux, with a space before it. Empty where the prefix and x close none.
+pub(crate) fn close_there() -> String {
+    let keys = || {
+        let bound = crate::data::tmux(&["list-keys", "-T", "prefix", "x"])?;
+        let (_, at) = bound.trim_end().split_once("-T prefix")?;
+        let does = at.trim_start().strip_prefix('x')?.trim_start();
+        // confirm-before's -c asks for another key than y
+        let asks = does.starts_with("confirm-before ") && does.ends_with(" kill-pane") && !does.contains(" -c ");
+        let then = match does {
+            "kill-pane" => "",
+            _ if asks => ", then y",
+            _ => return None,
+        };
+        Some(format!(" To close it there, press {} x{then}", prefix_words()?))
+    };
+    keys().unwrap_or_default()
 }
 
 /// tmux's name of a key, as `C-b`, in words: `Ctrl+B`.
