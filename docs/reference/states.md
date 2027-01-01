@@ -6,7 +6,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 
 | hook | state |
 |------|-------|
-| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state. `compact` and `fork` keep it and write the own part alone, so the config folder is always that of the claude whose id is saved (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
+| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state. `compact` and `fork` keep it and write the own part alone, so the config folder is always that of the claude whose id is saved (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
 | `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change, or once the description is 30 minutes old, and only in a permission mode that runs the command without asking (#3404), it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running` and the turn's start (see [What still runs](#what-still-runs), #2112) |
 | `UserPromptExpansion` | `session`: a skill or custom command the user typed as `/name`, or a typed prompt of an MCP server, runs no tool, so its used plugin notes the name here for the toolbar's numbers (#3238, see [Context fill and usage: the statusLine](#context-fill-and-usage-the-statusline)). No pane state |
@@ -1621,83 +1621,51 @@ separator, so a directory ending in `;` is passed as `\;`.
 
 ## Messages between sessions
 
-`cockpit-tui msg send` passes a message from one agent session to another, `cockpit-tui msg read`
-prints it for the receiver, `cockpit-tui msg list` prints a session's unread messages (#2670), and
-`cockpit-tui msg who` lists the sessions that can receive one. Each runs through
-`scripts/cockpit-msg`, which sets the store's folder for send, read and list first (below), and a
-send or a list names cockpit-msg in each command it prints (#1751). No shared record holds its words
-(#1575, epic #1573). A session id here is the UUID in `@cockpit_session`, in the one form the hooks
-save (lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
-contract id is written. A pane whose value has another form publishes no session. The command runs
-in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
-The mod's tool that sends one is in [mod.md, Send tool](../mod.md#send-tool), and when a session
-takes the wake of one in [mod.md, Wake limit](../mod.md#wake-limit).
+The agents of one tmux server write to each other with the mod's `message` tool ([mod.md, Message
+tool](../mod.md#message-tool)). This part is the store under it and `scripts/cockpit-msg`, which the
+mod and a person at a shell run (#1575, #2670, #3406). It runs the board's `cockpit-tui msg`. A session id
+here is the UUID in `@cockpit_session`, in the one form the hooks save (lower case,
+`board::is_session_id`, #1589), with its dashes dropped: 32 hex digits. A pane whose value has another
+form publishes no session. The command runs in a pane of a tmux server: `$TMUX` must be set, `$TMUX_PANE`
+must be a pane id, `%N`, and `--session` must be the session that pane publishes.
 
-`cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>` sends from
-the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` is a
-name or a session id that `msg who` lists (#1668, #3064). An id wins over a name of that form. Names are
-compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. A bare name
+| Command | What it does |
+|---|---|
+| `cockpit-msg who` | the sessions that can receive, below |
+| `cockpit-msg list --session <id>` | the unread messages, oldest first: `<msg_id>`, the sender's name and the summary, split by tabs |
+| `cockpit-msg read --session <id> <msg_id>` | the body, and marks the message read |
+| `cockpit-msg send --session <id> <to> <summary>`, the body on stdin | stores the message. It wakes nobody, as only the mod can |
+| `call`, `back`, `seen`, `told`, `full` | the mod's own: one call of the tool, its return, whether a message needs no wake any more, the messages it told, its limit |
+
+`<to>` is a name or a session id that `who` lists (#1668, #3064). An id wins over a name of that form. Names
+are compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. A bare name
 means the pane of that name in the sender's own project, and `<project>/<name>`, as `shop/Builder`, the
 one in another project ([Names and projects](#names-and-projects), #3110). When the sender's project has
-no such name, a bare one reaches the only pane of another project that has it, and the send says on
-stderr which that was. The name is
-looked up once, and the message is stored for the session it means at that moment, never for a pane, so
-a name that moves later takes no message with it. A send is refused, with nothing stored and the names
-that can receive, when no pane has the name, which an old name is too, when the name fits two panes, which
-the refusal lists as `<project>/<name>` with their ids, when its
-pane publishes no session or one that another pane runs too, and when no Claude runs there now. A Claude
-that left with `/exit` runs there no more, whoever named the pane, and one started again by hand or by an
-account switch is not there for a moment, so the refusal says to try again. While R restarts it, the name still
-means its session (`@cockpit_restarted`). A `SessionEnd` of the claude before a restart that comes late
-changes nothing on the pane (`@cockpit_started`, #3070). A message stored then, or for the id of a session
-that ended, waits, and the session is told of it when it is resumed (below). The summary is one line of UTF-8, a final newline allowed, not
-empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph separator
-(U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
-the command it names (#1583). The summary and the body must be regular files. Once the message is
-stored, the send prints four lines: the new `msg_id`, the summary as stored, the command that
-prints the body for the receiver, `<path> read --session <to> <msg_id>`, and the sender, as `<name>
-(<id>)`, or as its id alone when its pane has no name or one that fails the summary's check. To a receiver in
-another project the name is `<project>/<name>`, which is what an answer must be sent to. `<path>` is the
-`--launcher` path, written as one shell word by the rule of `shq` in scripts/lib/fmt.sh: in single
-quotes, each `'` and `\` outside them as `\'` and `\\`. scripts/cockpit-msg hands its own path,
-every link resolved, so the receiver's read runs through it and takes the store's folder by its rule
-too (#1751). An argument and not a variable: a variable would reach every child of the board, and
-one left in a caller's environment would let the board run as itself print a command that skips
-cockpit-msg. A send refuses before it writes anything when it cannot name that path: when the path
-is not absolute, holds a character the summary may not hold, is not a file, or cannot be looked at,
-and then the line names the error. A send with no `--launcher` is the board run as itself, and it
-refuses with `send runs only through scripts/cockpit-msg, which names itself in the fetch line: run
-cockpit-msg send` (#1751).
+no such name, a bare one reaches the only pane of another project that has it, and the answer says so. The
+message is stored for the session the name means at that moment, never for a pane, so a name that moves
+later takes no message with it. A send is refused, with nothing stored and the names that can receive, when
+no pane has the name, when the name fits two panes, which the refusal lists as `<project>/<name>` with
+their ids, and when its pane publishes no session or one that another pane runs too. The summary is one line
+of UTF-8, not empty, at most 200 bytes, with no tab, control or bidi character and no line or paragraph
+separator (U+2028, U+2029). The body is at most 16384 bytes. A longer one is refused whole. Bodies that were
+stored before that limit stay readable.
 
-`cockpit-tui msg read --session <id> <msg_id>` prints the body of message `<msg_id>` to `<id>`,
-which must be the session the pane `$TMUX_PANE` publishes. `<msg_id>` must be 16 to 64 lowercase
-hex. A read prints the body each time it is asked, and once the body is printed it leaves the
-empty marker `msg/<id>/read/<msg_id>`, which says the message was read at least once. The
-envelope must be a regular file, not a symbolic link, of at most 65536 bytes, and an
-agent-message version 2: the eight keys the schema requires and no other, and a payload with
-none but its own three. A key given twice counts once, with its last value, as serde_json reads
-it. Its `msg_id` must be `<msg_id>`, its `to` must be `<id>`, and its `body_ref` must be
-`<msg_id>.md`, the one body a send writes for it. So an envelope copied under another name, or
-one that names another message's body, is refused. The body must be a regular file in `refs/`,
-not a symbolic link.
+A read prints the body each time it is asked, and once the body is printed it leaves the empty marker
+`msg/<id>/read/<msg_id>`. The envelope must be a regular file, not a symbolic link, of at most 65536 bytes,
+and an agent-message version 2: the eight keys the schema requires and no other, and a payload with none but
+its own three. Its `msg_id` must be `<msg_id>`, its `to` must be `<id>`, and its `body_ref` must be
+`<msg_id>.md`, so an envelope copied under another name, or one that names another message's body, is
+refused. The list holds each envelope to the same checks. One that fails is a refusal that names it, and the
+list prints no line.
 
-`cockpit-tui msg list --launcher <path> --session <id>` prints the messages to `<id>` that no read
-has marked, one line each, oldest first by the envelope's `timestamp`, then by `msg_id` (#2670).
-`<id>` must be the session the pane `$TMUX_PANE` publishes, and a pane of the list `who` reads
-must publish it, as for a send's `<to>`. A cockpit popup's pane is none of them, so a list run there
-is refused with `no pane of this tmux server publishes the session given as --session`. A line is
-the `msg_id`, the sender's session, the summary and the command that prints the body, split by
-tabs. The command is the one a send prints, by the same `--launcher` rule, and scripts/cockpit-msg
-hands its own path for a list too. In the sender a tab prints as a space, and a newline or other
-control character is dropped, as in `who`. Each envelope listed is held to read's checks, and its
-summary, `refs/<msg_id>.txt`, to the rules a send holds a summary to. One that fails, or an
-envelope whose `timestamp` or `from` is not a string, is a refusal that names its `msg_id`, and the
-list prints none of its lines. A name in the inbox that is not `<msg_id>.json`, such as a send's
-temp file or `read/`, is no envelope and is left out. A list marks nothing, so a message stays in
-it until a read prints its body: a session can find one both in a notice and in the list, and the
-`msg_id` tells them apart. With no inbox the list is empty, and no folder is made. `msg/`, the
-inbox, `refs/` and `read/` are held to the folder rule as for a read. The list is written once
-every line is known, and a write that fails exits 1 with `cannot print the list`, as for who.
+Three options on the receiver's pane tell a sender and the board where it stands. Each but the count starts
+with the name of the claude that wrote it, as in `@cockpit_claude_pid`, and counts for that one alone.
+
+| Option | What it holds |
+|---|---|
+| `@cockpit_socket` | the path of the socket on which that claude takes messages, from its SessionStart hook and, when the pane has another or none, its next prompt's |
+| `@cockpit_mail` | `open` when its mod takes wakes, `full` at the limit of 3. Not there: the mod is older or missing |
+| `@cockpit_unread` | how many messages it has not read, written after each send and each read |
 
 A `/clear` gives the pane's claude a new session with a new id, so the old session's unread
 messages stay in the old id's inbox (#2676). The hook's SessionStart for a clear links the two:
@@ -1736,22 +1704,11 @@ equals the pane's `#{pane_pid}`, so it holds for that one process: a mark left o
 process, or by a resume whose claude never started, says no to the next one. Any `SessionStart`
 unsets the mark, whatever process it names. Auto mode restarts through `accounts switch`, which
 sets none. The time is UTC to the second, so
-Claude Code does not drop a later note as a repeat. When mail waits, one sentence more counts it,
-as in `3 unread messages wait: 2 from "t:1 · lead · fixer", 1 from "t:2 · claude"; '<launcher>'
-list --session <id> lists them.`, with the list command in backticks. A resume in the same process,
-a resume whose hook names no process, and a `/clear` get the time and that sentence alone, and with
-nothing unread no mail sentence. `startup`, `compact` and `fork` get none of it. The count is list's: the
-same walk of the links and the same read markers, so the note counts what list shows. A sender
-is named by its pane's label, in double quotes with any backtick or double quote
-dropped, as a title another session wrote can hold them, the sender of the most messages first, then of
-the oldest, three at most and the rest counted, and by its session id when no pane of that list
-publishes it or its label is unread. The dispatcher makes the note once the writes are in, so a
-`/clear`'s note counts through the link the same call made, while the pane publishes the new id.
-`<launcher>` is `COCKPIT_MSG`, the `cockpit-msg` beside `agent-state`, which agent-state exports. With it
-unset, or when the list behind the note is refused, the session verb fails with why. The note then
-holds the process sentences, when it has them, and the words on the pane's name, and is not printed with neither.
-A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` with its usage and
-exit 2, until a release that carries list moves `TUI_MIN` (#2670).
+Claude Code does not drop a later note as a repeat. A resume in the same process, a resume whose hook names
+no process, and a `/clear` get no such sentence, nor do `startup`, `compact` and `fork`. Messages that wait are
+not in the note: the mod tells of them in one line ([mod.md](../mod.md#an-agent-that-comes-back)). The
+dispatcher makes the note once the writes are in, while the pane publishes the new id. When it cannot be
+made, the session verb fails with why.
 
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
 session, `<name>`, its description, its project, its work folder and its session id split by tabs, in
@@ -1773,10 +1730,6 @@ separator character is dropped. The list is written once every line is known, so
 that write prints none of it. A write that fails partway, on a full disk say, can leave part of the
 list out, and exits 1 with `cannot print the list`.
 
-`cockpit-tui msg to <name>` prints the session id that a send to `<name>` goes to, by the same rule, and on
-a second line that pane's name as the sender's project writes it, or the id again for a pane with none,
-or the same refusal. The send tool asks it once, and its wake count, the send and the wake all take that id.
-
 Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
 never repeats a `<to>` that failed its check: it shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control, bidi, line separator and paragraph
@@ -1785,8 +1738,8 @@ there. With no list of the panes, who, send and list say why:
 `cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
 `tmux cut the pane listing three times` (#2718). When the read of the caller's own pane fails, the
 line is `cannot read pane %5: <why>`, tmux's own words or `tmux cut the read of pane %5 three times`
-(#2325). A usage error exits 2. A send that cannot print its four lines exits 1 too, and its line
-names the `msg_id` of the message it stored. A read writes its marker only after the body is
+(#2325). A usage error exits 2. The mod's `call` answers a refusal as JSON and exits 0. A verb that this
+version does not know, as the one an older mod runs, says to run `/reload-plugins` and exits 1. A read writes its marker only after the body is
 printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
 the marker exits 1 after the body.
 
@@ -1800,23 +1753,11 @@ scripts/cockpit-msg sets that folder for `send`, `read` and `list` before the bo
 HOME's when the server has none. With it off, the caller's own stands. So a session under the scrub
 and one without it keep one store, as long as cockpit-msg sees the variable (#1751). With the scrub
 on and no server answering within 2 s, cockpit-msg prints hook.sh's `SCRUB_NO_STATE` on stderr after
-`cockpit-msg: ` and exits 1, the code of a refusal, which the send tool reads as one, and the board
+`cockpit-msg: ` and exits 1, the code of a refusal, and the board
 does not run. `who` sets no folder, so it runs as it is. Measured on Claude Code 2.1.332 in two real
-runs on 2026-12-01 (#1751). In the first, before this change, with both sessions under the scrub,
-the scrub took `XDG_STATE_HOME` out of a mod's `$.process.run` child, which runs the send, and out
-of the Bash tool, which runs the fetch line. Both still reached the tmux socket, and the two
-sessions kept one store, under HOME's folder. In the second, with this change (run script sha256
-24b26270), a sender without the scrub stored its message in the server's state folder. A receiver
-under the scrub ran the fetch line in its Bash tool, read the message and left its read mark in that
-same folder, with nothing under HOME's. So the scrub variable reaches a Bash command, and
-`scrub_state` acts there. Not measured in a real session: a sender under the scrub with a receiver
-without it (C4 of #1751's probe, which a row covers), and whether the variable reaches the mod's
-`$.process.run` child. Before this change a run under the scrub and one without it kept two, as
-#1751's probe showed with the board run by hand. CI tests the rule with a tmux stub (block
-"scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583)") and on a
-private server with a send and a read each way between a run under the scrub and one without it
-(block "cockpit-tui msg send between the sessions of a private server (#1575)"). The rows set the
-variable themselves, and no CI test runs a real session.
+runs on 2026-12-01 (#1751): the scrub takes `XDG_STATE_HOME` out of a mod's `$.process.run` child and out of the
+Bash tool, and with this rule a sender without the scrub and a receiver under it kept one store. CI tests the
+rule with a tmux stub and on a private server.
 
 - `refs/<msg_id>.txt` holds the summary line and `refs/<msg_id>.md` the body: refs, in the folder
   and the shape `contracts/README.md` names.
@@ -1824,6 +1765,11 @@ variable themselves, and no CI test runs a real session.
   `contracts/agent-message.schema.json` version 2 requires: ids and refs only.
 - `msg/<to>/read/<msg_id>` is the empty marker of a message `<to>` has read. Each message has
   its own, since messages are read by id in any order.
+- `msg/<to>/told/<msg_id>.<claude>` is the empty marker that the message was told to one claude
+  process, so that two wakes for it wake once.
+- `msg/<to>/name/<msg_id>` holds the name that the message was sent to, for a notice when that agent is closed.
+- `msg/<to>/notice/<msg_id>` marks a message as such a notice: how many messages were unread and the closed agent's name.
+- `msg/<id>/closing.json` holds the wakes for the notices of a closed session, which its mod sends. The next start removes it.
 - `msg/<new>.prev` is a `/clear`'s link from the new session's inbox to the old one's: the old
   session id and a newline (#2676).
 
@@ -1844,3 +1790,7 @@ A write that fails in another step names its temp file or its folder, never the 
 left so can name refs that were taken back, and a read of it whose body is gone refuses it: the
 message has no body in refs/. A send killed while it writes, by a signal or a crash, can leave
 refs that no envelope names and a `.<name>.<pid>.new` temp file.
+
+The SessionEnd hook takes out what is old: a message 7 days after it was first read, an unread one 30 days
+after it was sent, and after 30 days what a killed send left, old markers and links that lead nowhere. An
+inbox goes once it is empty.

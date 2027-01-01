@@ -80,7 +80,7 @@ pub(crate) use review::queued;
 /// `@cockpit_behind`, and no count of held tasks (#3238). It was 21 until `session` kept `@cockpit_desc_at` and asked
 /// after a description 30 minutes old too (#3281). It was 22 until `session`'s words on the pane's name asked for no
 /// command, and its prompt asked only where Claude Code runs the command without a question (#3404).
-pub const ABI: u32 = 23;
+pub const ABI: u32 = 24;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

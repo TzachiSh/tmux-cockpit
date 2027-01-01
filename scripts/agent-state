@@ -176,8 +176,8 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     # sub-reconcile's Stop runs the tmux-review beside this script's real file, links followed
     # (#1283), for the pane's ◆ (tui/src/hook/plugins/review_gate.rs, #2112).
     export COCKPIT_TMUX_REVIEW="${d%/*}/tmux-review"
-    # session's start note names the cockpit-msg beside it, whose list shows the mail it counts
-    # (tui/src/msg.rs, start_note, #2672).
+    # A prompt's reminder names the cockpit-msg beside it, which describes the pane (tui/src/msg.rs,
+    # Reminder, #3064).
     export COCKPIT_MSG="${d%/*}/cockpit-msg"
     # Under the env scrub with no server answering there is no state folder: the verb runs no hook
     # and says so on stderr with lib/hook.sh's SCRUB_NO_STATE, as cockpit-msg, review-gate

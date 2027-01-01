@@ -118,7 +118,8 @@ pub(crate) fn name_refused(home: &str, name: &str) -> Option<String> {
     }
 }
 
-/// The folder for a new account `name`, made here under `home` with mode 0700 and [`MADE`] in it. Making a folder fails on any entry already there, so it never takes one it did not make.
+/// The folder for a new account `name`, made here under `home` with mode 0700 and [`MADE`] in it. Making a folder fails on any
+/// entry already there, so it never takes one it did not make.
 pub(crate) fn named_folder(home: &str, name: &str) -> Result<PathBuf, String> {
     if let Some(why) = name_refused(home, name) {
         return Err(why);

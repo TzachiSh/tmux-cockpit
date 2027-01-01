@@ -13,7 +13,8 @@ folders in your home, with nothing to set (#1814):
   `-` and `_`, and not `main`. A link to a folder listed already is left out.
 - Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when
   Add account made it, which marks it with an empty file in it, `.cockpit-made` (#2714). Use is a
-  login in its `.claude.json` or a `projects` folder, which a session on any login leaves. So a folder another tool made under that name, holding
+  login in its `.claude.json` or a `projects` folder, which a session on any login leaves. So
+  a folder another tool made under that name, holding
   only its own settings, is none. One used is an account whether or not it is still logged in:
   the picker asks its claude and marks one that is not (#1846). The pool is read only when a
   folder needs it.
@@ -160,7 +161,8 @@ a window beside this one that runs `claude auth login` under it, with your own A
 configuration folder, since a sign-in to a Console account without an API key is kept there as a
 profile (#2612). If tmux refuses that window, the folder goes again. If tmux does not answer in
 2 s, the window may still open, so the folder stays, and Add account names it and says that
-nobody is logged in there and it is safe to remove, if no Add account window opens (#2695). Once the login ends, by itself, by
+nobody is logged in there and it is safe to remove, if no Add account window opens (#2695). Once the
+login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
 profile from your environment, and Anthropic profiles read from the same empty
