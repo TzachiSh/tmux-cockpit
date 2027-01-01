@@ -500,7 +500,19 @@ impl View<'_> {
 }
 
 fn line_says(stale: bool, poll_err: &str, list: Option<&Nav>) -> bool {
-    stale || !poll_err.is_empty() || list.is_some_and(|n| n.filtering() && !n.field)
+    stale || !poll_err.is_empty() || list.is_some_and(|n| (n.filtering() && !n.field) || !n.msg.waits().is_empty())
+}
+
+/// The agents in `names` that words from before a restart of tmux wait for (#3428), in `w` columns: with their names
+/// when those fit.
+fn words_wait(names: &[String], w: usize) -> Option<String> {
+    let says = match names.len() {
+        0 => return None,
+        1 => "Words wait for 1 agent that doesn't run".to_string(),
+        n => format!("Words wait for {n} agents that don't run"),
+    };
+    let all = format!("{says}: {}", names.join(", "));
+    Some(if all.width() <= w { all } else { says })
 }
 
 /// The board's part of the screen `area`: under the row of [`line_above`] when it `says` something and no empty row
@@ -524,7 +536,7 @@ fn not_updated(th: &Theme) -> Span<'static> {
 }
 
 /// The line over the list, only when there is something to say: [`NOT_UPDATED`] while reads fail, why the agent view cannot
-/// poll (#1738), and a filter that is kept. The reason is cut to fit beside that age. Parts that still do not
+/// poll (#1738), the agents that words wait for ([`words_wait`]), and a filter that is kept. The reason is cut to fit beside that age. Parts that still do not
 /// fit drop whole, the filter first and the age last, as only it says that a read failed.
 fn line_above(f: &mut Frame, area: Rect, v: &View) {
     let th = v.th;
@@ -538,11 +550,14 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
         .map(|s| format!("{} for {}", not_updated(th).content, fmt_age(s)));
     let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push((3, s, not_updated(th).style));
+        parts.push((4, s, not_updated(th).style));
     }
     if !v.poll_err.is_empty() {
         let why = format!("{} cockpit: {}", th.g.error, old_states().shown());
-        parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), Style::new().fg(th.needs)));
+        parts.push((3, th.g.trunc(&why, w.saturating_sub(stale_w)), Style::new().fg(th.needs)));
+    }
+    if let Some(words) = v.list.and_then(|n| words_wait(n.msg.waits(), w)) {
+        parts.push((2, th.g.trunc(&words, w), Style::new().fg(th.value)));
     }
     if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
         parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), Style::new().fg(th.value)));

@@ -69,6 +69,48 @@ pub fn left_over(dir: &Path, mine: &str) -> Vec<File> {
     files(dir).filter_map(of).collect()
 }
 
+/// How long words wait for a conversation that does not run, from their last write. Then tmux's paste list gets them.
+pub const WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Whether the words in `path` have waited [`WAIT`]. A file whose time can't be read has not.
+pub fn waited_out(path: &Path) -> bool {
+    let at = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    at.and_then(|at| at.elapsed().ok()).is_some_and(|d| d > WAIT)
+}
+
+/// The agents that left-over words in `dir` wait for: one name for each conversation that none of `runs` is. `named`
+/// reads the conversation and the agent's name from a message's file, and none when the agent has its words. A hidden
+/// panel's file has no name, so its agent is called by the last part of its folder. It only reads, under no lock.
+pub fn waiting(dir: &Path, mine: &str, runs: &[&str], named: impl Fn(&Path, &str) -> Option<(String, String)>) -> Vec<String> {
+    let mut all = std::collections::BTreeMap::new();
+    for f in left_over(dir, mine) {
+        let Ok(text) = std::fs::read_to_string(&f.path) else { continue };
+        if f.pane("message").is_some() {
+            if let Some((id, name)) = named(&f.path, &text) {
+                all.insert(id, name);
+            }
+        } else if f.pane("kept").is_some()
+            && let Some((id, _)) = hidden(&text)
+        {
+            let folder = text
+                .splitn(4, '\n')
+                .nth(3)
+                .and_then(|rest| rest.split_once('\0'))
+                .map_or("", |(folder, _)| folder);
+            let name = Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned());
+            all.entry(id).or_insert(name.unwrap_or_default());
+        }
+    }
+    let mut names: Vec<String> = all
+        .into_iter()
+        .filter(|(id, _)| !runs.contains(&id.as_str()))
+        .map(|(_, name)| name)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The conversation in a claude's line, `<pid>:<start> <pane pid>/<conversation>`, as the board and the panel keep it.
 pub fn conversation(claude: &str) -> Option<&str> {
     let (_, id) = claude.rsplit_once('/')?;
@@ -164,7 +206,7 @@ fn hidden(text: &str) -> Option<(String, String)> {
 /// the names in `panel/` ([`mark`]), and under it a note for the person or an empty line. Before that, unless
 /// COCKPIT_READONLY is set, the files this server kept under a name of before #3428 get their name of now
 /// ([`old_name`]), a hidden panel that a server which is gone kept for the pane's conversation becomes the pane's, and
-/// the texts of such a server that name no conversation go to tmux's paste list. Exit 0, 3 when tmux did not say
+/// the texts of such a server that name no conversation, or that waited [`WAIT`] for theirs, go to tmux's paste list. Exit 0, 3 when tmux did not say
 /// which server it is, and 2 for a usage error.
 pub fn main(args: &[String]) -> i32 {
     let [pane] = args else {
@@ -216,7 +258,7 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
             }
         };
         let words = match f.pane("kept") {
-            Some(_) if hidden(&text).is_some() => continue,
+            Some(_) if hidden(&text).is_some() && !waited_out(&f.path) => continue,
             // a file that was cut short has no such part, and a person gets all of it
             Some(_) => text.split_once('\0').map_or(text.as_str(), |(_, t)| t),
             None => &text,
