@@ -269,13 +269,7 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
         n => format!("  {n} more, "),
     };
     let key = if more.is_empty() { "" } else { "i" };
-    // where there is no room for the words, the sign says it
-    let beside = if w < 60 {
-        th.g.act(crate::theme::BACKGROUND)
-    } else {
-        "in the background"
-    };
-    let time = format!("{beside}  {time}");
+    let time = in_background(first, time, w, th);
     let what = p.command_of(first).map_or_else(|| runs(p, first), |c| shell(&c.line));
     let what = th.g.trunc(&what, w.saturating_sub(more.width() + key.len() + time.width() + 2));
     let left = vec![
@@ -284,6 +278,16 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
         Span::styled(key, Style::new().fg(th.accent)),
     ];
     ends(left, vec![Span::styled(time, meta)], w).spans
+}
+
+/// The `time` of what runs beside or behind a turn, and that it runs in the background for a command. Where a text of `w`
+/// columns has no room for the words, the sign says it.
+fn in_background(b: &Behind, time: String, w: usize, th: &Theme) -> String {
+    match b.kind {
+        Kind::Shell if w < 60 => format!("{}  {time}", th.g.act(crate::theme::BACKGROUND)),
+        Kind::Shell => format!("in the background  {time}"),
+        _ => time,
+    }
 }
 
 /// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: messages that wait, its session, its folder, what runs in the
@@ -567,7 +571,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             } else {
                 runs(p, b)
             };
-            running(p.command_of(b), words, task_time(b, now))
+            running(p.command_of(b), words, in_background(b, task_time(b, now), room, th))
         });
         part(
             &mut out,
