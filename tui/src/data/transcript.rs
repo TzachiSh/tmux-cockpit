@@ -5,7 +5,7 @@ use super::words::{Call, End, line, safe};
 use crate::ask::model::{self, Ask};
 use crate::hook::subs::plain;
 use crate::panel::view::unmark;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -905,6 +905,45 @@ fn newest_use(t: &[Value]) -> Option<(&Value, &Value, bool)> {
         .filter(|b| kind(b) == "tool_result")
         .any(|b| jq_eq(b.get("tool_use_id").unwrap_or(&Value::Null), id));
     Some((i, r, open))
+}
+
+/// What the transcript says of the AskUserQuestion a hook was called for ([`ask_state`]).
+#[derive(Debug, PartialEq)]
+pub enum AskState {
+    /// No such call in it yet.
+    NotYet,
+    /// No tool_result closed it.
+    Open { use_id: String },
+    /// Its tool_result came, `at` its row's time.
+    Closed { at: Option<SystemTime> },
+}
+
+/// The newest AskUserQuestion call whose input is `input`, the whole match a PermissionRequest
+/// allows, as its payload has no `tool_use_id` (#1507).
+pub fn ask_state(path: &Path, input: &Value) -> AskState {
+    let t = turns(path).unwrap_or_default();
+    let blocks = |of: &'static str| t.iter().filter(move |r| kind(r) == of).flat_map(|r| items(r).map(move |i| (i, r)));
+    let Some(id) = blocks("assistant")
+        .filter(|(i, _)| kind(i) == "tool_use" && i["name"] == "AskUserQuestion" && i["input"] == *input)
+        .filter_map(|(i, _)| i["id"].as_str())
+        .last()
+    else {
+        return AskState::NotYet;
+    };
+    match blocks("user").find(|(i, _)| kind(i) == "tool_result" && i["tool_use_id"] == id) {
+        Some((_, r)) => AskState::Closed {
+            at: r["timestamp"].as_str().and_then(super::rfc3339),
+        },
+        None => AskState::Open { use_id: id.to_string() },
+    }
+}
+
+/// The answers that Claude Code took for the AskUserQuestion `use_id`, each question's text to its answer, wherever they
+/// were given. `None` while it has none, and for one that was dismissed.
+pub fn answers(path: &Path, use_id: &str) -> Option<Map<String, Value>> {
+    let t = turns(path)?;
+    let of = |r: &&Value| kind(r) == "user" && items(r).any(|i| kind(i) == "tool_result" && i["tool_use_id"] == use_id);
+    t.iter().rfind(of)?["toolUseResult"]["answers"].as_object().cloned()
 }
 
 /// The open AskUserQuestion, read whole (#1504): the newest tool_use, while no

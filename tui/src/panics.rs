@@ -93,7 +93,7 @@ pub fn sigchld_default() {
 }
 
 /// Sets `handler` for each signal of `sigs` by sigaction, with an empty mask and no flags: the one
-/// way the poller (#2219) and the login window (#1817) catch a signal. With no SA_RESTART, a call
+/// way the poller (#2219), the login window (#1817) and the ask's wait (#1507) catch a signal. With no SA_RESTART, a call
 /// blocked as one comes, such as ppoll or waitid, returns EINTR, so the caller sees it. exec puts a
 /// caught signal back to its default in a child, where SIG_IGN would stay. `handler` runs in signal
 /// context, so it only stores an atomic or makes another async-signal-safe call.

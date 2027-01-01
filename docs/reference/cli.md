@@ -82,7 +82,7 @@ make tui in <the plugin's folder>", and `install.sh --check` fails its cockpit-t
 `TUI_ABI_MSG`, "cockpit-tui is not on the plugin's hook ABI N: run make tui". Unpinned, tui-fetch keeps such a binary, so the fix is a
 build from the tree. A binary that gives no answer within the bound gets `cockpit-tui didn't answer.
 Try again, or run make tui in <the plugin's folder>` instead at the load (#2666). A hook verb may print one line of Claude Code's hook
-JSON on stdout, which `hook_run` hands on for `sub-reconcile` and `session` (#2672).
+JSON on stdout, which `hook_run` hands on for `sub-reconcile`, `session` (#2672) and `needs-input` (#1507).
 
 `tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin refuses, the reason
 and then the command to run. The folder is written so that the line can be pasted: the home folder

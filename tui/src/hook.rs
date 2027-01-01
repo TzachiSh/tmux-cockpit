@@ -16,7 +16,7 @@
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
 //! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's, session's
-//! (#2672) and statusline's, logs its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
+//! (#2672), needs-input's (#1507) and statusline's, logs its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
 //! returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
 //! to stdout but `--abi`'s number, the line a plugin plans ([`dispatch::sub`]) and the status line.
 //!
@@ -81,8 +81,9 @@ pub(crate) use review::queued;
 /// after a description 30 minutes old too (#3281). It was 22 until `session`'s words on the pane's name asked for no
 /// command, and its prompt asked only where Claude Code runs the command without a question (#3404). It was 23
 /// until `session` kept where its claude takes messages (#3406), and 24 until the state verbs marked a claude with a key or
-/// token of its own (#3408).
-pub const ABI: u32 = 25;
+/// token of its own (#3408). It was 25 until `hook_run` handed stdout on for `needs-input`, the board's answer to an ask
+/// (#1507).
+pub const ABI: u32 = 26;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +156,8 @@ pub enum Verb {
     /// (#1658), a skill's or an MCP server's first use in its `used/` file (#3238), and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
     /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
-    /// in one call (#1330, #1403, #2112).
+    /// in one call (#1330, #1403, #2112). For an AskUserQuestion it then waits for the board's answer
+    /// ([`crate::ask::answer`], #1507).
     NeedsInput,
     /// PostToolUseFailure or StopFailure, as the payload names it: a failed tool's running, as
     /// PostToolUse's, unless the person stopped it, and a failed turn's error with auto mode's

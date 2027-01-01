@@ -345,7 +345,9 @@ part that fits the pane is drawn whole from the top, as the pane itself looks
 
 Claude Code's own box and the hints under it are left out while the box is empty or has only Claude's grey suggestion, as the
 board's box stands there. A box with typed words is always shown, by the rule of
-[Send now](panel.md#while-claudes-box-has-text-in-it), and so is a menu or a question of Claude's.
+[Send now](panel.md#while-claudes-box-has-text-in-it), and so is a menu
+or a question of Claude's. The dialog of a question that you can answer on the board is left out, so that the question
+stands there once.
 
 When the 64 KB cap takes rows off a view's top, they come back blank, so the
 newest row stays where it was.
@@ -879,9 +881,27 @@ lane's `ux.md` §2.
 ## The question window
 
 `a` on a `!` agent whose transcript holds an open AskUserQuestion of its main thread shows that
-question in place of the board (#1506). It is to read: the answer is given in the pane, which
-`Enter` opens. The board's transcript fold reads the question each tick, so the window reads no
-transcript and starts no process.
+question in place of the board (#1506) and takes the answer (#1507). Beside the agent's screen (`w`) the answers stand in
+the box at its bottom instead, where they fit: one question, one answer to pick, no preview. The same keys work in both.
+
+The question is open in the agent's pane all the time. The first answer counts, and the other place closes. The board takes
+an answer for up to an hour, while the agent's hook waits for it ([ask.md](ask.md#the-flow)). When none waits, the window is
+to read and `Enter` opens the pane: with `@cockpit_plugin_ask` off, after the hour (`Too late to answer here. Enter opens it`),
+and after ten minutes in a Claude Code whose settings still have the hook without its `timeout`, until `install.sh --hooks`
+brings it. A permission takes no answer on the board, and its box says `It asks for your OK. Enter opens it`.
+
+Two boards, as on a computer and a phone, show and change the same answer, as they do a message. The one that did not make
+the change says `Another board changed your answer`, and its cursor goes to what the other chose. When the change comes just
+ahead of your `Enter`, nothing is sent until one more. Of two answers sent at once the first counts.
+
+An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
+send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. An answer in your own words stays
+open then until `Enter` or `esc`. What you type behind it stays in the field, and goes to tmux's paste list when you leave.
+An answer by number alone closes by itself. What you type is in
+`$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of
+it. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
+ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
+place. When the question goes without your words, its pane closes, or you go to the pane, they are in tmux's paste list.
 
 The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
 questions the first row has the header of each, and the one on screen is blue and bold. Below
@@ -897,7 +917,7 @@ one whose text keeps a `[risk:` or `[undo:` that is not well formed. A high risk
 answer can't be undone, always show in the warning colour under its name, as
 `⚠ high risk · can't be undone`. The name and that line stay in sight while you scroll through a long
 answer, and where such an answer is below the last row, that row says so, as `… 14 more: ⚠ high risk`.
-`i` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
+`F2` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
 it, under a line that says that the agent wrote this and nothing checks it. An action tag at the
 end of the question gives a line there too, `The agent says this is: merge PR <n>`, `clean up
 lane <branch>` or `continue the queue`. When the answers' quantities compare, each has a bar
@@ -906,22 +926,29 @@ well formed, an action tag included, stays in the text.
 
 | key | does |
 |-----|------|
-| `Enter` | open the pane and close the board, as `Enter` on its row does |
-| `↑` `↓` `j` `k` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
-| `←` `→` `⇥` `⇧⇥` | the previous / next question |
-| `i` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
-| `esc` `q` | back to the answers, or to the board |
-| `?` | the keys |
+| `Enter` | give the answer you are on. With several questions the next one without an answer follows, and the last one sends them all |
+| `1` to `9` | go to that answer, or pick it where you can choose several |
+| `space` | pick the answer you are on, where you can choose several |
+| any letter | your own answer, in the last row. There a number is text too, and `^J` is a new line |
+| `↑` `↓` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
+| `⇥` `⇧⇥` | the next / previous question |
+| `F2` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
+| `esc` | back to the answers, or to the board. What you typed stays |
+| `F1` | the keys |
 
-A click on an answer moves to it, on any of its lines. A second one there does what `Enter` does: it opens the pane. A
-click on a question's name shows that question. No click answers anything. A click on a
+Where the window is only to read, `Enter` opens the pane. A letter does nothing there, as in the window it is text and never
+a command.
+
+A click on an answer moves to it, on any of its lines, and picks it where you can choose several. A second one there does
+what `Enter` does. A click on a question's name shows that question. A click on a
 hint, and one that comes after the window changed its size, are as in the list ("Clicks and taps" under [Keys](#keys)).
 The wheel does nothing here.
 
-When a new read finds the pane's question gone (answered or dismissed in the pane, or the pane
-closed), the window closes with the note `the question is no longer open`; when it finds
-another one in its place, with `a newer ask replaced it`. A board too
-small for the window shows `Make the window larger or rotate`, and any key closes it.
+When the question ends while you are at it, as with an answer in the pane, it stays and says so: `<agent> has an answer,
+from its pane or another board`, `<agent> has moved on to another question`, `<agent> has moved on: the question is no
+longer open` or `<agent> is gone`. What you type still goes to your own answer, so no letter of it is a key of the board, and
+only `Enter` or `esc` goes back. Your words are then in tmux's paste list. The same holds when it is too late to answer
+here. A board too small for the window shows `Make the window larger or rotate` and takes only `esc`.
 
 ## The info screen
 

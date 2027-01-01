@@ -26,6 +26,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
+pub mod both;
 mod live;
 pub mod message;
 mod top;
@@ -576,16 +577,23 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
         Some(_) if p.is_none() => vec![],
         Some(nav) => chrome::pairs(&[
             ("Enter", "open"),
+            if p.is_some_and(needs) { ("a", "answer") } else { ("", "") },
             ("i", "all details"),
             ("r", "changes"),
             ("w", if nav.live { "hide live" } else { "live" }),
         ]),
     };
-    // beside the live screen the key for a message has the place of the help's
-    if v.list.is_some_and(|n| n.live) && p.is_some() {
+    ks.retain(|(k, _)| !k.is_empty() || v.list.is_none());
+    // beside the live screen the key for a message has the place of the help's, and an agent that asks takes none
+    if v.list.is_some_and(|n| n.live) && p.is_some_and(needs) {
+        ks.retain(|(k, _)| k != "r");
+        ks.extend(chrome::pairs(&[("esc", "close")]));
+    } else if v.list.is_some_and(|n| n.live) && p.is_some() {
         ks.extend(chrome::pairs(&[(v.th.g.key_tab, "message"), ("esc", "close")]));
     } else if v.list.is_some() {
-        ks.extend(chrome::pairs(&[("?", "signs and keys"), ("esc", "close")]));
+        // short beside an answer, so that both fit 44 columns
+        let help = if p.is_some_and(needs) { "keys" } else { "signs and keys" };
+        ks.extend(chrome::pairs(&[("?", help), ("esc", "close")]));
     }
     // a kept filter: esc clears it before it closes anything (7.1)
     if v.list.is_some_and(|n| n.filtering()) {
@@ -1528,7 +1536,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "⇥",
-        desc: "with the agent's screen open: write it a message",
+        desc: "with the agent's screen open: write it a message, or answer it",
         grp: Grp::Act,
         acts: &[Act::Next],
         hint: "",
@@ -2088,15 +2096,12 @@ pub fn find_key(k: KeyEvent) -> Option<FindKey> {
 enum Overlay {
     /// The info screen (#252), boxed: it is several times the question window's size.
     Info(Box<crate::info::Screen>),
-    /// The question window (#1506) on the open ask of the agent `pane`.
-    Ask { pane: String, popup: Popup },
 }
 
 impl Overlay {
     fn render(&self, f: &mut Frame, area: Rect, th: &Theme) -> crate::chrome::Drawn {
         match self {
             Overlay::Info(s) => crate::info::render(f, area, th, s),
-            Overlay::Ask { popup, .. } => popup.render(f, area, th),
         }
     }
 
@@ -2107,8 +2112,45 @@ impl Overlay {
                 crate::info::Out::Stay => Step::Stay,
                 crate::info::Out::Close => Step::Close,
             },
-            Overlay::Ask { popup, .. } => popup.key(th, code, area),
         }
+    }
+}
+
+impl Nav {
+    fn popup_of(&self, p: &Pane) -> Option<Popup> {
+        let file = Popup::file_of(self.msg.files(), &p.id);
+        Some(Popup::open(p.ask.clone()?, &p.id, &asker(p), p.ask_in.clone(), file))
+    }
+
+    /// A person goes to the question of agent `p`.
+    fn answer(&mut self, p: &Pane) {
+        if self.ask.as_ref().is_none_or(|a| a.pane != p.id) {
+            self.ask = self.popup_of(p);
+        }
+        if let Some(a) = &mut self.ask {
+            a.on = true;
+        }
+    }
+
+    /// The person leaves the question. What the board's note is to say, when it had ended meanwhile.
+    fn leave_ask(&mut self) -> Option<String> {
+        let says = self.ask.as_mut()?.leave()?;
+        self.ask = None;
+        Some(says).filter(|s| !s.is_empty())
+    }
+
+    /// The box holds the question of the agent whose screen shows, if it asks one. True when that changed.
+    fn follow_ask(&mut self, ps: &[Pane], list: bool) -> bool {
+        // one that was sent stays until it is known what became of it
+        if self.ask.as_ref().is_some_and(|a| a.on || a.sent()) {
+            return false;
+        }
+        let p = self.watched(ps).filter(|p| list && self.live && needs(p) && p.ask.is_some());
+        if self.ask.as_ref().map(|a| &a.pane) == p.map(|p| &p.id) {
+            return false;
+        }
+        self.ask = p.and_then(|p| self.popup_of(p));
+        true
     }
 }
 
@@ -2116,8 +2158,8 @@ impl Overlay {
 /// on that ask; on another ! (a tool's permission prompt, a subagent's ask, an unread
 /// transcript), the jump; on an agent not waiting, the note.
 #[derive(Debug, PartialEq)]
-pub enum AskGo<'a> {
-    Popup(&'a crate::ask::model::Ask),
+pub enum AskGo {
+    Popup,
     Jump,
     NotWaiting,
 }
@@ -2129,10 +2171,10 @@ fn asker(p: &Pane) -> String {
 }
 
 /// [`AskGo`] for the agent `p`.
-pub fn ask_go(p: &Pane) -> AskGo<'_> {
+pub fn ask_go(p: &Pane) -> AskGo {
     match &p.ask {
         _ if !needs(p) => AskGo::NotWaiting,
-        Some(a) => AskGo::Popup(a),
+        Some(_) => AskGo::Popup,
         None => AskGo::Jump,
     }
 }
@@ -2213,6 +2255,8 @@ pub struct Nav {
     before: Option<Back>,
     /// the box under the agent's screen
     pub msg: message::Message,
+    /// the question of the agent whose screen shows, or of the one a person answers (#1507)
+    pub ask: Option<Popup>,
 }
 
 /// A wheel notch on the list, in rows.
@@ -2251,6 +2295,7 @@ impl Nav {
             found: None,
             before: None,
             msg: message::Message::default(),
+            ask: None,
         }
     }
 
@@ -2943,6 +2988,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         find_hints(&th.g, !rows.is_empty())
     } else if nav.msg.writes().is_some() {
         chrome::pairs(&[("Enter", "send"), ("esc", "to the board")])
+    } else if let Some(a) = nav.ask.as_ref().filter(|a| a.on) {
+        a.hints(th, true)
     } else if rows.is_empty() && nav.filtering() {
         chrome::pairs(&[("/", "edit"), ("?", "keys"), ("esc", "clear filter")])
     } else {
@@ -2970,7 +3017,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         f.render_widget(Line::styled(rule, Style::new().fg(th.faint)), line);
         let over = Rect { height: head - 1, ..text };
         if let Some(i) = on.filter(|_| side.is_some() || !nav.live) {
-            top::draw(f, over, &v.panes[i], v.panes, plan, nav.clock, th);
+            let beside = nav.answers_beside(v.panes, whole, th);
+            top::draw(f, over, &v.panes[i], v.panes, plan, beside, nav.clock, th);
         }
     }
     let head = head.min(body.height);
@@ -3427,7 +3475,7 @@ pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
 
 /// `text` as a file of this user alone. It is created new beside `path` with `O_NOFOLLOW`, mode 0600, then renamed over
 /// it: a rename replaces a symlink rather than following it.
-fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if let Some(d) = path.parent() {
@@ -4972,9 +5020,9 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         let pvs = if !want.tiles.is_empty() {
             previews(&crate::data::tmux_argv(), &caps)
         } else {
-            let cols = want.pick.as_ref().map_or(0, |s| s.cols);
+            let (cols, asked) = want.pick.as_ref().map_or((0, &[][..]), |s| (s.cols, &s.asked[..]));
             caps.into_iter()
-                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows, cols)))
+                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows, cols, asked)))
                 .collect()
         };
         parts.previews = shot.elapsed();
@@ -5459,14 +5507,19 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         dirty = true;
                     }
                 }
-                // #1506: the popup closes when its pane's ask goes or another takes its place
-                if ok
-                    && let Some(Overlay::Ask { pane, popup }) = &overlay
-                    && let Some(why) = popup.gone(panes.iter().find(|p| &p.id == pane).and_then(|p| p.ask.as_ref()))
-                {
-                    note = Some(Note::timed(why.to_string(), NOTE_TTL, Instant::now()));
-                    overlay = None;
-                    dirty = true;
+                // #1506: a question closes when it goes or another takes its place
+                if ok && let Some(a) = &mut nav.ask {
+                    let was = a.clone();
+                    let p = panes.iter().find(|p| p.id == a.pane);
+                    if let Some(says) = a.over(p.and_then(|p| p.ask.as_ref()), p.is_some()) {
+                        nav.ask = None;
+                        if !says.is_empty() {
+                            note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                        }
+                        dirty = true;
+                    } else {
+                        dirty |= was != *a;
+                    }
                 }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
                 seen.extend(s.pvs);
@@ -5547,6 +5600,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 note = Some(Note::failed(said, Instant::now()));
             }
         }
+        if loaded {
+            dirty |= nav.follow_ask(&panes, list);
+        }
         // a sign that blinks draws only at a second in which one of them changes
         let now_dim: Vec<bool> = panes.iter().map(|p| calls(p, nav.clock)).collect();
         dirty |= now_dim != dim;
@@ -5607,9 +5663,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // size() errno can name its tput fallback rather than the terminal,
             // so count failures instead of printing them
             // one of the two: each names the popup's border
-            match taps.draw(&mut term, |f| match &overlay {
-                Some(o) => o.render(f, f.area(), &th),
-                None => render(f, f.area(), &v),
+            let asks = nav.ask.as_ref().filter(|a| a.on);
+            match taps.draw(&mut term, |f| match (&overlay, asks) {
+                (Some(o), _) => o.render(f, f.area(), &th),
+                (_, Some(a)) if !list || help.is_none() && nav.boxed(&panes, f.area(), &th).is_none() => a.render(f, f.area(), &th),
+                _ => render(f, f.area(), &v),
             }) {
                 Ok(()) => {
                     let here = area(term.size().unwrap_or_default());
@@ -5674,14 +5732,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     continue;
                 }
                 dirty = true;
-                // as with a key, a failure note waits behind the question window, which does not show it
-                note = note.filter(|n| overlay.is_some() || n.ttl.is_some());
+                note = note.filter(|n| n.ttl.is_some());
                 // the first tap on the list only leaves the box
-                let wrote = nav.msg.writes().is_some();
+                let wrote = nav.busy();
                 nav.msg.leave();
-                let lit = if let Some(Overlay::Ask { popup, .. }) = &mut overlay {
-                    popup.tap(&th, i, screen(here))
-                } else if list {
+                if let Some(says) = nav.leave_ask() {
+                    note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                }
+                let lit = if list {
                     nav.tap(i, &panes)
                 } else {
                     std::mem::replace(&mut sel, i) == i
@@ -5694,6 +5752,23 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 tapped = true;
                 KeyCode::Enter.into()
+            }
+            Some(Input::Answer(i)) if confirm.is_none() => {
+                let boxed = list && nav.boxed(&panes, here, &th).is_some();
+                let Some(a) = nav.ask.as_mut().filter(|a| a.on && wait.press(ms(), false)) else {
+                    continue;
+                };
+                dirty = true;
+                match a.tap(&th, i, screen(here), boxed) {
+                    Step::Jump => {
+                        a.hand_over();
+                        action_line = Some(format!("jump {}", a.pane));
+                        break;
+                    }
+                    Step::Next => wait.start(ms()),
+                    _ => {}
+                }
+                continue;
             }
             Some(Input::Answer(i)) => {
                 let Some(c) = &mut confirm else { continue };
@@ -5708,7 +5783,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             Some(Input::Mouse(m)) => {
                 let down = m.kind == MouseEventKind::ScrollDown;
-                let covered = confirm.is_some() || help.is_some() || overlay.is_some() || too_small(here) || panes.is_empty();
+                let covered = confirm.is_some()
+                    || help.is_some()
+                    || overlay.is_some()
+                    || nav.ask.as_ref().is_some_and(|a| a.on)
+                    || too_small(here)
+                    || panes.is_empty();
                 if !(down || m.kind == MouseEventKind::ScrollUp) || covered {
                     continue;
                 }
@@ -5727,6 +5807,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     let p = nav.watched(&panes).cloned();
                     nav.msg.paste(&s, p.as_ref());
                     // an Enter that came along with it sends nothing
+                    wait.start(ms());
+                    dirty = true;
+                } else if let Some(a) = nav.ask.as_mut().filter(|a| a.on) {
+                    a.paste(&s);
                     wait.start(ms());
                     dirty = true;
                 }
@@ -5818,6 +5902,32 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             continue;
         }
+        // a question that a person answers has the keys
+        if nav.ask.as_ref().is_some_and(|a| a.on) {
+            let boxed = if list { nav.boxed(&panes, here, &th) } else { None };
+            let Some(a) = &mut nav.ask else { continue };
+            match a.key(&th, k, screen(here), boxed) {
+                Step::Stay => {}
+                Step::Chose => {
+                    wait.end();
+                    taps.chose();
+                }
+                Step::Next => wait.start(ms()),
+                Step::Close => {
+                    if let Some(says) = nav.leave_ask() {
+                        note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                    }
+                    // a second Enter opens no pane
+                    wait.start(ms());
+                }
+                Step::Jump => {
+                    a.hand_over();
+                    action_line = Some(format!("jump {}", a.pane));
+                    break;
+                }
+            }
+            continue;
+        }
         // the box has the keys: every letter is text
         if nav.msg.writes().is_some() {
             let w = nav.box_width(&panes, here);
@@ -5859,13 +5969,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if let Some(o) = &mut overlay {
             match o.key(&th, k.code, screen(here)) {
                 Step::Stay => {}
-                Step::Close => overlay = None,
-                Step::Jump => {
-                    if let Overlay::Ask { pane, .. } = o {
-                        action_line = Some(format!("jump {pane}"));
-                    }
-                    break;
-                }
+                _ => overlay = None,
             }
             continue;
         }
@@ -5880,8 +5984,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 continue;
             }
         }
-        // the field has the keys: every printable key is text, q and x included (D14)
-        if list && nav.field && !too_small(here) && !panes.is_empty() {
+        // the field has the keys: every printable key is text, q and x included (D14), also once the window gets too small
+        // or the last agent goes in the middle of a word. Only esc is then the card's
+        if list && nav.field && !(too_small(here) && k.code == KeyCode::Esc) {
             match find_key(k) {
                 Some(FindKey::Close) => break,
                 Some(FindKey::Help) => help = Some(0),
@@ -5922,7 +6027,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // on the page of `i` it does nothing, as it could hide the agent of the page
             (Act::Done, _) if nav.page.is_some() => {}
             (Act::Done, _) => nav.toggle_done(&panes),
-            (Act::Next, Some(_)) if list && nav.live && nav.page.is_none() => nav.msg.enter(),
+            (Act::Next, Some(p)) if list && nav.live && nav.page.is_none() && !needs(p) => nav.msg.enter(),
             (Act::Live, _) => {
                 nav.toggle_live(&panes);
                 // no screen from before it was hidden shows as live
@@ -6040,13 +6145,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 overlay = Some(Overlay::Info(Box::new(crate::info::Screen::open(&id))));
             }
-            (Act::Ask, Some(p)) => match ask_go(p) {
-                AskGo::Popup(a) => {
-                    overlay = Some(Overlay::Ask {
-                        pane: id,
-                        popup: Popup::open(a.clone(), &asker(p)),
-                    })
+            (Act::Ask | Act::Next, Some(p)) if a == Act::Ask || list && nav.live && nav.page.is_none() => match ask_go(p) {
+                AskGo::Popup => {
+                    nav.answer(p);
+                    // an Enter that is held down since before answers nothing
+                    wait.start(ms());
                 }
+                AskGo::Jump if a == Act::Next => {}
                 AskGo::Jump => {
                     action_line = Some(format!("jump {id}"));
                     break;
@@ -6066,6 +6171,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
     }
     nav.msg.leave();
+    nav.leave_ask(); // nobody reads its note any more
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one
