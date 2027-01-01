@@ -719,7 +719,24 @@ fn picker(managed: &Path) -> i32 {
             a
         })
         .collect();
-    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask, limits_of)
+    accounts_pick::run(
+        rows,
+        || crate::pick::open_screen("accounts"),
+        ask,
+        limits_of,
+        || agents_paid(names.len()),
+    )
+}
+
+/// The Claude agents that have not ended, as the board's list has them, each with the account that pays. Not
+/// read for a single one of `accounts`, which the picker shows no agents for.
+fn agents_paid(accounts: usize) -> accounts_pick::Agents {
+    if accounts < 2 {
+        return Ok(vec![]);
+    }
+    let fleet = crate::data::list_fleet(std::time::Duration::ZERO, false).map_err(|e| e.to_string())?;
+    let paid = |p: &crate::data::Pane| (p.called(), p.account.clone().filter(|a| a != crate::data::accounts::UNSEEN));
+    Ok(fleet.panes.iter().filter(|p| !p.other && !p.ended).map(paid).collect())
 }
 
 /// The columns and rows of the accounts picker's popup on a terminal of `w` columns ([`accounts_pick::wants`]). None of it when there is no
@@ -730,7 +747,8 @@ pub(crate) fn picker_wants(w: u32) -> (u32, u32) {
         let login = crate::data::accounts::login_at(&name, &dir);
         (name, login.ok().flatten().map(|l| l.email))
     };
-    accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>(), w)
+    let agents = agents_paid(found.len());
+    accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>(), &agents, w)
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
