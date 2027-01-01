@@ -409,17 +409,22 @@ impl Seen {
     }
 
     /// The parts the line has by `way`: [`Seen::parts`], then the model, its thinking level, `account` and the numbers, where a 0
-    /// is none. None where they don't fit in `w` columns. A model with nothing before it stays, cut in the middle.
+    /// is none. None where they don't fit in `w` columns. A model with nothing before it stays, cut in the middle, while any
+    /// of it fits.
     fn fitted(&self, way: Way, account: Option<&str>, w: usize, look: &Look) -> Option<Vec<Part>> {
         let mut parts = self.parts(way, look);
         let after = account.map_or(0, |a| 3 + a.width());
         let alone = parts.is_empty();
         let left = w.saturating_sub(after + if alone { 0 } else { width(&parts) + 3 });
-        match way.model {
-            Some(false) => parts.push(grey(false, self.model.clone())),
-            Some(true) if left >= NAME_W => parts.push(grey(false, look.th.g.trunc_middle(&self.model, left))),
-            _ if alone => parts.push(grey(false, look.th.g.trunc_middle(&self.model, left))),
-            _ => {}
+        let room = match way.model {
+            Some(false) => usize::MAX,
+            Some(true) if left >= NAME_W => left,
+            _ if alone => left,
+            _ => 0,
+        };
+        let model = look.th.g.trunc_middle(&self.model, room);
+        if !model.is_empty() {
+            parts.push(grey(false, model));
         }
         if way.level && !self.effort.is_empty() {
             parts.push(grey(true, self.effort.clone()));
@@ -635,6 +640,7 @@ mod tests {
         assert_eq!(line("Fable 5.2", &used(99, 100), "37", None), "⚠ context 99% · ⚠ 5h 100%\n");
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
         assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthr…ontext)\n");
+        assert_eq!(line("Fable\\n 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
         // a worker's marker takes two columns of the room
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "14", Some("M")), "M Fabl…5.2\n");
         // a plan can have one limit alone
@@ -715,6 +721,12 @@ mod tests {
             );
             shown = has;
         }
+        // a new session has the model and the account alone, and no dot before the one that is left
+        let new = read(br#"{"model":{"display_name":"Fable 5.2"}}"#, 0).unwrap();
+        let new = |w| new.line(w, &Look::shipped(login(Answer::Seen)), None);
+        assert_eq!(new(32), "Fable 5.2 · account work-billing\n");
+        assert_eq!(new(20), "account work-billing\n");
+        assert_eq!(new(19), "Fable 5.2\n");
         // the numbers go first, the servers' before the skills', and none is a 0
         let on = |cols: &str, used| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
