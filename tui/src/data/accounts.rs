@@ -106,13 +106,13 @@ const TYPED_MAX: usize = 12;
 pub(crate) fn name_refused(home: &str, name: &str) -> Option<String> {
     let entry = folder_of(home, name);
     if name == MAIN {
-        Some(format!("{MAIN} is the account of ~/.claude, choose another name"))
+        Some(format!("{MAIN} is ~/.claude, type another name"))
     } else if !crate::hook::subs::plain(name) {
-        Some("a name has letters, digits, - and _ only".into())
+        Some("only letters, digits, - and _".into())
     } else if name.len() > TYPED_MAX {
-        Some(format!("a name has at most {TYPED_MAX} letters, and this one has {}", name.len()))
+        Some(format!("at most {TYPED_MAX} letters"))
     } else if entry.symlink_metadata().is_ok() && !unused(&entry) {
-        Some(format!("{name} is taken: ~/{PREFIX}{name} is there already"))
+        Some(format!("~/{PREFIX}{name} exists already"))
     } else {
         None
     }

@@ -2476,8 +2476,16 @@ fn accounts_login(dir: &str, mark: Option<&str>, managed: &Path) -> i32 {
     }
     // login's waitid returns at a SIGHUP
     crate::panics::catch_signals(&[libc::SIGINT, libc::SIGHUP], on_login_signal);
-    // while it is held, no other Add account takes this folder for one left half made
-    let _held = crate::data::accounts::hold_made(Path::new(dir));
+    // while it is held, no other Add account takes this folder for one left half made. With none to hold,
+    // the steps say that the folder is not Add account's
+    let held = crate::data::accounts::hold_made(Path::new(dir));
+    if held.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock) {
+        let at = crate::store::shown(Path::new(dir));
+        stderr_note(&format!("another Add account window logs in to {at}, so this one does nothing"));
+        crate::out::line("Enter closes this window");
+        wait_enter();
+        return 1;
+    }
     if let Err(e) = claude_child(dir, "auth login", "the login") {
         stderr_note(&e);
     }
@@ -2583,7 +2591,7 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             return true;
         }
     };
-    let Some(n) = accounts::made_name(&home, dir) else {
+    let Some(name) = accounts::made_name(&home, dir) else {
         say(&format!("{shown} is no folder accounts add makes, so it is left as it is"));
         return true;
     };
@@ -2628,16 +2636,15 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             return true;
         }
     }
-    let name = n.to_string();
     let mut failed = false;
     let home = std::path::Path::new(&home);
     let mut who = None;
-    match accounts::login(&accounts::account_config(home, &name, d)) {
+    match accounts::login(&accounts::account_config(home, name, d)) {
         Ok(Some(l)) => {
             let email = crate::pick::clean(&l.email);
-            crate::out::line(format_args!("account {n} is logged in as {email}, its folder {shown}"));
+            crate::out::line(format_args!("account {name} is logged in as {email}, its folder {shown}"));
             who = Some(email.clone());
-            match same_login(home, &name, &l) {
+            match same_login(home, name, &l) {
                 Ok(others) => {
                     for OtherLogin { name: m, same } in others {
                         match same {
@@ -2659,11 +2666,11 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             }
         }
         Ok(None) => crate::out::line(format_args!(
-            "account {n} is logged in with no account email (an API key or token login), its folder {shown}"
+            "account {name} is logged in with no account email (an API key or token login), its folder {shown}"
         )),
         Err(why) => {
             say(&format!(
-                "account {n} is logged in, but its config could not be read: {why}, its folder {shown}"
+                "account {name} is logged in, but its config could not be read: {why}, its folder {shown}"
             ));
             failed = true;
         }
@@ -2675,7 +2682,7 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             failed = true;
         }
     }
-    let trust = trust_from_main(&name, d);
+    let trust = trust_from_main(name, d);
     if let Some(seen) = &trust.seen {
         crate::out::line(seen);
     }
@@ -2687,8 +2694,8 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
         }
     }
     // after the trust's copy, as this claude writes the same .claude.json
-    limits(&name, d);
-    setup_token(&name, dir, who.as_deref());
+    limits(name, d);
+    setup_token(name, dir, who.as_deref());
     failed
 }
 

@@ -12,8 +12,7 @@ folders in your home, with nothing to set (#1814):
 - Each `~/.claude-<name>` folder is `<name>`: `~/.claude-2` is `2`. The name is letters, digits,
   `-` and `_`, and not `main`. A link to a folder listed already is left out.
 - Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when its
-  name is one Add account gives, `~/.claude-2` to `~/.claude-999` with no leading zero, and it is
-  a folder, not a link (#2714). Use is a login in its `.claude.json` or a `projects` folder,
+  Add account made it, which it marks with an empty file in the folder, `.cockpit-made` (#2714). Use is a login in its `.claude.json` or a `projects` folder,
   which a session on any login leaves. So a folder another tool made under that name, holding
   only its own settings, is none. One used is an account whether or not it is still logged in:
   the picker asks its claude and marks one that is not (#1846). The pool is read only when a
@@ -150,7 +149,13 @@ too. With no account at all, the key shows why. With no state folder, when neith
 `XDG_STATE_HOME` nor `HOME` is an absolute path, it says so and opens no picker. The key is bound
 with one account or none too.
 
-Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
+Add account, the picker's `a`, asks for the new account's name under the list. Enter makes
+`~/.claude-<name>` with it at once, and Enter with no name makes the next free `~/.claude-<N>`, from
+2 up. A name has letters, digits, `-` and `_`, and at most 12 of them. One that breaks this, `main`,
+or one whose folder is there already is refused with the reason, and what you typed stays. `esc`
+goes back to the list. An account whose folder you named yourself may have a longer name. The folder
+gets an empty file, `.cockpit-made`, which only you can read. It says that Add account made the
+folder, and a folder without it is an account all the same once it is used. Then Add account opens
 a window beside this one that runs `claude auth login` under it, with your own Anthropic
 configuration folder, since a sign-in to a Console account without an API key is kept there as a
 profile (#2612). If tmux refuses that window, the folder goes again. If tmux does not answer in
