@@ -252,7 +252,7 @@ fn a_restart_bills_the_pane_to_the_account_it_billed_before() {
     };
     let pane = claude_pane(&r, ID);
     let was = r.pid(&pane);
-    std::fs::create_dir_all(r.dir.join(".claude-3")).unwrap();
+    std::fs::create_dir_all(r.dir.join(".claude-3/projects")).unwrap();
     let cfg = r.dir.join("cfg");
     let tokens = cfg.join("tmux-cockpit/tokens");
     let file = tokens.join("3");
