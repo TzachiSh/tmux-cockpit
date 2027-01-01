@@ -1092,7 +1092,7 @@ fn accounts_switch(
             let why = match &start {
                 Start::New(_) => why,
                 Start::Resume(r) => {
-                    r.shown(pane, &p.claude)
+                    r.shown(p)
                         .map_err(|no| Unswitched::Unsure(no.because(|why| format!("restarted under {next}, but {why}"))))?;
                     format!("{why}; it {}", r.did())
                 }
@@ -1203,14 +1203,23 @@ pub(crate) fn gated_launch(
         })?;
     }
     // the call opens with an if-shell, and what tmux may still make of it is the restart
-    let said = launch(&args).map_err(|e| {
+    let said = launch(&args);
+    let left = gate && said.as_ref().is_ok_and(|s| s.trim_end() == crate::data::LEFT);
+    // the restart ended the old state, and the bar's sums follow in a call of their own. One that tmux
+    // did not answer in time may still land
+    if !left && !matches!(said, Err(crate::data::WriteError::Refused(_))) {
+        if let Err(why) = crate::panestate::recount(pane) {
+            crate::data::log(&format!("the sums after the restart of {pane}: {why}"));
+        }
+    }
+    said.map_err(|e| {
         let e = match e {
             crate::data::WriteError::Late(_) => crate::data::WriteError::Late(format!("the restart of {pane}")),
             e => e,
         };
         Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane}{under}")))
     })?;
-    if gate && said.trim_end() == crate::data::LEFT {
+    if left {
         let mark = draft_read(pane);
         return Err(match by {
             Asker::Auto => Unswitched::Left(refused(draft_left(mark.as_deref())), spent_claude(mark.as_deref())),
