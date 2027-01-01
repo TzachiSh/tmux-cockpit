@@ -4988,7 +4988,7 @@ aswn="$aswd/ren"; aswo="$aswn/.claude-2"; aswk="$aswn/state/tmux-cockpit"
 (umask 077; mkdir -p "$aswo/plugins" "$aswo/projects" "$aswk/accounts" "$aswk/layouts" "$aswn/conf/tmux-cockpit/tokens"; echo t > "$aswn/conf/tmux-cockpit/tokens/2"
     echo r > "$aswk/accounts/2"; echo "{\"p\":\"$aswo/x\"}" | tee "$aswo/plugins/known_marketplaces.json" > "$aswk/layouts/1795950000000-manual.json"
     echo "$aswo" > "$aswo/projects/talk.jsonl"; echo '{"schema":1,"set":{"@cockpit_pool":"main 2"}}' > "$aswn/conf/tmux-cockpit/settings.json")
-cp "$(command -v sleep)" "$aswn/claude"
+cp "$(command -v bash)" "$aswn/claude"   # Ubuntu 26.04's sleep is one program with others, and runs under no other name
 printf '%s\n' '#!/bin/sh' "[ ! -d '$aswn/.claude-work' ] || [ ! -e '$aswn/cut' ] || { rm '$aswn/cut'; kill -9 \$PPID; exit; }" "exec $(tq "$TMUX_REAL") \"\$@\"" > "$aswn/tmux"
 chmod +x "$aswn/tmux"
 "$TMUX_REAL" -L "$ASW" set -g @cockpit_pool 'main 2' \; set-environment -g CLAUDE_CONFIG_DIR "$aswo" \; \
@@ -5001,8 +5001,8 @@ asw_ren() {                   # <verb and names>: that verb of accounts, and whe
         "$TMUX_REAL" -L "$ASW" show -gv @cockpit_pool \; show-environment -g CLAUDE_CONFIG_DIR; ls "$aswk" | grep rename.json)
 }
 asw_ren settle; aswwas=$aswat
-CLAUDE_CONFIG_DIR="$aswo" "$aswn/claude" 300 & aswi=$!
-until_out "*claude*300*" sh -c "tr '\\0' ' ' < /proc/$aswi/cmdline"
+CLAUDE_CONFIG_DIR="$aswo" "$aswn/claude" -c 'while :; do sleep 1; done' & aswi=$!
+until_out "*claude*while*" sh -c "tr '\\0' ' ' < /proc/$aswi/cmdline"
 asw_ren rename 2 work; kill "$aswi"; wait "$aswi" 2>/dev/null
 case $asw_out in *"account 2 is in use: a Claude outside tmux, pid $aswi"*) aswsee=named ;; *) aswsee="[$asw_out]" ;; esac
 [ "$aswat" = "$aswwas" ] && aswsee="$aswsee same" || aswsee="$aswsee changed"

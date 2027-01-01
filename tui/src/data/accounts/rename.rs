@@ -70,7 +70,17 @@ fn shift(from: &Path, to: &Path) -> Result<(), String> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| format!("{} holds a zero byte", p.display()));
     let (a, b) = (c(from)?, c(to)?);
     // SAFETY: two strings that end in a zero byte and outlive the call.
-    let r = unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) };
+    // The call by its number, as musl has no function for it.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            a.as_ptr(),
+            libc::AT_FDCWD,
+            b.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
     if r != 0 {
         return Err(said(from, std::io::Error::last_os_error()));
     }
