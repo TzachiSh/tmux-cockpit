@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use std::path::Path;
 
 pub mod accounts_pick;
+mod accounts_rename;
 pub mod accounts_token;
 
 /// The glyph pair: status glyph + review mark, the two leading columns.
@@ -365,6 +366,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["auto-all", name] => return auto_all_main(name, &managed),
         ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane, None),
         ["add", pane, name] if crate::board::is_pane_id(pane) => accounts_add(pane, Some(*name)),
+        ["rename", old, new] => accounts_rename::rename(old, new).map(|says| says.iter().for_each(crate::out::line)),
+        ["settle"] => accounts_rename::settle().map(|said| said.iter().for_each(crate::out::line)),
         ["login", dir] => return accounts_login(dir, None, &managed),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
@@ -383,7 +386,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N [<name>] | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N [<name>] | rename <name> <new name> | settle | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
             );
             return 2;
         }
@@ -639,18 +642,32 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// running when the picker exits dies with it ([`bounded`](crate::panel::capture::bounded)'s
 /// parent-death signal).
 fn picker(managed: &Path) -> i32 {
+    let mut told = accounts_rename::settle()
+        .unwrap_or_else(Some)
+        .map(|s| accounts_rename::sentences(&s));
+    let mut told = told.take().map(|says| (String::new(), says));
+    loop {
+        match picked(managed, told.take()) {
+            accounts_pick::Ended::Exit(rc) => return rc,
+            accounts_pick::Ended::Renamed(name, says) => told = Some((name, says)),
+        }
+    }
+}
+
+/// One screen of the [`picker`], with what it has to tell.
+fn picked(managed: &Path, told: Option<(String, Vec<String>)>) -> accounts_pick::Ended {
     use crate::data::accounts;
     let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f)));
     let (root, found) = match found {
         Ok(f) => f,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
-            return 2;
+            return accounts_pick::Ended::Exit(2);
         }
     };
     if let Err(why) = crate::store::present_dir(&root.join(crate::data::accounts::DIR), crate::store::euid()) {
         crate::out::err_line(format_args!("cockpit-tui: accounts: {why}"));
-        return 2;
+        return accounts_pick::Ended::Exit(2);
     }
     accounts::log_pool_unread(&found);
     let claude = crate::panel::request::claude_path();
@@ -679,6 +696,10 @@ fn picker(managed: &Path) -> i32 {
             std::thread::spawn(move || {
                 let go = || !ended.load(std::sync::atomic::Ordering::SeqCst);
                 let said = set.clone().and_then(|set| {
+                    // another window renamed the account since: a claude would make the old folder again
+                    if set.as_ref().is_some_and(|d| !d.is_dir()) {
+                        return Err("its folder is gone".into());
+                    }
                     let status = accounts::auth_status(set.as_deref(), &claude, &none?);
                     accounts::auth_said(status, accounts::PICK_WAIT, go)
                 });
@@ -724,6 +745,7 @@ fn picker(managed: &Path) -> i32 {
     let new = accounts_pick::New {
         next: accounts::next_number(&home),
         refused: &|name| accounts::name_refused(&home, name),
+        rename: &accounts_rename::picked,
     };
     accounts_pick::run(
         rows,
@@ -732,6 +754,7 @@ fn picker(managed: &Path) -> i32 {
         limits_of,
         || picker_agents(&found.accounts),
         &new,
+        told,
     )
 }
 
@@ -1069,7 +1092,7 @@ fn accounts_switch(
             let why = match &start {
                 Start::New(_) => why,
                 Start::Resume(r) => {
-                    r.shown(pane, &p.claude)
+                    r.shown(p)
                         .map_err(|no| Unswitched::Unsure(no.because(|why| format!("restarted under {next}, but {why}"))))?;
                     format!("{why}; it {}", r.did())
                 }
@@ -1180,14 +1203,23 @@ pub(crate) fn gated_launch(
         })?;
     }
     // the call opens with an if-shell, and what tmux may still make of it is the restart
-    let said = launch(&args).map_err(|e| {
+    let said = launch(&args);
+    let left = gate && said.as_ref().is_ok_and(|s| s.trim_end() == crate::data::LEFT);
+    // the restart ended the old state, and the bar's sums follow in a call of their own. One that tmux
+    // did not answer in time may still land
+    if !left && !matches!(said, Err(crate::data::WriteError::Refused(_))) {
+        if let Err(why) = crate::panestate::recount(pane) {
+            crate::data::log(&format!("the sums after the restart of {pane}: {why}"));
+        }
+    }
+    said.map_err(|e| {
         let e = match e {
             crate::data::WriteError::Late(_) => crate::data::WriteError::Late(format!("the restart of {pane}")),
             e => e,
         };
         Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane}{under}")))
     })?;
-    if gate && said.trim_end() == crate::data::LEFT {
+    if left {
         let mark = draft_read(pane);
         return Err(match by {
             Asker::Auto => Unswitched::Left(refused(draft_left(mark.as_deref())), spent_claude(mark.as_deref())),
@@ -1835,6 +1867,10 @@ enum Way {
 /// refuse it, by the one rule on its metadata that the mod asks too ([`kept`](accounts_token::kept),
 /// #2334). No token is read. Err when no config folder names the path.
 fn token_of(next: &str) -> Result<(String, Option<String>), String> {
+    use crate::data::accounts;
+    if let Some(why) = accounts::renamed(&accounts::folder_of(&accounts::home()?, next)) {
+        return Err(why);
+    }
     let file = accounts_token::path_for(next)?;
     let why = accounts_token::kept(&file)
         .err()

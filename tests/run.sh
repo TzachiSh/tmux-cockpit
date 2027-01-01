@@ -1111,18 +1111,26 @@ mileft() {                    # <pane> <age>: a turn of it ends with a shell lef
     mih "$1" session '{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
     "$TMUX_REAL" -L "$MI" set -p -t "$1" @cockpit_behind "shell $(($(date +%s) - $2)) b1 "
     mih "$1" sub-reconcile '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","description":"server"}]}'; }
-mitab() { "$TMUX_REAL" -L "$MO" capture-pane -p -t o | tail -1 | grep -o '[●◕◑◔○]' | tr -d '\n'; }
+mitab() { "$TMUX_REAL" -L "$MO" capture-pane -p -t o | tail -1 | grep -o '[●◑○]' | tr -d '\n'; }
+midrawn() {                   # <word>: the circle in the first draw that has this new name of the window
+    "$TMUX_REAL" -L "$MI" rename-window -t "${MIP[min]}" "left-$1"
+    until_cap "$MO" o "*left-$1*"
+    migot+=$(mitab); }
 for min in 1 2; do
     [ "$min" = 1 ] || { MIP[2]=$("$TMUX_REAL" -L "$MI" split-window -d -P -F '#{pane_id}' -t "${MIP[1]}" 'exec -a claude sleep 300')
         mileft "${MIP[1]}" 5; }
     until_out claude "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[min]}" '#{pane_current_command}' >/dev/null
     migot=''
-    for mistep in 0:● 10740:● 10805:◑ 17940:◑ 18005:○; do
-        mileft "${MIP[min]}" "${mistep%%:*}"
-        until_out "${mistep#*:}" mitab >/dev/null
-        migot+=$(mitab)
+    for mistep in 0 10740 10805 17940 18005; do
+        mileft "${MIP[min]}" "$mistep"
+        midrawn "$mistep"
     done
-    is "a tab's circle is half after 3 hours and empty after 5, agents in the window: $min" '●●◑◑○' "$migot"
+    # its subagent ends, so nothing with a start is left: the circle counts from the end of the turn
+    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_behind "agent $(date +%s) a1 " \; \
+        set -p -t "${MIP[min]}" @cockpit_turn "1 $(($(date +%s) - 18005))"
+    mih "${MIP[min]}" sub-stop '{"hook_event_name":"SubagentStop","agent_id":"a1","agent_type":"x"}'
+    midrawn none
+    is "a tab's circle is half after 3 hours and empty after 5, agents in the window: $min" '●●◑◑○○' "$migot"
 done
 # The first of the two asks, and then moves into a window that stays as its own does.
 TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1
@@ -1132,7 +1140,7 @@ miasked=$(mimove asked); "$TMUX_REAL" -L "$MI" join-pane -d -s "${MIP[1]}" -t 't
 until_out $'moved,behind\nneeds-input' mimove moved >/dev/null
 is "an agent that waits for you takes its sign along into another window" \
     $'asked,needs-input\n/moved,behind\nneeds-input' "$miasked"$'\n'"/$(mimove moved)"
-"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft mitab mimove
+"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft mitab midrawn mimove
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
@@ -4992,6 +5000,61 @@ asw_line 4 2; asw_line 5 2   # the limits count from the new claude's next answe
 until_file "$aswd/log" '*moved from 3 to main*'
 is "the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode" \
     "|shown new|shown old|shown|shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
+# A rename moves the account's folder and each place that names it. It changes nothing while a claude runs on the folder, in
+# tmux or not, and one that is killed between two steps is put back by the next start of cockpit.
+aswn="$aswd/ren"; aswo="$aswn/.claude-2"; aswk="$aswn/state/tmux-cockpit"
+(umask 077; mkdir -p "$aswo/plugins" "$aswo/projects" "$aswk/accounts" "$aswk/layouts" "$aswn/conf/tmux-cockpit/tokens"; echo t > "$aswn/conf/tmux-cockpit/tokens/2"
+    echo r > "$aswk/accounts/2"; echo "{\"p\":\"$aswo/x\"}" > "$aswo/plugins/known_marketplaces.json"
+    echo "{\"t\":\"asw-secret\",\"c\":\"sh $aswo/x ~/.claude-2/y ${aswo}0\"}" | tee "$aswo/.claude.json" "$aswo/settings.json" > "$aswk/layouts/1795950000000-manual.json"
+    echo "$aswo" > "$aswo/projects/talk.jsonl"; echo '{"schema":1,"set":{"@cockpit_pool":"main 2"}}' > "$aswn/conf/tmux-cockpit/settings.json")
+cp "$(command -v bash)" "$aswn/claude"   # Ubuntu 26.04's sleep is one program with others, and runs under no other name
+printf '%s\n' '#!/bin/sh' "[ ! -d '$aswn/.claude-work' ] || [ ! -e '$aswn/cut' ] || { rm '$aswn/cut'; kill -9 \$PPID; exit; }" \
+    "[ -d '$aswn/.claude-work' ] && [ -e '$aswn/mute' ] && { echo 'error connecting' >&2; exit 1; }" "exec $(tq "$TMUX_REAL") \"\$@\"" > "$aswn/tmux"
+chmod +x "$aswn/tmux"
+"$TMUX_REAL" -L "$ASW" set -g @cockpit_pool 'main 2' \; set-environment -g CLAUDE_CONFIG_DIR "$aswo" \; \
+    set-environment -g XDG_CONFIG_HOME "$aswn/conf" >/dev/null 2>&1
+asw_ren() {                   # <verb and names>: that verb of accounts, and where all of it is then
+    asw_out=$(env -u TMUX_PANE HOME="$aswn" XDG_STATE_HOME="$aswn/state" XDG_CONFIG_HOME="$aswn/conf" COCKPIT_TMUX="$aswn/tmux" \
+        TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts "$@" 2>&1)
+    aswat=$(cd "$aswn" && echo .claude-* state/tmux-cockpit/accounts/? state/tmux-cockpit/accounts/wor? conf/tmux-cockpit/tokens/*
+        cat .claude-*/plugins/known_marketplaces.json .claude-*/.claude.json .claude-*/settings.json state/tmux-cockpit/layouts/1795950000000-manual.json conf/tmux-cockpit/settings.json .claude-*/projects/talk.jsonl
+        "$TMUX_REAL" -L "$ASW" show -gv @cockpit_pool \; show-environment -g CLAUDE_CONFIG_DIR; ls "$aswk" | grep rename.json)
+}
+asw_ren settle; aswwas=$aswat
+CLAUDE_CONFIG_DIR="$aswo" "$aswn/claude" -c 'while :; do sleep 1; done' & aswi=$!
+until_out "*claude*while*" sh -c "tr '\\0' ' ' < /proc/$aswi/cmdline"
+asw_ren rename 2 work; kill "$aswi" 2>/dev/null || asw_out="the stand-in for claude was not running"; wait "$aswi" 2>/dev/null
+case $asw_out in *"account 2 is in use: a Claude outside tmux, pid $aswi"*) aswsee=named ;; *) aswsee="[$asw_out]" ;; esac
+[ "$aswat" = "$aswwas" ] && aswsee="$aswsee same" || aswsee="$aswsee changed"
+: > "$aswn/cut"; asw_ren rename 2 work; [ -d "$aswn/.claude-work" ] && [ -e "$aswk/rename.json" ] && aswsee="$aswsee|cut" || aswsee="$aswsee|not cut"
+grep -q asw-secret "$aswk/rename.json" && aswsee="$aswsee, a secret in the note"
+asw_ren settle; [ "$aswat" = "$aswwas" ] && aswsee="$aswsee back" || aswsee="$aswsee [$aswat]"
+# a tmux that stops answering on the way, and a folder that is not the one in the note: nobody can tell, so the note stays
+: > "$aswn/mute"; asw_ren rename 2 work; rm "$aswn/mute"
+case $asw_out in *"2 to work isn't finished: tmux: "*) aswsee="$aswsee|mute" ;; *) aswsee="$aswsee|[$asw_out]" ;; esac
+sed -i 's/"id":/&1/' "$aswk/rename.json"; aswi=$aswat; asw_ren settle
+case $asw_out in *"can't tell if ~/.claude-work is the account's folder"*) aswsee="$aswsee stays" ;; *) aswsee="$aswsee [$asw_out]" ;; esac
+[ "$aswat" = "$aswi" ] || aswsee="$aswsee [$aswat]"
+sed -i 's/"id":1/"id":/' "$aswk/rename.json"; asw_ren settle; [ "$aswat" = "$aswwas" ] && aswsee="$aswsee back" || aswsee="$aswsee [$aswat]"
+# another folder with the old name by then: it can't go back, so it is finished, and that folder stays
+: > "$aswn/cut"; asw_ren rename 2 work; mkdir "$aswo"; asw_ren settle
+case $asw_out in *"account 2 is now account work, with its login"*"is there again"*) aswsee="$aswsee|forward" ;; *) aswsee="$aswsee|[$asw_out]" ;; esac
+rmdir "$aswo" && asw_ren rename work 2; [ "$aswat" = "$aswwas" ] || aswsee="$aswsee [$aswat]"
+asw_ren rename 2 work
+is "an account is renamed with all that names it, never while a claude runs on it, and one that was cut off is put back" \
+    "named same|cut back|mute stays back|forward|account 2 is now account work.
+.claude-work state/tmux-cockpit/accounts/? state/tmux-cockpit/accounts/work conf/tmux-cockpit/tokens/work
+{\"p\":\"$aswn/.claude-work/x\"}
+{\"t\":\"asw-secret\",\"c\":\"sh $aswn/.claude-work/x ~/.claude-work/y ${aswo}0\"}
+{\"t\":\"asw-secret\",\"c\":\"sh $aswn/.claude-work/x ~/.claude-work/y ${aswo}0\"}
+{\"t\":\"asw-secret\",\"c\":\"sh $aswn/.claude-work/x ~/.claude-work/y ${aswo}0\"}
+{\"schema\":1,\"set\":{\"@cockpit_pool\":\"main work\"}}
+$aswo
+main work
+CLAUDE_CONFIG_DIR=$aswn/.claude-work" \
+    "$aswsee|$asw_out
+$aswat"
+"$TMUX_REAL" -L "$ASW" set-environment -gu CLAUDE_CONFIG_DIR \; set-environment -gu XDG_CONFIG_HOME >/dev/null 2>&1
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line asw_pick asw_aged asw_share
 fi
@@ -6543,22 +6606,22 @@ ow_got2="$(ow_wait 0) $(ow_msg 0 back)"; ow_msg 0 heard "$(grep -o '[0-9a-f]\{32
 # sweep. Until it starts its hooks have said nothing, as those of a claude that has none: the old claude's state is gone by then
 ow_sweep() { TMUX=$ow_sock HOME="$OWD" XDG_STATE_HOME="$OWD/state" "$DIR/scripts/agent-state" sweep >/dev/null 2>&1; }
 printf '%s\n' '#!/bin/sh' 'sleep 1.5' "[ -e '$OWD/good' ] && exec '$OWD/claude'" 'exit 1' > "$OWD/slow"; chmod +x "$OWD/slow"
-ow_restart() {                # <the new claude> -> the pane's state once the new one runs, the restart's exit, and what waits for 0 after a sweep
+ow_restart() {                # <the new claude> -> the pane's state once the new one runs, the restart's exit, its window's state, and what waits for 0 after a sweep
     TMUX=$ow_sock HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_CLAUDE="$1" "$COCKPIT_TUI_BIN" resume restart %4 --yes > "$OWD/restart" 2>&1 &
     ow_i=$!; until_out 1 "$TMUX_REAL" -L "$OWN" display-message -p -t %4 '#{==:#{@cockpit_restarted},#{pane_pid}}' >/dev/null
     "$TMUX_REAL" -L "$OWN" display-message -p -t %4 '[#{@panestate}]' | tr '\n' ' '
     [ "$1" = false ] || ow_sweep; [ ! -e "$OWD/good" ] || ow_say 4 note >/dev/null
-    wait "$ow_i"; printf '%s ' "$?"; ow_sweep; printf '%s' "$(ow_wait 0)"
+    wait "$ow_i"; printf '%s %s ' "$?" "$("$TMUX_REAL" -L "$OWN" display-message -p -t %4 '[#{@cockpit_win_state}]')"; ow_sweep; printf '%s' "$(ow_wait 0)"
 }
 ow_up 4 w; ow_send 0 Painter >/dev/null; ow_n="$OWD/.claude/projects/$(printf '%s' "$OWD/shop" | sed 's/[^A-Za-z0-9-]/-/g')"
 mkdir -p "$ow_n"; : > "$ow_n/0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b64.jsonl"
 : > "$OWD/good"; ow_got2="$ow_got2|$(ow_restart "$OWD/slow")"; rm "$OWD/good"
 ow_got2="$ow_got2|$(ow_restart false) $(ow_msg 0 back)"; ow_msg 0 heard "$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | tr '\n' ' ')" >/dev/null
 "$TMUX_REAL" -L "$OWN" respawn-pane -k -t %4 "exec $OWD/claude"; ow_up 4 w; ow_say 4 ask >/dev/null; ow_say 4 stop >/dev/null; ow_send 0 Painter >/dev/null
-ow_got2="$ow_got2|$("$TMUX_REAL" -L "$OWN" display-message -p -t %4 '#{@panestate}')"; ow_got2="$ow_got2|$(ow_restart "$OWD/slow") $(ow_msg 0 back)"
+ow_got2="$ow_got2|$("$TMUX_REAL" -L "$OWN" display-message -p -t %4 '#{@panestate} #{@cockpit_win_state}')"; ow_got2="$ow_got2|$(ow_restart "$OWD/slow") $(ow_msg 0 back)"
 ow_tell() { printf '{"notices":["ID"],"text":"Cockpit, not the user: %s was closed with %s of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}' "$1" "$2"; }
 is "message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board" \
-   "1 $(ow_tell shop/Tailor 2)|[] 0 |[] 3 1 $(ow_tell shop/Painter 3)|done|[] 3 1 $(ow_tell w/Painter 4)" "$ow_got2"
+   "1 $(ow_tell shop/Tailor 2)|[] 0 [idle] |[] 3 [] 1 $(ow_tell shop/Painter 3)|done done|[] 3 [] 1 $(ow_tell w/Painter 4)" "$ow_got2"
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \
