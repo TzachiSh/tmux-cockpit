@@ -186,11 +186,11 @@ fn server() -> Result<Server, String> {
 }
 
 /// The name of pane `id` across tmux servers and their restarts (#3357, #3428):
-/// [`crate::hook::review::key`] on the server this process talks to, then `-` and that server's
-/// mark. A pane id starts again at `%0` with each server, so a later server on the same socket
+/// [`crate::hook::review::socket_pane`] on the server this process talks to, then `-` and that
+/// server's mark, which starts with the pid as [`crate::hook::review::key`] has it. A pane id starts again at `%0` with each server, so a later server on the same socket
 /// gets another name.
 fn pane_key(s: &Server, id: &str) -> String {
-    format!("{}-{}", crate::hook::review::key(&s.socket, id), s.mark)
+    format!("{}-{}", crate::hook::review::socket_pane(&s.socket, id), s.mark)
 }
 
 /// `review/` in [`crate::store::state_root`] (#1588). None with no state folder, where tmux-review keeps none.
@@ -204,7 +204,7 @@ fn review_root() -> Option<PathBuf> {
 /// #3428 is read where it is ([`before_mark`]).
 fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf, String> {
     let (s, sum) = (server()?, cksum(root.as_bytes()));
-    let old = review.join(format!("{}-{sum}", crate::hook::review::key(&s.socket, id)));
+    let old = review.join(format!("{}-{sum}", crate::hook::review::socket_pane(&s.socket, id)));
     Ok(match before_mark(&old, s.start) {
         true => old,
         false => review.join(format!("{}-{sum}", pane_key(&s, id))),
