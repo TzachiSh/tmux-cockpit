@@ -83,6 +83,10 @@ fn margin(at: Rect) -> u16 {
 /// The rows of the screen that a box under it leaves.
 const SCREEN: u16 = 3;
 
+/// The least rows over the list in which a person writes: the agent and an empty row, [`SCREEN`], the box at its highest and
+/// the line over the list.
+const WRITES: u16 = 2 + SCREEN + 6 + 1;
+
 /// The row the agent has in `at`, the text of its screen under it, and under that the box, which asks for `rows`. A box
 /// that nobody writes in goes where it leaves no room for the screen.
 fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
@@ -94,7 +98,7 @@ fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
         room => rows.min(room.max(4)).min(under),
     };
     // an empty row over the box, where the screen has rows to give
-    let air = u16::from(rows > 0 && under - rows >= GAP_FROM);
+    let air = u16::from(rows > 0 && under - rows > 2 * SCREEN);
     let text = Rect {
         y: at.y + over,
         height: under - rows - air,
@@ -218,7 +222,7 @@ impl Nav {
     /// on a board that is low as it has few agents.
     pub(super) fn covers(&self, ps: &[Pane], area: Rect) -> bool {
         let area = screen(area);
-        let few = self.low(area.height) || self.head(ps, area).1 < ROWS;
+        let few = self.low(area.height) || self.head(ps, area).1 < WRITES;
         self.live && self.msg.writes().is_some() && few && split(area, true).1.is_none()
     }
 
