@@ -2,7 +2,8 @@
 //! (ratatui#2721), and its cursor show writes its own failure, so ratatui-core's `Terminal` drop
 //! never prints one (#2176). Once a newer crate ships, `draw` goes back to forwarding, and the
 //! backend, `init` and `restore` stay. See docs/contributing/tui-code.md, "The VS16 backend
-//! shim". [`secret_line`] reads a secret from a terminal with echo off (#1817).
+//! shim". [`secret_line`] reads a secret from a terminal with echo off (#1817), and [`shown_line`] an
+//! answer that is drawn as it is typed.
 use crossterm::cursor::Show;
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, MouseEventKind};
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
@@ -413,7 +414,32 @@ pub fn secret_line(fd: libc::c_int, cap: usize) -> Result<Vec<u8>, String> {
     }
 }
 
-/// [`secret_line`]'s Err for a Ctrl-C, for a caller whose SIGINT handler keeps the process alive.
+/// One line from the terminal on `fd`, drawn as it is typed: the terminal's settings stay as they are,
+/// so its own Backspace works, and a Ctrl-D after some letters ends nothing. It keeps `cap` + 1 bytes of a longer line and drops the rest, and gives the
+/// Errs of [`secret_line`]. Ctrl-C is a SIGINT here. Its handler, the caller's, makes `stopped` true, and
+/// the read ends with [`INTERRUPTED`], as it does when `stopped` is true already.
+pub fn shown_line(fd: libc::c_int, cap: usize, stopped: impl Fn() -> bool) -> Result<Vec<u8>, String> {
+    let next = || match byte(fd) {
+        _ if stopped() => Ok(Some(CTRL_C)),
+        got => got,
+    };
+    let line = if stopped() { None } else { line_of(cap, next)? };
+    line.ok_or_else(|| INTERRUPTED.to_string())
+}
+
+/// The next byte of `fd`, none at end of file.
+fn byte(fd: libc::c_int) -> io::Result<Option<u8>> {
+    let mut b = 0u8;
+    // SAFETY: read writes at most one byte into `b`.
+    match unsafe { libc::read(fd, (&raw mut b).cast(), 1) } {
+        1 => Ok(Some(b)),
+        0 => Ok(None),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// The Err for a Ctrl-C of [`secret_line`], for a caller whose SIGINT handler keeps the process alive, and
+/// of [`shown_line`].
 pub const INTERRUPTED: &str = "interrupted";
 
 /// The settings of the terminal on `fd` as they were, put back when this goes.
@@ -453,25 +479,20 @@ fn unechoed(fd: libc::c_int, cap: usize) -> Result<Option<Vec<u8>>, String> {
     if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) } != 0 {
         return Err(format!("cannot turn echo off: {}", io::Error::last_os_error()));
     }
-    line_of(cap, || {
-        let mut b = 0u8;
-        // SAFETY: read writes at most one byte into `b`.
-        match unsafe { libc::read(fd, (&raw mut b).cast(), 1) } {
-            1 => Ok(Some(b)),
-            0 => Ok(None),
-            _ => Err(io::Error::last_os_error()),
-        }
-    })
+    line_of(cap, || byte(fd))
 }
 
-/// [`line_of`]'s Err for a terminal that closed mid-line (#2553). With ICANON off a read gives end
-/// of file only on a terminal that hung up, and a closed window can give it before the process sees
-/// its SIGHUP, so the bytes before it are no line the user ended.
-const CLOSED: &str = "the terminal closed before Enter";
+/// The byte of a Ctrl-C.
+const CTRL_C: u8 = 0x03;
 
-/// The line [`unechoed`] reads, one byte from each call of `next`: `Some` byte, `None` at end of
-/// file, or the read's error. An interrupted read is read again. Enter ends the line, and so do
-/// Ctrl-D and end of file on an empty one; end of file after bytes is [`CLOSED`]. Ctrl-C is `None`.
+/// [`line_of`]'s Err for an input that ends mid-line (#2553), whose bytes are no line the user ended. The
+/// terminal hung up, which a closed window can show before the process sees its SIGHUP. In [`shown_line`]
+/// it may also be a second Ctrl-D: the first one only hands over what was typed.
+const CUT: &str = "the input ended before Enter";
+
+/// The line [`unechoed`] or [`shown_line`] reads, one byte from each call of `next`: `Some` byte,
+/// `None` at end of file, or the read's error. An interrupted read is read again. Enter ends the line, and so do
+/// Ctrl-D and end of file on an empty one; end of file after bytes is [`CUT`]. Ctrl-C is `None`.
 /// Backspace drops the last byte, and past `cap` + 1 bytes the rest of the line is read and dropped.
 /// Err holds no byte read.
 fn line_of(cap: usize, mut next: impl FnMut() -> io::Result<Option<u8>>) -> Result<Option<Vec<u8>>, String> {
@@ -480,13 +501,13 @@ fn line_of(cap: usize, mut next: impl FnMut() -> io::Result<Option<u8>>) -> Resu
         let b = match next() {
             Ok(Some(b)) => b,
             Ok(None) if line.is_empty() => break,
-            Ok(None) => return Err(CLOSED.to_string()),
+            Ok(None) => return Err(CUT.to_string()),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("cannot read the input: {e}")),
         };
         match b {
             b'\n' | b'\r' => break,
-            0x03 => return Ok(None),
+            CTRL_C => return Ok(None),
             0x04 if line.is_empty() => break,
             0x7f | 0x08 => {
                 line.pop();
