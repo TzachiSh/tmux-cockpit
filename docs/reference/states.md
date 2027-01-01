@@ -286,7 +286,7 @@ its limits come with the first answer after it. A payload with no such time neve
 `tui.log` says so once for each claude.
 
 It also writes the session's name to `@cockpit_title`, the title the
-status line and the pane border show for a pane with no description (#2091, #3064), and the board's rows and tiles for one with no name either. The name is the payload's
+status line and the pane border show for a pane with no description (#2091, #3064), the board's rows for one with no description, and its tiles for one with no name either. The name is the payload's
 `session_name`, which the status line page gives as "Session name. Uses the custom name set
 with the `--name` flag or `/rename` when one exists, otherwise the AI-generated session
 title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
