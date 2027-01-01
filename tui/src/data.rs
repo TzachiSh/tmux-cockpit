@@ -3543,15 +3543,26 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
     listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
+/// Whether an answer came on the login a pane's payload has limits of ([`RL_FROM`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// None since the bill last changed.
+    None,
+    /// One that a status line before this one has shown: this one only draws it again.
+    Seen,
+    /// One that this status line is the first to show.
+    New,
+}
+
 /// #3238: who pays for the claude whose status line runs, and so whose limits its payload has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Payer {
     /// Nobody knows: the pane's record was not read whole, or its bill names no account.
     Unknown,
     /// The account the claude is logged in to. It has a `name` with two accounts or more, once the
-    /// hooks recorded this claude's folder. The payload's limits are its own once `answered`, by an
-    /// answer since the bill last changed ([`RL_FROM`], #3254).
-    Login { name: Option<String>, answered: bool },
+    /// hooks recorded this claude's folder. The payload's limits are its own by an answer since the bill
+    /// last changed ([`RL_FROM`], #3254).
+    Login { name: Option<String>, answer: Answer },
     /// The account the account mod bills (#1817). No run has shown whose limits the payload has then.
     Billed(String),
 }
@@ -3576,11 +3587,11 @@ impl Payer {
     /// A resume after a crash has the same id, so a record whose claude has ended is not its own either.
     /// `api` is the payload's time spent on answers. The mark [`RL_FROM`] says whether one came on this login.
     pub(crate) fn of(sid: &str, api: &str, read: Option<[&str; 7]>) -> Payer {
-        let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
+        let Some([claude, session, cfg, unseen, bill, pool, mark]) = read else {
             return Payer::Unknown;
         };
         // the mark is set next, so this is said once for a claude and once more after a change of the bill
-        if from.is_empty() && api == "-" {
+        if mark.is_empty() && api == "-" {
             log("status line: no limits: Claude Code's payload has no cost.total_api_duration_ms, which says whose they are");
         }
         let ended = agents::split_key(claude).is_some() && !agents::alive(claude);
@@ -3592,7 +3603,11 @@ impl Payer {
         if bill.is_empty() {
             return Payer::Login {
                 name: login.filter(|n| n != accounts::UNSEEN),
-                answered: from == RL_OWN || grew(from, sid, api),
+                answer: match mark.strip_prefix(RL_OWN) {
+                    last if grew(last.unwrap_or(mark), sid, api) => Answer::New,
+                    Some(_) => Answer::Seen,
+                    None => Answer::None,
+                },
             };
         }
         login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
@@ -3600,7 +3615,18 @@ impl Payer {
 
     /// Whether the payload's limits are the login's own.
     pub(crate) fn limits(&self) -> bool {
-        matches!(self, Payer::Login { answered: true, .. })
+        matches!(
+            self,
+            Payer::Login {
+                answer: Answer::Seen | Answer::New,
+                ..
+            }
+        )
+    }
+
+    /// Whether they are those of an answer that no status line has shown before.
+    pub(crate) fn new_limits(&self) -> bool {
+        matches!(self, Payer::Login { answer: Answer::New, .. })
     }
 
     /// The account's name, when it is known and there is more than one.
@@ -4922,12 +4948,13 @@ pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_
 
 /// #3254: `<session id>_<time>`, the payload's time spent on answers (hook/statusline.rs) at the first
 /// status line of the session since the pane's bill last changed. The payload repeats the limits of the
-/// last answer, so they are the login's only once that time has grown ([`grew`]), and the mark is
-/// [`RL_OWN`] from then on. Each write that changes the bill unsets it.
+/// last answer, so they are the login's only once that time has grown ([`grew`]). From then on the mark starts with
+/// [`RL_OWN`] and its time is that of the last line, so each line that shows a new answer is known. Each write that
+/// changes the bill unsets it.
 pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
-/// What [`RL_FROM`] holds once an answer came on the login: every later one is on it too until the bill
+/// What [`RL_FROM`] starts with once an answer came on the login: every later one is on it too until the bill
 /// changes, also in the session that `/clear` starts.
-pub(crate) const RL_OWN: &str = "own";
+pub(crate) const RL_OWN: &str = "own_";
 
 /// Whether the mark `from`, `<session id>_<time>`, is of the session `sid` and its time has grown to
 /// `api`, so an answer came. Another session's time proves nothing: `/clear` starts it at 0 again.

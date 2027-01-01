@@ -44,6 +44,12 @@ fn path(root: &Path, name: &str) -> PathBuf {
     root.join(super::DIR).join(format!("{name}.due"))
 }
 
+/// Whether an edge is kept for any account under `root`.
+pub fn any(root: &Path) -> bool {
+    let kept = |e: std::io::Result<std::fs::DirEntry>| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "due"));
+    std::fs::read_dir(root.join(super::DIR)).is_ok_and(|mut d| d.any(kept))
+}
+
 /// The edge kept for `name` under `root`, the state folder's `tmux-cockpit/`, or `None`. A file
 /// that holds no edge reads as one never tried, so the next try writes it whole.
 pub fn read(root: &Path, name: &str) -> Option<Due> {

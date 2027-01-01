@@ -182,7 +182,7 @@ pub struct Look {
     th: Theme,
     lines: Lines,
     /// Whose name the line shows, and its limits only when they are surely the login's.
-    payer: Payer,
+    pub(super) payer: Payer,
     /// Whether a click on a link of the line works, so it has some: cockpit has the click, and tmux the mouse.
     links: bool,
 }
@@ -457,7 +457,8 @@ impl Seen {
     }
 
     /// Writes what moved on `pane`. How the line looks, and the allowance when the account's file is to
-    /// have it too: one that moved, once the payload has a context figure.
+    /// have it too: that of a new answer, once the payload has a context figure. A line that is drawn again
+    /// with no new answer has an old one, and says nothing on how much is used now.
     ///
     /// The first call prints what the pane holds before it writes, so a reading that moved is known
     /// with no second call. The title goes in a call of its own, set or unset, only after a whole read
@@ -484,7 +485,7 @@ impl Seen {
                 false => tmux_write(&["set-option", "-p", "-t", pane, "@cockpit_title", &name]),
             };
         }
-        let moved = look.payer.limits() && self.pct.is_some() && !self.rl.is_empty() && rl != self.rl;
+        let moved = look.payer.new_limits() && self.pct.is_some() && !self.rl.is_empty() && rl != self.rl;
         (look, moved.then_some(self.rl.as_str()))
     }
 
@@ -511,16 +512,18 @@ impl Seen {
         // #3254: [`Payer::limits`]' rule, asked again in the write's own call, as a switch may have
         // come since the read. Each 1 is picked last, so a test that tmux cut writes nothing
         let sid = Some(&self.sid).filter(|s| self.api != "-" && crate::board::is_session_id(s));
-        let own = format!("#{{==:#{{{RL_FROM}}},{RL_OWN}}}");
+        let own = format!("#{{m:{RL_OWN}*,#{{{RL_FROM}}}}}");
         // the mark is of this session, and its time compares so with the payload's
         let time = |than: &str| match sid {
             Some(sid) => format!(
-                "#{{&&:#{{m:{sid}_*,#{{{RL_FROM}}}}},#{{e|{than}:{},#{{s/^.*_//:#{{{RL_FROM}}}}}}}}}",
+                "#{{&&:#{{m:*{sid}_*,#{{{RL_FROM}}}}},#{{e|{than}:{},#{{s/^.*_//:#{{{RL_FROM}}}}}}}}}",
                 self.api
             ),
             None => "0".into(),
         };
-        let theirs = format!("#{{?#{{&&:#{{==:#{{@cockpit_bill}},}},#{{||:{own},{}}}}},1,0}}", time(">"));
+        let (grew, login) = (time(">"), "#{==:#{@cockpit_bill},}");
+        let new = format!("#{{?#{{&&:{login},{grew}}},1,0}}");
+        let theirs = format!("#{{?#{{&&:{login},#{{||:{own},{grew}}}}},1,0}}");
         if let Some(pct) = self.pct {
             let cells = crate::panestate::CELLS;
             let sum = format!("#{{?#{{e|==:{cells},#{{@cockpit_ctx_all}}}},1,0}}");
@@ -535,12 +538,15 @@ impl Seen {
             let held = format!("#{{?#{{==:#{{@panestate_rl}},{rl}}},1,0}}");
             match rl.is_empty() {
                 true => put(None, &held, &format!("set-option -pqu -t {pane} @panestate_rl"), ""),
-                false => put(Some(&theirs), &held, &format!("set-option -pq -t {pane} @panestate_rl {rl}"), ""),
+                false => put(Some(&new), &held, &format!("set-option -pq -t {pane} @panestate_rl {rl}"), ""),
             }
         }
         // last, so the first line since the bill changed, or of another session, counts no limits
         let set = |mark: &str| format!("set-option -pq -t {pane} {RL_FROM} {mark}");
-        put(Some(&theirs), &format!("#{{?{own},1,0}}"), &set(RL_OWN), "");
+        if let Some(sid) = sid {
+            let last = format!("{RL_OWN}{sid}_{}", self.api);
+            put(Some(&theirs), &format!("#{{?#{{==:#{{{RL_FROM}}},{last}}},1,0}}"), &set(&last), "");
+        }
         let (mark, stays) = match sid {
             Some(sid) => (format!("{sid}_{}", self.api), time(">=")),
             None => ("-".into(), format!("#{{==:#{{{RL_FROM}}},-}}")),
@@ -556,11 +562,12 @@ const US: char = '\u{1f}';
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Answer;
 
     /// One account, whose limits the payload has.
     const OURS: Payer = Payer::Login {
         name: None,
-        answered: true,
+        answer: Answer::Seen,
     };
 
     #[test]
@@ -639,22 +646,22 @@ mod tests {
             read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(payer), None)
         };
         let end = "Fable 5.2 high · work-billing\n";
-        let login = |answered| Payer::Login {
+        let login = |answer| Payer::Login {
             name: Some("work-billing".into()),
-            answered,
+            answer,
         };
         assert_eq!(
-            on("106", login(true)),
+            on("106", login(Answer::Seen)),
             format!("context ━━━━━───── 52% used · 7d ━╸──────── 18% · {end}")
         );
-        assert_eq!(on("106", login(false)), format!("context ━━━━━───── 52% used · {end}"));
+        assert_eq!(on("106", login(Answer::None)), format!("context ━━━━━───── 52% used · {end}"));
         assert_eq!(
             on("106", Payer::Billed("work-billing".into())),
             format!("context ━━━━━───── 52% used · {end}")
         );
         assert_eq!(on("106", Payer::Unknown), "context ━━━━━───── 52% used · Fable 5.2 high\n");
         assert_eq!(
-            on("67", login(true)),
+            on("67", login(Answer::Seen)),
             "context ━━╸── 52% used · 7d ╸──── 18% · Fable 5.2 · work-billi…\n"
         );
         // the numbers go first, the servers' before the skills', and none is a 0

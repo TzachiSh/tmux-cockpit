@@ -420,7 +420,7 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
                 room,
                 &statusline::Look::shipped(Payer::Login {
                     name: None,
-                    answered: true,
+                    answer: crate::data::Answer::Seen,
                 }),
                 statusline::mark(payload).as_deref(),
             ),
@@ -430,7 +430,8 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     let done = env.map(|env| {
         let Some(pane) = env.pane() else { return (None, Ok(())) };
         let (look, rl) = seen.write(pane);
-        (Some(look), rl.map_or(Ok(()), |rl| keep(&env, pane, rl, time)))
+        let ours = look.payer.limits();
+        (Some(look), if ours { keep(&env, pane, rl, time) } else { Ok(()) })
     });
     let (look, kept) = done.unwrap_or_else(|why| (Some(statusline::Look::shipped(Payer::Unknown)), Err(why)));
     if let Some(look) = look {
@@ -440,14 +441,16 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
 }
 
 /// Keeps the reading `rl` of `pane` for its account ([`plan::note`], #1603), and starts auto mode when
-/// it closes that account.
-fn keep(env: &env::Env, pane: &str, rl: &str, time: Option<Duration>) -> Result<(), String> {
+/// it closes that account. With none, a start that waits is tried again.
+fn keep(env: &env::Env, pane: &str, rl: Option<&str>, time: Option<Duration>) -> Result<(), String> {
     let mut edge = None;
     files(env, time, |root, now| {
         let kept = |n: &str| crate::data::accounts::reading(root, n);
         let waits = |n: &str| due::read(root, n);
-        // no share may fall: a status line does not say how old its figure is
-        let Some(n) = plan::note(pane, rl, now, false, &crate::data::note_account_at, &kept, &waits) else {
+        if rl.is_none() && !due::any(root) {
+            return Ok(Vec::new()); // most lines, so tmux is not asked for the account
+        }
+        let Some(n) = plan::note(pane, rl, now, &crate::data::note_account_at, &kept, &waits) else {
             return Ok(Vec::new());
         };
         match n.edge {
@@ -466,7 +469,7 @@ fn keep(env: &env::Env, pane: &str, rl: &str, time: Option<Duration>) -> Result<
                 edge = Some((root.to_path_buf(), n.name, mine));
             }
         }
-        Ok(vec![n.op])
+        Ok(n.op.into_iter().collect())
     })?;
     if let Some((root, name, mine)) = edge {
         auto_edge(&root, &name, mine);
