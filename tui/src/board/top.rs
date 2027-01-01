@@ -229,22 +229,21 @@ fn session(p: &Pane, w: usize, th: &Theme) -> Vec<Span<'static>> {
     ]
 }
 
-/// Where agent `p` works, in `w` columns: its project, and `  wk/` with the folder's name in a worktree, which stays whole
-/// as long as it fits. Outside a repo, the folder's path.
-fn folder(p: &Pane, w: usize, g: &crate::theme::Glyphs) -> Option<(String, String)> {
-    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
-    if dir.is_empty() {
-        return None;
-    }
-    let project = fleet::repo(&p.loc);
-    if project.is_empty() {
-        return Some((g.trunc_left(&short(dir), w), String::new()));
-    }
+/// The folder agent `p` works in: its repo's, else its own. Empty when it has none.
+fn dir(p: &Pane) -> String {
+    short(if p.root.is_empty() { &p.dir } else { &p.root })
+}
+
+/// Where agent `p` works, in `w` columns: its folder's path. In a worktree its project, and `  wk/` with the folder's name,
+/// which stays whole as long as it fits.
+fn folder(p: &Pane, w: usize, th: &Theme) -> Vec<Span<'static>> {
+    let value = Style::new().fg(th.value);
     let tree = match fleet::worktree(&p.loc) {
-        "" => String::new(),
-        tree => g.trunc(&format!("  wk/{tree}"), w),
+        "" => return vec![Span::styled(th.g.trunc_left(&dir(p), w), value)],
+        tree => th.g.trunc(&format!("  wk/{tree}"), w),
     };
-    Some((g.trunc(project, w - tree.width()), tree))
+    let project = th.g.trunc(fleet::repo(&p.loc), w - tree.width());
+    vec![Span::styled(project, value), Span::styled(tree, Style::new().fg(th.meta))]
 }
 
 /// `left` with `right` at the end of `w` columns.
@@ -282,12 +281,8 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &
     let room = w.saturating_sub(NAMES);
     let mut out = vec![];
     out.push(Line::from([vec![name("Session")], session(p, room, th)].concat()));
-    if let Some((dir, tree)) = folder(p, room, &th.g) {
-        out.push(Line::from(vec![
-            name("Folder"),
-            Span::styled(dir, Style::new().fg(th.value)),
-            Span::styled(tree, meta),
-        ]));
+    if !dir(p).is_empty() {
+        out.push(Line::from([vec![name("Folder")], folder(p, room, th)].concat()));
     }
     if let Some(first) = p.behind.first().filter(|_| p.state != State::Behind && !p.ended) {
         let mut row = vec![name("Runs")];
@@ -578,22 +573,12 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
         part(&mut out, head("Branch", meta), text(&branch, value));
     }
     part(&mut out, head("Session", meta), vec![Line::from(session(p, room, th))]);
-    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
-    if !dir.is_empty() {
-        let dir = short(dir);
-        let main = p.work.as_ref().map(|w| short(&w.main)).unwrap_or_default();
-        let of = format!("  worktree of {main}");
-        let tree = match fleet::worktree(&p.loc) {
-            "" => "",
-            _ if main.is_empty() || dir.width() + of.width() > room => "  worktree",
-            _ => of.as_str(),
-        };
-        let dir = Span::styled(g.trunc_left(&dir, room.saturating_sub(tree.width())), value);
-        part(
-            &mut out,
-            head("Folder", meta),
-            vec![Line::from(vec![dir, Span::styled(tree.to_string(), meta)])],
-        );
+    if !dir(p).is_empty() {
+        let mut rows = vec![Line::from(folder(p, room, th))];
+        if !fleet::worktree(&p.loc).is_empty() {
+            rows.extend(text(&dir(p), meta));
+        }
+        part(&mut out, head("Folder", meta), rows);
     }
     let work = p.work.as_ref().filter(|_| !shares(p, ps));
     if shares(p, ps) {
