@@ -145,8 +145,14 @@ impl Popup {
     }
 
     /// Whether the answer is on its way, or the question ended. Every letter is text then.
-    fn past(&self) -> bool {
+    pub(super) fn past(&self) -> bool {
         self.sending() || self.ended.is_some()
+    }
+
+    /// Whether `Enter` is a new line: once the answer went out or the question ended, and while words stand there. A
+    /// person who types several lines would else leave with one, and the next line would be keys of the board.
+    pub(super) fn lines(&self) -> bool {
+        self.past() && !self.given.words().is_empty()
     }
 
     /// Whether the row for own words has the cursor.
@@ -342,6 +348,13 @@ impl Popup {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if self.past() {
             match k.code {
+                KeyCode::Enter if k.modifiers.is_empty() && self.lines() => {
+                    if !self.on_own() {
+                        self.point_own();
+                    }
+                    self.change(|text, cur| put(text, cur, "\n"));
+                    return Some(Step::Chose);
+                }
                 KeyCode::Enter if k.modifiers.is_empty() => return self.sending().then_some(Step::Stay),
                 KeyCode::Char(_) if !ctrl && !self.on_own() => self.point_own(),
                 _ => {}

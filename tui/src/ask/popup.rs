@@ -569,7 +569,12 @@ impl Popup {
             kv("space", "pick the answer you are on, where you can choose several"),
             kv("letters", "type your own answer"),
         ];
-        let reads = [kv("Enter", if self.ended.is_some() { "back" } else { "open the pane to answer" })];
+        let enter = match self.ended {
+            Some(_) if self.lines() => "a new line. Only esc goes back while your words stand here",
+            Some(_) => "back",
+            None => "open the pane to answer",
+        };
+        let reads = [kv("Enter", enter)];
         let (first, click) = match self.takes() {
             true => (
                 &gives[..],
@@ -616,6 +621,7 @@ impl Popup {
         let one = self.ask.questions.len() == 1;
         let digits = format!("1-{}", q.options.len().min(9));
         let enter = match () {
+            _ if self.lines() => "new line",
             _ if self.ended.is_some() => "",
             _ if !self.takes() => "open",
             _ if self.last() => "send",

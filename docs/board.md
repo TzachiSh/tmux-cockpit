@@ -890,7 +890,8 @@ ahead of your `Enter`, nothing is sent until one more. Of two answers sent at on
 
 An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
 send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. An answer in your own words stays
-open then until `Enter` or `esc`. What you type behind it stays in the field, and goes to tmux's paste list when you leave.
+open then. What you type behind it stays in the field, where `Enter` is a new line. Only `esc` goes back then, and the words
+go to tmux's paste list. With an empty field `Enter` goes back too.
 An answer by number alone closes by itself. What you type is in
 `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of
 it. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
@@ -940,8 +941,9 @@ The wheel does nothing here.
 
 When the question ends while you are at it, as with an answer in the pane, it stays and says so: `<agent> has an answer,
 from its pane or another board`, `<agent> has moved on to another question`, `<agent> has moved on: the question is no
-longer open` or `<agent> is gone`. What you type still goes to your own answer, so no letter of it is a key of the board, and
-only `Enter` or `esc` goes back. Your words are then in tmux's paste list. The same holds when it is too late to answer
+longer open` or `<agent> is gone`. What you type still goes to your own answer, so no letter of it is a key of the board.
+`Enter` is a new line there, and only `esc` goes back. Your words are then in tmux's paste list. With an empty field `Enter`
+goes back too. The same holds when it is too late to answer
 here. A board too small for the window shows `Make the window larger or rotate` and takes only `esc`.
 
 ## The info screen
