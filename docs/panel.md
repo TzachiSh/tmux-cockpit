@@ -1487,7 +1487,7 @@ pane brings it back. After tmux restarts, the pane that runs the same conversati
   "Last answer" opens), `Claude's question` (the one that "Claude's question" opens), `reusable text`, and
   `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
-  text as typed, 0600 in the hidden panels' 0700 folder. Nothing deletes it by its age.
+  text as typed, 0600 in the hidden panels' 0700 folder. No panel is refused for its age.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
@@ -1509,7 +1509,9 @@ pane brings it back. After tmux restarts, the pane that runs the same conversati
 - **After tmux restarts** a pane has another number, so the work belongs to its conversation (#3428). The next panel on
   the pane that runs that conversation takes the file over: `cockpit-tui panel-kept` writes the pane and its claude into it.
   An answer, a question left open and a filled template name their claude in the state's `of`, and that is read and
-  written too. Until then it stays on disk. Two kept files for one conversation: neither is taken. Work that names no
+  written too. Until then it stays on disk, for 30 days from its last write, and the board names the agent it waits for
+  ([board.md](board.md)). Then its text goes to tmux's paste list. Of two kept files for one conversation the newest
+  is taken, and the text of the other goes to the paste list. Work that names no
   conversation, a file that was cut short, and a text tmux did not take, go to tmux's paste list at the next panel,
   with the note `cockpit: words from before tmux restarted are in tmux's paste list`. A file that can't be read stays,
   and the log says so. A tmux server that still runs keeps its files. Two computers, or a computer and a container
