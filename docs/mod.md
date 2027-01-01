@@ -422,7 +422,8 @@ counts as read once the writer's next turn has answered, as the line says everyt
 that gets the line again at its next start. One Claude process hears of a notice once, also when its turn is stopped with
 Esc, and that counts as a wake. With nothing unread the end starts no program.
 
-A `/clear`, a `/resume` and a restart by cockpit are no end. After a `/clear` the new conversation takes the messages
+A `/clear`, a `/resume` and a restart by cockpit are no end. A restart whose new Claude ends in an error before it is
+up counts as a crash, once its pane is dead. After a `/clear` the new conversation takes the messages
 over. After a `/resume` to another conversation they wait in the one that was left.
 
 Three cases remain:
