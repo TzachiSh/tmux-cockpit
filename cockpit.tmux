@@ -643,7 +643,8 @@ if err='' && read_keys clicks root; then
     if free_key MouseUp1Control8; then
         if free_key MouseDown1Control8; then
             tmux bind-key -N "$(cockpit_key_note clicks)" -n MouseDown1Control8 set-option -gF @cockpit_press "8 $who"
-            border_tap 8 'resize-pane -Z'
+            # tmux 3.8 has one pane in full screen at a time, and the first -Z only ends another pane's
+            border_tap 8 "if-shell -F '#{pane_zoomed_flag}' 'resize-pane -Z' { resize-pane -Z ; if-shell -F '#{!:#{pane_zoomed_flag}}' 'resize-pane -Z' }"
         else tmux unbind-key -q -n MouseUp1Control8; fi
     fi
     tmux set-option -g @cockpit_links "$links"
