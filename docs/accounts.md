@@ -50,13 +50,18 @@ when tmux cut its read of the pane.
   one that only a settings file sets is not seen. Nor is a key from `apiKeyHelper`, and with the env scrub on, one from a
   settings file. Where a claude has such a variable and uses its login all the same, as after a no to the key, it still
   says `account ?`.
-- A pane in a folder that is no account, and a claude whose hooks have said nothing yet, say `account ?` too.
+  One that ran before cockpit was updated to this keeps the name of its folder's account until its next hook. `m` and auto
+  mode leave an agent whose own key pays.
+- A pane in a folder that is no account says `account ?` too. So does a claude whose hooks have said nothing yet, also in a pane
+  where another one ran before: a name holds only for the very process the hooks named, or the one that `m` or `R` resumed there.
+  Where `m` starts a new session, it says `account ?` until the first hook, and all the time in an account without cockpit's hooks.
 - The board reads a transcript under the `projects` dir of any account, after its
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
   state folder (`XDG_STATE_HOME`, else `~/.local/state`), from the status line of any pane on
-  that account, and from the accounts picker, which asks for it (below). A pane whose last answer came before another's, and whose reading gives a window
-  a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
+  that account, and from the accounts picker, which asks for it (below). A status line counts only when it shows a new answer: one that is
+  drawn again has the last answer's figures, which can be hours old. One that gives a window a lower share under the same reset
+  does not replace a reading younger than 61 minutes, as a slow answer can end after a newer one. `cockpit-tui accounts` lists each
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
   window 99.01% used reads 100%. A line says `no reading` when no pane on the account has
@@ -96,9 +101,10 @@ The picker reads them as it opens and with `r`.
 The question is `claude -p /usage`, which makes no model request and uses nothing of the limits. It needs Claude Code 2.1.273.
 It runs in safe mode, so it starts no hook, plugin or MCP server, in the empty folder `tmux-cockpit/anthropic-none`, with
 the environment of the login check below. Cockpit never reads the login's token. The 5-hour and the weekly limit go
-into the account's reading, the file the status line writes too, and the newer one wins. A share never falls before its reset. So one
+into the account's reading, the file the status line writes too, and the newer one wins. Only a change of the plan lowers a share before its reset. So one
 that is 1 lower under the same reset is the kept share rounded otherwise: that one stays, and the row is as new as the answer. One that is
-lower still, or a model's share under its kept one, shows that the answer is old: nothing of it is kept, and the row goes on saying how old its reading is. The limit of one model goes into
+lower still, or a model's share under its kept one, shows that the answer is old: nothing of it is kept, and the row goes on saying how old its reading is.
+Once the kept figure is 61 minutes old, no answer is older, so a lower share is kept, as after a change of the plan. The limit of one model goes into
 `tmux-cockpit/accounts/<name>.model`, and the status line doesn't know it, so it can be older and then says so. Nothing else
 of the answer is kept. Claude Code first adds up the old conversations of the account's folder, so an account with
 gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
@@ -350,7 +356,7 @@ its key outranks the account's sign-in
 would run on the helper's key while the tile names the account. The refusal names the file, and so
 does one for a file that cannot be read or is no JSON (#2606). A project's `.claude/settings.json`
 is not read. A switch through the account mod is not refused: the mod sends the bill's token in
-place of the request's own key.
+place of the helper's key.
 
 In the tmux call that starts a new session, right after `respawn-pane`, the switch unsets each pane
 option that the hooks, auto mode and the account mod wrote about the old claude (`CLAUDE_RECORD` in

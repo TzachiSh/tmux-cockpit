@@ -291,7 +291,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `message: a line dropped after Esc comes after the next prompt the person sends` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent that is closed wakes its writers, and notices that wait together wake their writer once` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody` | tests/run.sh |
-| messages between claudes | `message: a claude that is gone with no SessionEnd leaves the notice too, for the board` | tests/run.sh |
+| messages between claudes | `message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | a claude keeps its description current | `a prompt reminds a claude once of a description that is 30 minutes old or has no time, only in a mode that runs the command without asking, and a new one has up to 45 columns` | tests/run.sh |
 | a `/rename` names the pane | `a /rename in Claude Code names the pane as one typed in tmux does, no agent replaces it, the later of the two typed names wins, and a title that can't be a name or is taken leaves the pane's and says so once, and a session resumed in its pane gets its agent's name back` | tests/run.sh |
@@ -329,5 +329,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `a yes puts it back, keeps a copy, and leaves every entry of the user's own` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | accounts | `the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode` | tests/run.sh, the accounts switch restarts block |
+| accounts | `a status line is a reading only when it shows a new answer, also after a /clear and a restart` | tests/run.sh, the accounts switch restarts block |
 | accounts | `the accounts window names the agents of each account, a billed one where its use goes` | tests/run.sh, the accounts switch restarts block |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |

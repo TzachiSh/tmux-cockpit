@@ -853,7 +853,7 @@ fi
 # or a menu of the user's own keeps its look. With the bar off tmux's theme colours are its own or the user's, and the
 # text that cockpit draws in a popup or in the panel can't be read on their background. So both get cockpit's background,
 # text and blue by their values, for the light or the dark of the client that opens them (#3305). A menu can't: its style takes no format, and
-# tmux draws its text in its own colour, so its line keeps its colour too. popup_open, kill-menu and the move menu read
+# tmux draws its text in its own colour, so its line keeps its colour too. popup_open and the move menu read
 # the flags from an option, the popup's as a format of the client, as cockpit-panel reads the panel's.
 corners=$(tmux show-option -gqv @cockpit_popup_corners)
 frame() {                     # <popup or menu>
