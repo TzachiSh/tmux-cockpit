@@ -5470,7 +5470,8 @@ fn cap(text: &str) -> String {
 
 /// #284: the screen on the board, `n` rows of `w` cells of the selected agent's visible
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
-/// one tmux command, so the two describe the same moment. `None` when it fails.
+/// one tmux command, so the two describe the same moment. `None` when it fails. A pane wider
+/// than `w` has the lines that its program broke in one piece first ([`whole_lines`]).
 pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
     if n == 0 {
         return Some(String::new());
@@ -5488,32 +5489,93 @@ pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
         "-p",
         "-t",
         id,
-        "#{cursor_flag} #{cursor_y}",
+        "#{cursor_flag} #{cursor_y} #{pane_width}",
     ])?;
     let out = strip_osc(&out);
-    let (body, cursor) = split_cursor(&out)?;
+    let (body, cursor, pane) = split_cursor(&out)?;
     // the board has a box of its own under it (#3281)
     let body = crate::panel::last::without_empty_box(body);
     let cursor = cursor.filter(|y| *y < body.split('\n').count());
-    let v = view(body, cursor, n, w);
+    let (body, cursor) = match pane > w {
+        true => whole_lines(body, cursor, pane),
+        false => (body.to_string(), cursor),
+    };
+    let v = view(&body, cursor, n, w);
     // the rows the cap took come back blank, so the newest stays where it was
     let kept = cap(&v);
     let lost = v.matches('\n').count() - kept.matches('\n').count();
     Some("\n".repeat(lost) + &kept)
 }
 
-/// A capture's rows and its cursor row, `None` when the cursor is hidden, off
-/// the `#{cursor_flag} #{cursor_y}` line that ends it. `None` without that line.
-pub fn split_cursor(out: &str) -> Option<(&str, Option<usize>)> {
+/// A capture's rows, its cursor row, `None` when the cursor is hidden, and the pane's width, off
+/// the `#{cursor_flag} #{cursor_y} #{pane_width}` line that ends it. `None` without that line.
+pub fn split_cursor(out: &str) -> Option<(&str, Option<usize>, usize)> {
     let out = out.strip_suffix('\n').unwrap_or(out);
     let (body, tail) = out.rsplit_once('\n').unwrap_or(("", out));
-    let (flag, y) = tail.split_once(' ')?;
-    let y: usize = y.parse().ok()?;
+    let (flag, rest) = tail.split_once(' ')?;
+    let (y, width) = rest.split_once(' ')?;
+    let (y, width): (usize, usize) = (y.parse().ok()?, width.parse().ok()?);
     match flag {
-        "1" => Some((body, Some(y))),
-        "0" => Some((body, None)),
+        "1" => Some((body, Some(y), width)),
+        "0" => Some((body, None, width)),
         _ => None,
     }
+}
+
+/// The rows of a pane `pane` cells wide, each text that its program broke at a blank in one line again, and the line its
+/// cursor's row is in. Claude Code breaks its own text, so tmux knows of no long line there (`-J` joins none), and a
+/// narrower board would break each row a second time. A row goes on in the next one when that one's first word did not
+/// fit behind it and stands where the text above starts, with no sign of a list. An empty row, a frame or a table ends
+/// the text. So does a row that is one word or as wide as the pane, as the break can be inside a word there.
+fn whole_lines(screen: &str, cursor: Option<usize>, pane: usize) -> (String, Option<usize>) {
+    use unicode_width::UnicodeWidthStr;
+    let indent = |t: &str| t.len() - t.trim_start().len();
+    let (mut out, mut at): (Vec<String>, Option<usize>) = (vec![], None);
+    // the row above without the blanks at its end, and the cell its text started at
+    let (mut above, mut col) = (String::new(), 0);
+    for (y, raw) in screen.split('\n').enumerate() {
+        let row = plain_row(raw);
+        let row = row.trim_end();
+        let word = row.split_whitespace().next().unwrap_or("");
+        let goes_on = !word.is_empty()
+            && ![above.as_str(), row].iter().any(|t| t.contains(is_frame))
+            && indent(row) == col
+            && item(row, false) == indent(row)
+            && above.get(item(&above, false)..).is_some_and(|t| t.contains(' '))
+            && above.width() < pane
+            && above.width() + 1 + word.width() > pane;
+        match out.last_mut().filter(|_| goes_on) {
+            Some(line) => *line = format!("{} {}", bare(line, false), bare(raw, true)),
+            None => {
+                out.push(raw.to_string());
+                col = row[..item(row, false)].width();
+            }
+        }
+        if cursor == Some(y) {
+            at = Some(out.len() - 1);
+        }
+        above = row.to_string();
+    }
+    (out.join("\n"), at)
+}
+
+/// A captured row without the blanks at its start or, without `start`, at its end. Every escape stays, as the colours
+/// of the text behind it hang on them.
+fn bare(raw: &str, start: bool) -> String {
+    let (mut parts, mut rest) = (vec![], raw);
+    while let Some(c) = rest.chars().next() {
+        let (part, tail) = rest.split_at(if c == '\x1b' { escape(rest) } else { c.len_utf8() });
+        parts.push(part);
+        rest = tail;
+    }
+    let blank = |p: &&str| matches!(*p, " " | "\t");
+    let text = |p: &&str| !blank(p) && !p.starts_with('\x1b');
+    let (from, to) = match start {
+        true => (0, parts.iter().position(text).unwrap_or(parts.len())),
+        false => (parts.iter().rposition(text).map_or(0, |i| i + 1), parts.len()),
+    };
+    let keep = |(i, p): (usize, &&str)| (!(from..to).contains(&i) || !blank(p)).then(|| p.to_string());
+    parts.iter().enumerate().filter_map(keep).collect()
 }
 
 /// The lines of a visible `screen` that fill `rows` rows of `w` cells, a long line wrapped ([`wrap_row`]). Its used
@@ -5582,15 +5644,39 @@ fn plain_row(l: &str) -> String {
     let (mut out, mut rest) = (String::new(), l);
     while let Some(k) = rest.find('\x1b') {
         out.push_str(&rest[..k]);
-        // a CSI runs to its final byte, 0x40..=0x7e; any other escape is two bytes
-        let esc = &rest[k + 1..];
-        let len = match esc.strip_prefix('[') {
-            Some(csi) => csi.find(|c: char| ('\x40'..='\x7e').contains(&c)).map_or(csi.len(), |e| e + 1) + 1,
-            None => esc.chars().next().map_or(0, char::len_utf8),
-        };
-        rest = &esc[len.min(esc.len())..];
+        rest = &rest[k + escape(&rest[k..])..];
     }
     lay_text(&(out + rest), &mut 0)
+}
+
+/// The bytes of the escape `s` starts with. A CSI runs to its final byte, 0x40..=0x7e; any other escape is two bytes.
+fn escape(s: &str) -> usize {
+    let esc = &s[1..];
+    1 + match esc.strip_prefix('[') {
+        Some(csi) => 1 + csi.find(|c: char| ('\x40'..='\x7e').contains(&c)).map_or(csi.len(), |e| e + 1),
+        None => esc.chars().next().map_or(0, char::len_utf8),
+    }
+}
+
+/// A character of a frame or a table.
+fn is_frame(c: char) -> bool {
+    ('\u{2500}'..='\u{257f}').contains(&c)
+}
+
+/// The byte at which the text of a list's item starts, `  1. ` and `❯ `: leading blanks, then marks and numbers that end
+/// in a blank. With `plain` a number without a dot is one too, as in a diff.
+fn item(text: &str, plain: bool) -> usize {
+    let end = text.trim_end().len();
+    let mut item = end - text[..end].trim_start().len();
+    while let Some((mark, _)) = text[item..end].split_once(' ')
+        && let number = mark.trim_end_matches('.')
+        && !mark.is_empty()
+        && (number.chars().all(|c| c.is_ascii_digit()) && (plain || number != mark) || mark.chars().all(|c| !c.is_alphanumeric()))
+    {
+        item += mark.len();
+        item += text[item..end].len() - text[item..end].trim_start().len();
+    }
+    item
 }
 
 /// How a screen's row `text` goes over rows of `w` cells: the bytes each one shows, and the blanks before them, which put
@@ -5601,22 +5687,13 @@ pub fn wrap_row(text: &str, w: usize) -> Vec<(std::ops::Range<usize>, usize)> {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
     let cells = |t: &str| t.graphemes(true).map(|g| g.width()).sum::<usize>();
-    let frame = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
     // a table's row starts and ends in one of these, and holds text
-    let border = |c: char| frame(c) && !"\u{2502}\u{2503}\u{2551}".contains(c);
-    let end = text.trim_end_matches(|c: char| c == ' ' || frame(c)).len();
+    let border = |c: char| is_frame(c) && !"\u{2502}\u{2503}\u{2551}".contains(c);
+    let end = text.trim_end_matches(|c: char| c == ' ' || is_frame(c)).len();
     if w == 0 || text.trim().starts_with(border) && text.trim().ends_with(border) || cells(&text[..end]) <= w {
         return vec![(0..text.len(), 0)];
     }
-    // `  1. ` and `❯ `: leading blanks, then marks and numbers that end in a blank
-    let mut item = end - text[..end].trim_start().len();
-    while let Some((mark, _)) = text[item..end].split_once(' ')
-        && !mark.is_empty()
-        && (mark.trim_end_matches('.').chars().all(|c| c.is_ascii_digit()) || mark.chars().all(|c| !c.is_alphanumeric()))
-    {
-        item += mark.len();
-        item += text[item..end].len() - text[item..end].trim_start().len();
-    }
+    let item = item(&text[..end], true);
     let pad = Some(cells(&text[..item])).filter(|n| *n <= w / 3).unwrap_or(0);
     let (mut out, mut from, mut left) = (vec![], 0, 0);
     while from < end {

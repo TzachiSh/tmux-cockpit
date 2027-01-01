@@ -324,6 +324,9 @@ dropped before the colours are read, as the parser loses the rest of a line
 after a link that ends in `ESC \`. When the 64 KB cap cuts inside a line,
 the screen starts at the next one, so no escape is cut in half (one line
 longer than the cap keeps the cut). Both apply to the tiles' previews too.
+Claude Code breaks its text at the width of its own pane. In a narrower board the rows of one text are put together
+first (`data::whole_lines`), so that no row is broken twice. A row goes on in the next one when that one's first word did
+not fit behind it and stands under the start of the text. An empty row, a list's sign, a frame and a table end the text.
 A line too long for the board goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
 breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
 lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
