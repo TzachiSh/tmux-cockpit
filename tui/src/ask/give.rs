@@ -11,11 +11,29 @@ use crate::store::LocalStore;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long a hook and Claude Code have to take an answer. The hook looks twice a second.
 const TAKEN: Duration = Duration::from_secs(10);
+
+/// What an Enter does now ([`Popup::enters`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Enters {
+    /// a new line in the own words
+    Line,
+    Nothing,
+    /// back to the board
+    Back,
+    /// opens the agent's pane
+    Opens,
+    /// gives the answer
+    Gives,
+}
+
+/// What Enter does with no words where nobody takes an answer.
+const OPENS: &str = ". Enter opens it";
 
 /// What a person gave so far, one for each question.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -133,25 +151,59 @@ impl Popup {
         self.caret = self.given.own[self.step].len();
     }
 
-    /// Whether an answer given here reaches the agent.
+    /// Whether an answer given here reaches the agent. A question takes one.
     pub(super) fn takes(&self) -> bool {
-        self.open == Open::Yes && self.ended.is_none()
+        self.open == Open::Yes && self.ended.is_none() && !self.sent()
     }
 
     /// Whether own words can be typed: an answer begun goes on as text also once nobody takes it, and so does what comes
     /// after a send or the end, as a person who types does not see those at once.
     pub(super) fn writes(&self) -> bool {
-        self.takes() || self.past() || !self.given.own[self.step].is_empty()
+        self.takes() || self.past()
     }
 
-    /// Whether the answer is on its way, or the question ended. Every letter is text then.
+    /// Whether the answer is on its way, the question ended, or nobody takes the words that stand there. Every letter is
+    /// text then.
     fn past(&self) -> bool {
-        self.sending() || self.ended.is_some()
+        self.sending() || self.ended.is_some() || self.lines()
+    }
+
+    /// Whether `Enter` is a new line: once the answer went out or nobody takes one, and while words stand there. A person
+    /// who types several lines would else leave with one, and the next line would be keys of the board or of the pane.
+    pub(super) fn lines(&self) -> bool {
+        !self.takes() && self.typed()
+    }
+
+    /// Whether own words stand at any question.
+    fn typed(&self) -> bool {
+        self.given.own.iter().any(|o| !o.is_empty())
+    }
+
+    /// What an Enter does, the one place that says so.
+    pub fn enters(&self) -> Enters {
+        match () {
+            _ if self.lines() && self.risks.is_none() => Enters::Line,
+            _ if self.lines() || self.sending() => Enters::Nothing,
+            _ if self.ended.is_some() => Enters::Back,
+            _ if !self.takes() => Enters::Opens,
+            _ if self.risks.is_some() => Enters::Nothing,
+            _ => Enters::Gives,
+        }
     }
 
     /// Whether the row for own words has the cursor.
     pub(super) fn on_own(&self) -> bool {
-        self.writes() && self.cur[self.step] == self.ask.questions[self.step].options.len()
+        self.row() == self.ask.questions[self.step].options.len() && self.writes()
+    }
+
+    /// How many rows the question on screen has: its options, and the one for own words while they can be typed.
+    pub(super) fn rows(&self) -> usize {
+        self.ask.questions[self.step].options.len() + usize::from(self.writes())
+    }
+
+    /// The row the cursor is on, the only place that says so: when its row goes, the last one that is left.
+    pub(super) fn row(&self) -> usize {
+        self.cur[self.step].min(self.rows().saturating_sub(1))
     }
 
     /// Whether an Enter now gives the last answer that is missing.
@@ -205,7 +257,7 @@ impl Popup {
             answer::clear(&store, at, &self.ask.use_id);
         }
         // typed: an Enter in the middle of it may have been meant for a new line
-        let typed = self.given.own.iter().any(|o| !o.is_empty());
+        let typed = self.typed();
         let (long, s) = (self.given.own[self.step].len(), self.step);
         self.given.taken(took.as_ref());
         self.caret = self.caret.saturating_sub(long - self.given.own[s].len());
@@ -224,8 +276,7 @@ impl Popup {
         };
         // an answer by number alone closes by itself
         if self.on && (typed || !self.sending()) {
-            let stay = if words.is_empty() { "" } else { ". Your words stay" };
-            (self.ended, self.went, self.risks) = (Some(says + stay), Went::None, None);
+            (self.ended, self.went, self.risks) = (Some(says), Went::None, None);
             return None;
         }
         Some(says + &self.keep_words())
@@ -242,19 +293,14 @@ impl Popup {
         }
     }
 
-    /// The person goes back to the board. What to say when the question had ended, which closes it.
+    /// The person goes back to the board. What to say when the question had ended, or they were at words that were not sent
+    /// and that nobody takes, which closes it.
     pub fn leave(&mut self) -> Option<String> {
-        self.on = false;
-        self.ended.take()?;
-        Some(self.keep_words().trim_start_matches([',', '.', ' ']).to_string())
-    }
-
-    /// The person goes to the agent's pane, so the words go where they can be pasted.
-    pub fn hand_over(&mut self) {
-        let words = self.given.words();
-        if !words.is_empty() && keep(&words, &self.pane).is_ok() {
-            self.forget();
+        let late = std::mem::take(&mut self.on) && self.lines() && !self.sent();
+        if self.ended.take().is_none() && !late {
+            return None;
         }
+        Some(self.keep_words().trim_start_matches([',', '.', ' ']).to_string())
     }
 
     fn forget(&self) {
@@ -276,7 +322,7 @@ impl Popup {
             let s = p.step;
             let left = f(&mut p.given.own[s], &mut p.caret);
             // what went out stays known until the agent has it
-            if p.sending() {
+            if p.sent() {
                 return;
             }
             p.given.chosen[s] = None;
@@ -291,7 +337,9 @@ impl Popup {
 
     /// The cursor goes to row `i` of the question, the one for own words being the last.
     pub(super) fn point(&mut self, i: usize) {
-        if std::mem::replace(&mut self.cur[self.step], i) != i && !self.sending() {
+        let was = self.row();
+        self.cur[self.step] = i;
+        if was != i && !self.sent() {
             self.given.chosen[self.step] = None;
             self.went = Went::None;
         }
@@ -333,6 +381,13 @@ impl Popup {
         self.sent.is_some()
     }
 
+    /// Whether words that went out still stand there, as it is not known that the agent has them.
+    fn went_out(&self) -> bool {
+        let mut rows = self.given.own.iter().zip(&self.given.chosen);
+        let stands = |own: &str, c: &Reply| !c.own.is_empty() && own.trim_start().starts_with(&c.own);
+        self.sent() && rows.any(|(own, c)| c.as_ref().is_some_and(|c| stands(own, c)))
+    }
+
     pub(super) fn sending(&self) -> bool {
         matches!(self.went, Went::Sending(_))
     }
@@ -340,18 +395,11 @@ impl Popup {
     /// A key that gives an answer, with `w` columns for own words. None for one that is not for that.
     pub(super) fn give(&mut self, k: KeyEvent, w: usize) -> Option<Step> {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        if self.past() {
-            match k.code {
-                KeyCode::Enter if k.modifiers.is_empty() => return self.sending().then_some(Step::Stay),
-                KeyCode::Char(_) if !ctrl && !self.on_own() => self.point_own(),
-                _ => {}
-            }
-        } else if !self.takes() && (!self.on_own() || k.code == KeyCode::Enter && k.modifiers.is_empty()) {
-            return None;
+        if self.past() && !ctrl && matches!(k.code, KeyCode::Char(_)) && !self.on_own() {
+            self.point_own();
         }
         let options = self.ask.questions[self.step].options.len();
         match k.code {
-            KeyCode::Enter if k.modifiers.is_empty() => return Some(self.enter()),
             KeyCode::Esc | KeyCode::F(_) | KeyCode::Tab | KeyCode::BackTab => return None,
             KeyCode::Up | KeyCode::Down if self.on_own() => {
                 let own = &self.given.own[self.step];
@@ -376,7 +424,7 @@ impl Popup {
                     return Some(Step::Chose);
                 }
             }
-            KeyCode::Char(' ') if self.ask.questions[self.step].multi => self.pick(self.cur[self.step]),
+            KeyCode::Char(' ') if self.ask.questions[self.step].multi => self.pick(self.row()),
             KeyCode::Char(c) if !ctrl && !c.is_whitespace() && !k.modifiers.contains(KeyModifiers::ALT) => {
                 self.point_own();
                 self.change(|text, cur| edit(text, cur, k, ctrl, true));
@@ -385,6 +433,15 @@ impl Popup {
             _ => return None,
         }
         Some(Step::Stay)
+    }
+
+    /// A new line in the own words.
+    pub(super) fn line(&mut self) -> Step {
+        if !self.on_own() {
+            self.point_own();
+        }
+        self.change(|text, cur| put(text, cur, "\n"));
+        Step::Chose
     }
 
     /// Takes the answer of the question on screen, and goes to the next one without, or sends them all.
@@ -405,7 +462,7 @@ impl Popup {
             },
             (false, true) => Reply { picks: vec![], own },
             (false, false) => Reply {
-                picks: vec![self.cur[s]],
+                picks: vec![self.row()],
                 own: String::new(),
             },
         };
@@ -456,18 +513,24 @@ impl Popup {
     }
 
     /// What stands under the answers, and whether it is bad news.
-    pub(super) fn says(&self) -> (&str, bool) {
+    pub(super) fn says(&self) -> (Cow<'_, str>, bool) {
+        // an Enter here may be meant to send the words. Those that went out may have reached the agent
+        let or = |without| match self.lines() && !self.went_out() {
+            true => ". This is not sent",
+            false => without,
+        };
         if let Some(says) = &self.ended {
-            return (says, false);
+            return (format!("{says}{}", or("")).into(), false);
         }
-        match (&self.went, self.open) {
+        let (says, bad) = match (&self.went, self.open) {
             (Went::Sending(_), _) => ("Sending", false),
-            (Went::Not(why), _) => (why, true),
+            (Went::Not(why), _) => (why.as_str(), true),
             (Went::Changed, _) => ("Another board changed your answer", false),
             (Went::None, Open::Yes) => ("", false),
-            (Went::None, Open::Over) => ("Too late to answer here. Enter opens it", false),
-            (Went::None, Open::No) => ("Answer it in its pane. Enter opens it", false),
-        }
+            (Went::None, Open::Over) => return (format!("Too late to answer here{}", or(OPENS)).into(), false),
+            (Went::None, Open::No) => return (format!("Answer it in its pane{}", or(OPENS)).into(), false),
+        };
+        (says.into(), bad)
     }
 
     /// Where the words of agent `pane` are kept, in the folder and for the server that the message box has.
@@ -506,7 +569,7 @@ impl Shared for Popup {
                 return false;
             }
             self.went = Went::Not("Another board wrote here too. Your words are kept in tmux's paste list".into());
-        } else if self.on && was != self.given && !self.sending() {
+        } else if self.on && was != self.given && !self.sent() {
             self.went = Went::Changed;
         }
         self.caret = moved(&was.own[self.step], &self.given.own[self.step], self.caret);

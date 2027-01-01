@@ -185,7 +185,7 @@ impl Call {
             "NotebookEdit" => ("Edit", file("notebook_path")),
             "Grep" | "Glob" => ("Search", field("pattern")),
             "WebSearch" => ("Web", field("query")),
-            "WebFetch" => ("Web", host(&field("url"))),
+            "WebFetch" => ("Page", host(&field("url"))),
             "SendMessage" => {
                 let who = addressee(&field("to"), &mut to);
                 let says = input["message"].as_str().map(flat).unwrap_or_default();
@@ -263,6 +263,7 @@ pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
         "Read" => "read",
         "Search" => "search for",
         "Web" => "look on the web:",
+        "Page" => "open the web page",
         "Message" => "write",
         "Agent" => "start a helper:",
         "Skill" => "use the skill",

@@ -183,21 +183,12 @@ pub fn claude_main(args: &[String]) -> i32 {
         ));
         3
     };
-    let read = match crate::layout::pane_read(
-        "panel read",
-        pane,
-        "#{pane_pid}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_session}",
-    ) {
+    let (pid, named, sess) = match claude_read(pane) {
         Ok(Some(r)) => r,
         Ok(None) => return 4,
         Err(said) => return unread(&said),
     };
-    let mut f = read.split('\u{1f}');
-    let (Some(pid), Some(named), Some(sess), None) = (f.next(), f.next(), f.next(), f.next()) else {
-        return unread("its answer does not hold three fields");
-    };
-    let now = (crate::board::is_session_id(sess) && crate::data::agents::alive(named))
-        .then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
+    let (named, now) = (named.as_str(), claude_line(&pid, &named, &sess));
     let claude = crate::data::agents::split_key(named).map_or("", |(p, _)| p);
     let Some(seen) = seen else {
         // a panel opened over a program in front of a stopped claude is for that program, so it
@@ -239,6 +230,25 @@ pub fn claude_main(args: &[String]) -> i32 {
         "it no longer runs the Claude its hooks named when this was written"
     });
     1
+}
+
+/// One read of `pane`: its process, the claude its hooks named and its conversation. None for a pane that is gone.
+pub(crate) fn claude_read(pane: &str) -> Result<Option<(String, String, String)>, String> {
+    let fields = "#{pane_pid}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_session}";
+    let Some(read) = crate::layout::pane_read("panel read", pane, fields)? else {
+        return Ok(None);
+    };
+    let mut f = read.split('\u{1f}').map(String::from);
+    match (f.next(), f.next(), f.next(), f.next()) {
+        (Some(pid), Some(named), Some(sess), None) => Ok(Some((pid, named, sess))),
+        _ => Err("its answer does not hold three fields".into()),
+    }
+}
+
+/// The panel's line for the claude of a pane, as [`claude_read`] gives its parts: none unless it runs a conversation.
+pub(crate) fn claude_line(pid: &str, named: &str, sess: &str) -> Option<String> {
+    (crate::board::is_session_id(sess) && crate::data::agents::alive(named))
+        .then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)))
 }
 
 fn claude_usage() -> i32 {

@@ -205,8 +205,10 @@ context ━━━━━───── 52% used · 5h ━━━━────�
 Each bar and its number say what is used, as the board and the accounts picker do. A bar goes in steps of half a
 cell and is full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
-`COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
-cells to 5 where that lets more in, and to the numbers alone where the limits have no room beside bars. Then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
+`COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, parts go in this order until the line
+fits (`WAYS` in `tui/src/hook/statusline.rs`): the thinking level, half of each bar's 10 cells, `mcp`, `skills`, the word `used`, the bars,
+the model's name, the account. A model's name that does not fit is cut in the middle first, if 24 columns or more are left for it. The
+account is never cut, and when it goes the rest that fits without it comes back. Where the numbers alone do not fit, more goes:
 `/compact soon`, the times, the limits that are not low, the week before the 5 hours, and then the low ones. The context stays.
 
 The used part of a bar is in `@thm_running` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
@@ -1551,8 +1553,9 @@ old one's last hooks can come after the new one's first (#3070). So the respawn'
 process it started in `@cockpit_started`, and every tmux write of a hook, of the status line, of a
 request from the pane's own process and of `account-mod` starts with a test in the same call
 (`tmux_owned`, `tui/src/data.rs`): while that process is the pane's, it must be one of the writer's
-parents. If it is not, tmux drops the call. A hook's verb and the status line then exit 4, and
-`account-mod` exits 3. A pane with no such mark, as one
+parents. If it is not, tmux drops the call. A test that tmux's format time limit cut is sent again,
+three times in all, and then the write fails as any other does (#3446). After a refusal a hook's
+verb and the status line exit 4, and `account-mod` exits 3. A pane with no such mark, as one
 respawned by hand or before this version, tests nothing.
 
 `agent-context`, the status line, asks the same question before it writes on the pane, in the
