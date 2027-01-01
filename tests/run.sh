@@ -1124,7 +1124,15 @@ for min in 1 2; do
     done
     is "a tab's circle empties after 30 minutes, 1, 3 and 5 hours, agents in the window: $min" '●◕◑◔○' "$migot"
 done
-"$TMUX_REAL" -L "$MI" kill-window -t "${MIP[1]}" >/dev/null 2>&1; unset -f mih mileft mitab
+# The first of the two asks, and then moves into a window that stays as its own does.
+TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1
+mimove() { "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[2]}" "$1,#{@cockpit_win_state}"; "$TMUX_REAL" -L "$MI" display-message -p -t 't:^' '#{@cockpit_win_state}'; }
+until_out 'needs-input*' "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[2]}" '#{@cockpit_win_state}' >/dev/null
+miasked=$(mimove asked); "$TMUX_REAL" -L "$MI" join-pane -d -s "${MIP[1]}" -t 't:^'
+until_out $'moved,behind\nneeds-input' mimove moved >/dev/null
+is "an agent that waits for you takes its sign along into another window" \
+    $'asked,needs-input\n/moved,behind\nneeds-input' "$miasked"$'\n'"/$(mimove moved)"
+"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft mitab mimove
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1

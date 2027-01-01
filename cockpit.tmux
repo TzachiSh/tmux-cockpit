@@ -217,9 +217,13 @@ done
 # set carries -q: a cut on its name (docs/troubleshooting.md) then ends only that set, and the
 # sweep runs with the seq as it was, which its test still reads as its own (#2774).
 tmux set-option -g @cockpit_state_cmd "$(shq "$DIR/scripts/agent-state")"
+# A pane that moves between two windows that both stay fires only the layout hook, in each of the
+# two. So does every resize, so that one sweeps only when the window's panes are other ones.
+sweep='set-option -gqF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
 for h in window-linked window-unlinked pane-exited after-kill-pane session-closed; do
-    tmux set-hook -g "${h}[9]" 'set-option -gqF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
+    tmux set-hook -g "${h}[9]" "$sweep"
 done
+tmux set-hook -g 'window-layout-changed[9]' "if-shell -F '#{==:#{P:#{pane_id}},#{@cockpit_win_panes}}' {} { set-option -wqF @cockpit_win_panes '#{P:#{pane_id}}' ; $sweep }"
 # The poller's wake (#2255): a title that moves, a pane or window that comes or goes, a layout
 # change or a resize can change what a background job's pane shows, so the poller reads now, not
 # at its tick. `cockpit-tui poke` never waits, and says a fault itself; tmux would show its exit
