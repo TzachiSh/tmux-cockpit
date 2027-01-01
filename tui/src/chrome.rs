@@ -265,6 +265,11 @@ impl Taps {
         Ok(())
     }
 
+    /// A letter or a number went to the question on screen, so the next Enter is meant for it.
+    pub fn chose(&mut self) {
+        self.asked.end();
+    }
+
     /// Whether the key that came last was a tap on its hint.
     pub fn tapped(&self) -> bool {
         self.tapped

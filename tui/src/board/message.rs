@@ -1,10 +1,10 @@
 //! The box at the bottom of the agent's screen (#3281): a message to the agent it names. The words are in a file for each
-//! agent from the first letter on, so they outlive the board, and go only when the agent has them. The file owns the words,
-//! as a person has a board on the computer and one on the phone: each change reads it, changes it and writes it under one
-//! lock ([`Message::with`]). `scripts/cockpit-send` sends the words as a job of the tmux server, with the panel's checks,
+//! agent from the first letter on, so they outlive the board, and go only when the agent has them. All boards
+//! share the file ([`Shared`]). `scripts/cockpit-send` sends the words as a job of the tmux server, with the panel's checks,
 //! and says beside the file how it went.
 
-use super::write_own;
+use super::both::{Both, Shared, lock, moved};
+use crate::ask::popup::Popup;
 use crate::data::{Pane, State, agents};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, typed, vertical, wrap};
@@ -26,8 +26,6 @@ const WORDS: usize = 4;
 const LATE_MS: u64 = 30_000;
 /// How long a claude has to write a message into its transcript.
 const ARRIVES: Duration = Duration::from_secs(10);
-/// How long a change waits for another board, which holds the lock for a read and a write of one small file.
-const LOCK_WAIT: Duration = Duration::from_millis(200);
 /// How often it asks tmux whether a pane is closed.
 const ASKS: Duration = Duration::from_secs(1);
 /// Words that nobody touched for so long go, as those of the panel do.
@@ -80,7 +78,6 @@ struct Kept {
 }
 
 impl Kept {
-    /// The file's text, none when there is nothing to keep.
     fn line(&self) -> Option<String> {
         let at = self.at.to_string();
         let first = [
@@ -180,12 +177,7 @@ pub struct Message {
     went: Went,
     /// how many characters of the last paste were left out
     full: usize,
-    /// the file as this box read or wrote it last, none when there was none
-    file_had: Option<String>,
-    /// the file did not take the last change
-    unsaved: bool,
-    /// another board held the lock for all of [`LOCK_WAIT`], so the next try does not wait
-    stuck: bool,
+    both: Both,
     /// the agent is not on the board now
     gone: bool,
     /// the agents of the last look for words whose pane is closed
@@ -213,7 +205,7 @@ impl Message {
         }
         for (name, path) in self.all() {
             let old = path.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-            if name.contains(".message") && old.is_some_and(|o| o > KEPT_FOR) {
+            if (name.contains(".message") || name.contains(".answer")) && old.is_some_and(|o| o > KEPT_FOR) {
                 let _ = std::fs::remove_file(path); // another board's is as good
             }
         }
@@ -231,6 +223,11 @@ impl Message {
         self.note.take()
     }
 
+    /// The folder that keeps what is typed, and the server's pid.
+    pub(crate) fn files(&self) -> Option<&(PathBuf, String)> {
+        self.files.as_ref()
+    }
+
     /// The agent a person writes to, whose screen stays.
     pub fn writes(&self) -> Option<&str> {
         self.writes.then_some(self.kept.pane.as_str())
@@ -246,11 +243,11 @@ impl Message {
         if std::mem::take(&mut self.writes) && self.gone {
             self.looked = None;
         }
-        if self.unsaved {
+        if self.both.unsaved {
             self.with(|_| ());
         }
         // the next agent takes this one's place here, or the board closes
-        if std::mem::take(&mut self.unsaved) && !self.kept.text.trim().is_empty() {
+        if std::mem::take(&mut self.both.unsaved) && !self.kept.text.trim().is_empty() {
             self.note = Some(match crate::data::tmux_keep(&self.kept.text, &self.kept.pane) {
                 Ok(_) => "Cockpit could not write your message to its file. It is in tmux's paste list".into(),
                 Err(e) => format!("Cockpit could not keep your message, and tmux took no copy of it: {e}"),
@@ -264,7 +261,7 @@ impl Message {
         if let Some(id) = shown.filter(|id| !self.writes && *id != self.kept.pane) {
             self.leave();
             self.load(id);
-        } else if self.unsaved {
+        } else if self.both.unsaved {
             self.with(|_| ());
         } else {
             self.read();
@@ -278,19 +275,16 @@ impl Message {
         self.note.is_some() || was != (self.went.clone(), self.name.clone(), self.kept.clone(), self.gone)
     }
 
-    fn file(&self) -> Option<PathBuf> {
-        let (dir, server) = self.files.as_ref()?;
-        (!self.kept.pane.is_empty()).then(|| dir.join(format!("{server}-{}.message", &self.kept.pane[1..])))
-    }
-
     fn beside(&self, end: &str) -> Option<PathBuf> {
-        let mut path = self.file()?.into_os_string();
+        let mut path = self.both.path.clone()?.into_os_string();
         path.push(end);
         Some(path.into())
     }
 
     fn load(&mut self, id: &str) {
+        let file = |(dir, server): &(PathBuf, String)| dir.join(format!("{server}-{}.message", id.trim_start_matches('%')));
         *self = Message {
+            both: Both::at(self.files.as_ref().map(file)),
             files: self.files.take(),
             looked: self.looked.take(),
             asked: self.asked,
@@ -302,84 +296,6 @@ impl Message {
             ..Message::default()
         };
         self.read();
-    }
-
-    /// One change of the words: read, `change`, written, with no other board between. A file that can't be written loses
-    /// nothing here, and the next change or tick tries again.
-    fn with(&mut self, change: impl FnOnce(&mut Self)) {
-        let lock = self.lock();
-        let mine = lock.is_some() && self.read();
-        change(self);
-        let line = self.kept.line();
-        self.unsaved = line != self.file_had;
-        let Some(file) = self.file().filter(|_| mine && self.unsaved) else {
-            return;
-        };
-        let done = match &line {
-            Some(l) => write_own(&file, l.as_bytes()),
-            None => std::fs::remove_file(&file),
-        };
-        match done {
-            Ok(()) => (self.file_had, self.unsaved) = (line, false),
-            Err(e) => super::log(&format!("cockpit-tui: board: a message is not kept: {e}")),
-        }
-    }
-
-    fn lock(&mut self) -> Option<crate::store::Held> {
-        use std::os::unix::fs::DirBuilderExt;
-        let (dir, _) = self.files.as_ref().filter(|_| !crate::data::readonly())?;
-        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir); // the open says it
-        let wait = if self.stuck { Duration::ZERO } else { LOCK_WAIT };
-        let held = crate::store::hold(std::fs::File::open(dir).ok()?, libc::LOCK_EX, wait).ok();
-        self.stuck = held.is_none();
-        held
-    }
-
-    /// Takes over what another board wrote since. False when that can't be, so the file must not be written.
-    fn read(&mut self) -> bool {
-        let Some(file) = self.file() else { return false };
-        let now = match std::fs::read_to_string(file) {
-            Ok(t) => Some(t),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return false,
-        };
-        if now == self.file_had {
-            return true;
-        }
-        let kept = now.as_deref().and_then(Kept::of).filter(|k| k.pane == self.kept.pane);
-        let kept = kept.unwrap_or_else(|| Kept {
-            pane: self.kept.pane.clone(),
-            ..Kept::default()
-        });
-        // words of this box that the file never took
-        let mine = &self.kept.text;
-        if self.unsaved && *mine != kept.text && !mine.trim().is_empty() {
-            if let Err(e) = crate::data::tmux_keep(mine, &self.kept.pane) {
-                super::log(&format!("cockpit-tui: board: tmux took no copy of a message: {e}"));
-                return false;
-            }
-            self.note = Some("Another board wrote here too. Your words are kept in tmux's paste list".into());
-        }
-        (self.file_had, self.unsaved) = (now, false);
-        let was = std::mem::replace(&mut self.kept, kept);
-        let text = &self.kept.text;
-        self.cur = if self.cur >= was.text.len() {
-            text.len()
-        } else {
-            (0..=self.cur).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0)
-        };
-        self.went = if self.kept.at > 0 {
-            if self.kept.at == was.at { self.went.clone() } else { Went::Sending }
-        } else if was.at > 0 {
-            was.verdict(&self.said()).unwrap_or_default()
-        } else if *text == was.text {
-            self.went.clone()
-        } else if self.writes {
-            Went::Well("Another board changed your words")
-        } else {
-            Went::None
-        };
-        true
     }
 
     fn said(&self) -> String {
@@ -436,12 +352,10 @@ impl Message {
         if self.looked.as_ref() == Some(&ids) || crate::data::readonly() {
             return;
         }
-        let Some((_, server)) = self.files.clone() else { return };
+        let Some((dir, server)) = self.files.clone() else { return };
         let of = |name: &str| {
-            Some(format!(
-                "%{}",
-                name.strip_prefix(&server)?.strip_prefix('-')?.strip_suffix(".message")?
-            ))
+            let (id, kind) = name.strip_prefix(&server)?.strip_prefix('-')?.split_once('.')?;
+            matches!(kind, "message" | "answer").then(|| format!("%{id}"))
         };
         let all = self.all().into_iter().filter_map(|(name, path)| Some((of(&name)?, path)));
         let all: Vec<_> = all.filter(|(id, _)| !ids.contains(id) && self.writes() != Some(id)).collect();
@@ -455,19 +369,28 @@ impl Message {
                 return;
             };
             for (id, path) in all.iter().filter(|(id, _)| panes.lines().all(|p| p != id)) {
-                let Some(_lock) = self.lock() else { return };
-                let Some(kept) = std::fs::read_to_string(path).ok().and_then(|t| Kept::of(&t)) else {
+                let Some(_lock) = lock(&dir, Duration::ZERO) else {
+                    return;
+                };
+                let Ok(text) = std::fs::read_to_string(path) else {
                     continue;
                 };
-                if kept.at > 0 && now_ms().saturating_sub(kept.at) <= LATE_MS {
-                    return; // its sender still says how it went
-                }
-                match crate::data::tmux_keep(&kept.text, id) {
-                    Ok(_) => {
-                        let _ = std::fs::remove_file(path); // else the next look hands over a second copy
-                        self.note = Some(format!("{} is gone. Your words are kept in tmux's paste list", kept.name));
-                    }
-                    Err(e) => self.note = Some(format!("{} is gone, and tmux took no copy of your words: {e}", kept.name)),
+                let (name, words) = match Kept::of(&text) {
+                    // its sender still says how it went
+                    Some(kept) if kept.at > 0 && now_ms().saturating_sub(kept.at) <= LATE_MS => return,
+                    Some(kept) => (kept.name, kept.text),
+                    None => Popup::kept(&text).unwrap_or_default(),
+                };
+                let took = words.trim().is_empty() || {
+                    let took = crate::data::tmux_keep(&words, id);
+                    self.note = Some(match &took {
+                        Ok(_) => format!("{name} is gone. Your words are kept in tmux's paste list"),
+                        Err(e) => format!("{name} is gone, and tmux took no copy of your words: {e}"),
+                    });
+                    took.is_ok()
+                };
+                if took {
+                    let _ = std::fs::remove_file(path); // else the next look hands over a second copy
                 }
             }
         }
@@ -551,8 +474,8 @@ impl Message {
         if crate::data::readonly() {
             return Err("COCKPIT_READONLY is set".into());
         }
-        let file = self.file().ok_or("cockpit has no state folder to keep it in")?;
-        if self.unsaved {
+        let file = self.both.path.as_ref().ok_or("cockpit has no state folder to keep it in")?;
+        if self.both.unsaved {
             return Err("cockpit could not keep it first".into());
         }
         let quote = crate::msg::sh_quote;
@@ -628,6 +551,48 @@ impl Message {
             ..inner
         };
         f.render_widget(Paragraph::new(self.lines(usize::from(text.width), p, th)), text);
+    }
+}
+
+impl Shared for Message {
+    fn both(&mut self) -> &mut Both {
+        &mut self.both
+    }
+
+    fn line(&self) -> Option<String> {
+        self.kept.line()
+    }
+
+    fn take(&mut self, now: Option<&str>) -> bool {
+        let kept = now.and_then(Kept::of).filter(|k| k.pane == self.kept.pane);
+        let kept = kept.unwrap_or_else(|| Kept {
+            pane: self.kept.pane.clone(),
+            ..Kept::default()
+        });
+        // words of this box that the file never took
+        let mine = &self.kept.text;
+        if self.both.unsaved && *mine != kept.text && !mine.trim().is_empty() {
+            if let Err(e) = crate::data::tmux_keep(mine, &self.kept.pane) {
+                super::log(&format!("cockpit-tui: board: tmux took no copy of a message: {e}"));
+                return false;
+            }
+            self.note = Some("Another board wrote here too. Your words are kept in tmux's paste list".into());
+        }
+        let was = std::mem::replace(&mut self.kept, kept);
+        let text = &self.kept.text;
+        self.cur = moved(&was.text, text, self.cur);
+        self.went = if self.kept.at > 0 {
+            if self.kept.at == was.at { self.went.clone() } else { Went::Sending }
+        } else if was.at > 0 {
+            was.verdict(&self.said()).unwrap_or_default()
+        } else if *text == was.text {
+            self.went.clone()
+        } else if self.writes {
+            Went::Well("Another board changed your words")
+        } else {
+            Went::None
+        };
+        true
     }
 }
 
