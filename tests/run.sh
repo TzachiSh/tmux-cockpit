@@ -3149,7 +3149,8 @@ is "after a restart of the server a pane of the old number gets none of the old 
 # The update: comments that this server kept under the name of before #3428, with no server in it,
 # are still the pane's. An earlier server's, last written before this one started, are nobody's.
 tsnew=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" "$TSR" 2>&1); tskey=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" 2>&1)
-tsold="${tsnew%/*}/${tskey%-*}-${tsnew##*-}"
+# a folder only under the test's own state folder: a refused review-name prints its reason, not a path
+case $tsnew in "$TSD"/s/*) tsold="${tsnew%/*}/${tskey%-*}-${tsnew##*-}" ;; *) tsold="$TSD/none" ;; esac
 mkdir -p "$tsold"; printf '## a:1 (+)\n> x\nkept before the update\n\n' > "$tsold/comments.md"
 tsown=$(ts_unsent "$TSA"); touch -d '2020-01-01' "$tsold/comments.md" "$tsold"
 is "comments this server kept under the old name are still the pane's, and an earlier server's are not" \
