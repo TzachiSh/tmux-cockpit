@@ -10,7 +10,7 @@ pub(crate) struct Refused {
     /// names ids, paths and what tmux or the system said
     pub(crate) why: String,
     /// what did not happen, then the next step, in one line whatever a name or a path in it holds. A pane in it is its id, and cockpit-board puts the
-    /// pane's label there.
+    /// pane's label there, or the sentence has the agent's name and window itself.
     pub(crate) said: String,
     /// whether the sentence sends the person to the log for the reason
     logged: bool,

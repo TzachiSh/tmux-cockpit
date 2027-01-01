@@ -476,7 +476,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         _ => Unrestarted::Refused(e.refused("not restarted")),
     })?;
     // from here to the last write nothing is printed: a failed print would end the run
-    let shown = awaited(pane, &id, &p.claude).map_err(|e| match e {
+    let shown = awaited(p, &id).map_err(|e| match e {
         Unrestarted::Unsure(why) => unsure(why),
         e => e,
     })?;
@@ -488,7 +488,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     if let Some(why) = shown.stays {
         return Err(Unrestarted::Unsure(Refused::new(
             format!("{pane} resumed {}{billed}, but {why}", short(&id)),
-            stays_open(pane),
+            stays_open(p),
         )));
     }
     Ok(format!("cockpit: {pane} restarted{billed} and {}", resuming.did()))
@@ -572,8 +572,9 @@ fn closed_again(pane: &str) -> String {
 }
 
 /// What it says of a pane that tmux may keep open after its claude ends.
-fn stays_open(pane: &str) -> String {
-    format!("{pane} is back, but its pane may stay open when Claude ends. Close it with x")
+fn stays_open(p: &data::Pane) -> String {
+    let (who, at, close) = (p.called(), crate::pick::clean(&p.wher), crate::board::close_there());
+    format!("{who} is back, but its pane in window {at} may stay open when Claude ends.{close}")
 }
 
 /// A session [`resuming`] found it can resume in its own pane, and what the resume leaves out.
@@ -673,16 +674,16 @@ impl Resuming {
         args
     }
 
-    /// [`awaited`] for the switch (#2902), `claude` the pane's `@cockpit_claude_pid` before the
+    /// [`awaited`] for the switch (#2902), `p` the pane as read before the
     /// restart: `Err` in words that say themselves what became of the pane.
-    pub(crate) fn shown(&self, pane: &str, claude: &str) -> Result<(), Refused> {
-        let shown = awaited(pane, &self.id, claude).map_err(|e| match e {
+    pub(crate) fn shown(&self, p: &data::Pane) -> Result<(), Refused> {
+        let shown = awaited(p, &self.id).map_err(|e| match e {
             Unrestarted::Refused(no) | Unrestarted::Ended(no) | Unrestarted::Unsure(no) => no,
         })?;
         shown.stays.map_or(Ok(()), |why| {
             Err(Refused::new(
-                format!("{pane} resumed {}, but {why}", short(&self.id)),
-                stays_open(pane),
+                format!("{} resumed {}, but {why}", p.id, short(&self.id)),
+                stays_open(p),
             ))
         })
     }
@@ -763,8 +764,8 @@ struct Shown {
     stays: Option<String>,
 }
 
-/// #2671: [`restart`]'s wait for pane `pane`'s new claude after the respawn, `claude` the
-/// `@cockpit_claude_pid` it read before: every [`START_POLL`](crate::layout::restore::START_POLL)
+/// #2671: [`restart`]'s wait for the new claude after the respawn, `p` the pane as it was
+/// read before: every [`START_POLL`](crate::layout::restore::START_POLL)
 /// for up to [`START_WAIT`](crate::layout::restore::START_WAIT), one read of whether the pane is
 /// dead, its exit status or signal and the mark ([`pane_read`](crate::layout::pane_read)). A pane
 /// that is gone ends the wait: `remain-on-exit failed` closes it when claude exits 0, so the
@@ -774,7 +775,8 @@ struct Shown {
 /// claude is handed back ([`Shown`]). An unset mark, or the old one, is no start yet: the old one
 /// stays until the new claude's SessionStart writes its own, as the old claude's SessionEnd is
 /// refused after the respawn (#3070). A read tmux cut or did not answer is read again.
-fn awaited(pane: &str, id: &str, claude: &str) -> Result<Shown, Unrestarted> {
+fn awaited(p: &data::Pane, id: &str) -> Result<Shown, Unrestarted> {
+    let (pane, claude, at) = (p.id.as_str(), p.claude.as_str(), crate::pick::clean(&p.wher));
     use crate::layout::restore::{START_POLL, START_WAIT};
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();
     for _ in 0..reads {
@@ -802,12 +804,13 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<Shown, Unrestarted> {
             } else {
                 format!("exited with status {status}")
             };
+            let close = crate::board::close_there();
             return Err(Unrestarted::Ended(Refused::new(
                 format!(
-                    "{pane} did not resume {}: claude {ended}. The pane stays open with claude's words: read them, then close it with x on the board",
+                    "{pane} did not resume {}: claude {ended}. The pane stays open in window {at} with claude's words.{close}",
                     short(id)
                 ),
-                format!("{pane} didn't come back. Go to it to see why, then close it with x"),
+                format!("{} didn't come back. See why in window {at}.{close}", p.called()),
             )));
         }
         if !now.is_empty() && now != claude {
@@ -824,9 +827,13 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<Shown, Unrestarted> {
         }
     }
     let secs = START_WAIT.as_secs();
+    // no full stop at the end, as [`restart`] may go on after it
+    let close = Some(crate::board::close_there())
+        .filter(|c| !c.is_empty())
+        .map_or_else(String::new, |c| format!(".{c}"));
     Err(Unrestarted::Unsure(Refused::new(
         format!(
-            "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board",
+            "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open in window {at} with it{close}",
             short(id)
         ),
         slow(pane),

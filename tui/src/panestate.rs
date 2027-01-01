@@ -1812,9 +1812,11 @@ pub fn claude_pane() -> String {
 }
 
 /// The call that ends the state of `pane` and drops its queued review, as a SessionStart does, for a restart that ends
-/// the claude there.
+/// the claude there. It leaves the sums to a [`recount`] after it: tmux takes 16 KB in one call, and the flags the
+/// restart keeps need them.
 pub fn ended_call(pane: &str) -> Vec<String> {
-    let off = request_call(pane, Req::Off(None), None, None);
+    let body = off_unset(pane) + &ended_unset(pane) + &since_clear(pane) + &ask_unset(pane);
+    let off = guard(pane, "1", &quoted(&body));
     queued_drop(pane, "1").into_iter().chain(off).collect()
 }
 
