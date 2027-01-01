@@ -192,7 +192,8 @@ names it. When it can go neither way, the picker says what is in the way and whi
 account still starts. While a Claude runs on the folder, it waits and says so. What cockpit
 can't tell ends no rename: when tmux doesn't answer, when the tmux server it was begun in still runs beside yours, or when neither name
 has the folder that was renamed, the picker says that the rename isn't finished, and `rename.json` stays. The folder is known by its
-inode, so one that a backup brought back is another one. Then look at it, and delete `rename.json` to leave everything as it is. A file that has the new name's path before the rename is named, and nothing
+inode, so one that a backup brought back is another one. Then look at it, and delete `rename.json` to leave everything as it is. The token
+and the saved layouts can then still have the account's other name. A file that has the new name's path before the rename is named, and nothing
 is changed, as the way back could not tell the two apart.
 
 Add account, the picker's `a`, asks for the new account's name under the list. Enter makes
