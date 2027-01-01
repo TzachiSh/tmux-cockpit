@@ -37,7 +37,7 @@ const BORDER: u16 = 2;
 fn room(say: &str, lost: &str, c: &Client) -> Result<Option<(u16, u16)>, String> {
     let g = crate::theme::Theme::load().g;
     let sized = |rows: u16| {
-        let (w, h) = fit::fit("kill", (c.w.into(), c.free.into()), (&c.most.0, &c.most.1), rows.into())?;
+        let (w, h) = fit::fit("kill", (c.w.into(), c.free.into()), (&c.most.0, &c.most.1), (0, rows.into()))?;
         Ok::<_, String>((w as u16, h as u16))
     };
     let shows = |(w, h): (u16, u16)| {

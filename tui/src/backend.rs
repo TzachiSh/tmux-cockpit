@@ -344,6 +344,7 @@ fn exit_on_hangup(cleanup: fn()) {
         // no release comes from a terminal that is gone
         DOWN.store(false, Ordering::SeqCst);
         cleanup();
+        crate::panel::capture::end_all();
         crate::data::gitsafe::drop_in_flight(crate::data::gitsafe::Caller::Thread);
         // SAFETY: nothing is left to flush to a terminal that is gone.
         unsafe { libc::_exit(0) };

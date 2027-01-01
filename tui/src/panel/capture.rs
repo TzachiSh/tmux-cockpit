@@ -8,6 +8,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
@@ -355,6 +356,7 @@ pub(crate) fn bounded_in(mut c: Command, input: Stdio, err: ErrOut) -> std::io::
         }
     }
     let mut child = c.spawn()?;
+    LIVE.fetch_add(1, Ordering::SeqCst);
     let stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout pipe"))?;
     let out = drain(stdout);
     let err = child.stderr.take().map(drain);
@@ -372,6 +374,20 @@ fn drain(mut r: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
     rx
 }
 
+/// The calls that are not dropped yet, and whether the process ends.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static ENDS: AtomicBool = AtomicBool::new(false);
+
+/// Ends every call that [`ended_while`] waits for, each killed with its group, for a process that exits by itself:
+/// the kernel then kills the child alone, and what the child had started would stay. It waits 200 ms at most.
+pub(crate) fn end_all() {
+    ENDS.store(true, Ordering::SeqCst);
+    let end = Instant::now() + 4 * SLICE;
+    while LIVE.load(Ordering::SeqCst) > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A call dropped unfinished, on an early return say, is killed with its group.
 impl Drop for Git {
     fn drop(&mut self) {
@@ -381,6 +397,8 @@ impl Drop for Git {
             unsafe { libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL) };
             let _ = self.child.wait();
         }
+        // last, as [`end_all`] lets the process exit at 0
+        LIVE.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -470,6 +488,7 @@ const SLICE: Duration = Duration::from_millis(50);
 /// once, never a sum of slices, so the slices move a caller's timing by at
 /// most one slice.
 pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> Ended {
+    let go = || go() && !ENDS.load(Ordering::SeqCst);
     let left = || end.saturating_duration_since(Instant::now());
     let recv = |rx: &Receiver<Vec<u8>>| loop {
         match rx.recv_timeout(left().min(SLICE)) {
