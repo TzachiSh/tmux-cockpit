@@ -3,7 +3,7 @@
 //! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
 //! the agent's words change and while the selection moves.
 
-use super::{count, dimmed, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
+use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
 use crate::behind::{Behind, Kind};
 use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
@@ -133,21 +133,27 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
             Says {
                 command: c.line.clone(),
                 also: p.commands.len() - 1,
-                ..of("Run", th.running, &c.desc, "", now(since(c, at)))
+                ..of(act(p), th.running, &c.desc, "", now(since(c, at)))
             }
         }
-        _ if runs && p.subs_running() > 0 && (!p.doing_runs || p.kind == "Agent") => {
-            of("Agent", th.running, &helpers(p), "", now(p.doing_since))
-        }
-        _ if runs && p.doing_runs => of(p.kind, th.running, &p.doing, "", now(p.doing_since)),
-        _ if runs => of("Thinks", th.running, "", "", now(p.idle_since)),
+        _ if runs && helped(p) => of(act(p), th.running, &helpers(p), "", now(p.doing_since)),
+        _ if runs && p.doing_runs => of(act(p), th.running, &p.doing, "", now(p.doing_since)),
+        _ if runs => of(act(p), th.running, "", "", now(p.idle_since)),
         State::Behind if !p.ended => {
             let (what, also) = left_running(p).unwrap_or_default();
             let c = p.behind.first().and_then(|b| p.command_of(b));
+            let word = match p.behind.first().map(|b| b.kind) {
+                Some(Kind::Shell) => "Runs in the background",
+                Some(Kind::Agent | Kind::Call) => "Waits for a subagent",
+                Some(Kind::Teammate) => "Waits for a teammate",
+                Some(Kind::Monitor) => "Waits for a monitor",
+                Some(Kind::Workflow) => "Waits for a workflow",
+                Some(Kind::More) | None => "Still runs",
+            };
             Says {
                 command: c.map(|c| c.line.clone()).unwrap_or_default(),
                 also,
-                ..of("Still runs", th.behind, c.map_or(&what, |c| &c.desc), "", time_of(p, at))
+                ..of(word, th.behind, c.map_or(&what, |c| &c.desc), "", time_of(p, at))
             }
         }
         _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
@@ -263,6 +269,13 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
         n => format!("  {n} more, "),
     };
     let key = if more.is_empty() { "" } else { "i" };
+    // where there is no room for the words, the sign says it
+    let beside = if w < 60 {
+        th.g.act(crate::theme::BACKGROUND)
+    } else {
+        "in the background"
+    };
+    let time = format!("{beside}  {time}");
     let what = p.command_of(first).map_or_else(|| runs(p, first), |c| shell(&c.line));
     let what = th.g.trunc(&what, w.saturating_sub(more.width() + key.len() + time.width() + 2));
     let left = vec![
