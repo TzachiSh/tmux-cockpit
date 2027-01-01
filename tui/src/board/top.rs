@@ -3,7 +3,7 @@
 //! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
 //! the agent's words change and while the selection moves.
 
-use super::{count, dimmed, left_running, needs, pane_word, row_sign, runs, task_time, time_of};
+use super::{count, dimmed, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
 use crate::behind::{Behind, Kind};
 use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
@@ -117,11 +117,17 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         _ if needs(p) => match &p.question {
             Some(q) => Says {
                 choices: q.choices.len(),
-                ..of("Asks", th.needs, &q.text, &q.choices.join(&format!(" {} ", th.g.dot)), age(p.since))
+                ..of(
+                    urgent_word(p),
+                    th.needs,
+                    &q.text,
+                    &q.choices.join(&format!(" {} ", th.g.dot)),
+                    age(p.since),
+                )
             },
-            None => of("Allow?", th.needs, &p.msg, "", age(p.since)),
+            None => of(urgent_word(p), th.needs, &p.msg, "", age(p.since)),
         },
-        State::Error if !p.ended => of("Failed", th.needs, &p.msg, "", age(p.since)),
+        State::Error if !p.ended => of(urgent_word(p), th.needs, &p.msg, "", age(p.since)),
         _ if runs && !p.commands.is_empty() => {
             let c = &p.commands[0];
             Says {
@@ -349,8 +355,9 @@ fn names(c: &Changes, w: usize) -> String {
 }
 
 /// Draws the top for agent `p` in `at`, with the parts of `plan`. `line` is `at` with the window's margins, for the line
-/// under it, and `now` is the clock in epoch seconds.
-pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, now: u64, th: &Theme) {
+/// under it, and `now` is the clock in epoch seconds. `beside`: the choices of its question stand in the box beside it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, beside: bool, now: u64, th: &Theme) {
     let row = |y: u16, h: u16| Rect { y, height: h, ..at };
     let inside = |r: Rect| Rect {
         x: r.x + IN,
@@ -358,6 +365,9 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
         ..r
     };
     let mut s = says(p, now, th);
+    if beside {
+        (s.more, s.choices) = (String::new(), 0);
+    }
     let w = usize::from(inside(at).width).saturating_sub(4);
     let most = usize::from((1 + plan.facts).min(TEXT));
     // the question comes first, and choices that don't all fit under it are only counted
