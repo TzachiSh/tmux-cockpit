@@ -5069,6 +5069,11 @@ pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
 /// changes, also in the session that `/clear` starts.
 pub(crate) const RL_OWN: &str = "own_";
 
+/// [`RL_FROM`] of the new session `sid`, which has no answer yet: its first one is a new one ([`newer`]).
+pub(crate) fn unanswered(sid: &str) -> String {
+    format!("{sid}_0_-_-_-_-")
+}
+
 /// Whether the payload's mark `line` shows an answer that `mark`, the pane's with no [`RL_OWN`], does not: the one rule of a
 /// new reading. The payload repeats the last answer's limits, so the time has grown, or a window has another share or reset
 /// under the same time, as a refused request may take none. Both only in one session: `/clear` starts the time at 0 again, and

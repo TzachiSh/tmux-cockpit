@@ -269,20 +269,22 @@ the account's file get them only from a line that shows a new answer, and only w
   `<session id>_<time>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, where the time is the payload's `cost.total_api_duration_ms`,
   the "Total time spent waiting for API responses in milliseconds". It starts with `own_` once an answer came on the login. Each
   write that changes the bill unsets it in the same call, as a switch, the mod's `held` and a new claude's `SessionStart` do.
+  A new session in a pane that had no bill gets the mark of a session with no answer yet, `<session id>_0_-_-_-_-`, in that call instead.
   The `own_` stays through a `/clear`, so the limits do too.
 - the line shows a new answer: its time is higher than the mark's, or a window has another share or reset under the same time. The
   second is for a request that is refused because the limit is used up. No run has shown what Claude Code sends then, nor whether
   such a request adds to the time. A line that is drawn again, as when the permission
   mode changes, repeats both, and a write would make its old limits look new. A session's first line has nothing to be compared
   with, as `/clear` and a new claude start the time at 0 again and a resumed conversation may bring old limits, so it counts from the
-  next answer on.
+  next answer on. Only a new session with the mark of its `SessionStart` counts from its first answer.
 
 The mark moves to a new answer, and `@panestate_rl` gets its limits, only after the account's file has them. So when Claude Code
 cancels a run between the two, or tmux does not answer, the next line files that answer. This is one tmux call more, only for a
 line that shows something new.
 
-The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
-its limits come with the first answer after it. A payload with no such time never counts, and
+The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new session's limits come with its first
+answer. Where a bill was on the pane, in a resumed session and after a restart by cockpit, the first line only sets the mark, and the limits
+come with the first answer after it. A payload with no such time never counts, and
 `tui.log` says so once for each claude.
 
 It also writes the session's name to `@cockpit_title`, the title the
