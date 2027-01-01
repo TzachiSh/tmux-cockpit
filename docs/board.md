@@ -640,7 +640,7 @@ note says so, as `jump` and `panel` do. The review's own lines go to the board's
 failure or a refusal (#2613): the board draws its `✕` and keeps it until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. One that does not fit on the key line takes up to three rows, over the last rows of the
-board: no row moves, and they are back when it goes. Over a list of three rows it takes two at most, and never the
+board: no row moves, and they are back when it goes. Over a list cut to three rows it takes two at most, and never the
 selected agent's. What still does not fit is cut at its start, as its end says what to do. Any other note fades after 5 s. A kill that succeeds leaves
 `✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
 after the kill fails (#2718), the note is
