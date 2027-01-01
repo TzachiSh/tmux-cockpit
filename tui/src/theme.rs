@@ -65,9 +65,9 @@ const ROLES: [&str; 18] = [
     "@thm_behind", // behind
 ];
 
-/// The seconds after which the circle of what still runs empties a step: 30 minutes, 1, 3 and 5 hours.
-/// scripts/lib/statusbar.conf has the same for the tabs and borders.
-pub const SINCE: [u64; 4] = [30 * 60, 3600, 3 * 3600, 5 * 3600];
+/// The seconds after which the circle of what still runs is half, and then empty: 3 and 5 hours. `@cockpit_half_from` and
+/// `@cockpit_empty_from` in scripts/lib/statusbar.conf are the same for the tabs and borders, and a test holds them together.
+pub const SINCE: [u64; 2] = [3 * 3600, 5 * 3600];
 
 /// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
 const LIGHT: &str = "light=#{E:@cockpit_light}";
@@ -295,7 +295,7 @@ pub struct Glyphs {
     pub error: &'static str,
     pub running: &'static str,
     /// What still runs behind a turn, by its age ([`SINCE`]).
-    pub since: [&'static str; 5],
+    pub since: [&'static str; 3],
     pub done: &'static str,
     pub idle: &'static str,
     /// #301: an agent whose process is gone; the board's, never a hook state
@@ -419,7 +419,7 @@ impl Glyphs {
             needs: "!",
             error: "✕",
             running: "●",
-            since: ["●", "◕", "◑", "◔", "○"],
+            since: ["●", "◑", "○"],
             done: "✓",
             idle: "·",
             ended: "–",
@@ -480,7 +480,7 @@ impl Glyphs {
             needs: "!",
             error: "x",
             running: "@",
-            since: ["@", "O", "o", ":", "."],
+            since: ["@", "o", "."],
             done: "+",
             idle: "-",
             ended: "~",

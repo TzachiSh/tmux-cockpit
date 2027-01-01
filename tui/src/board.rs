@@ -775,13 +775,9 @@ fn needs(p: &Pane) -> bool {
     p.state == State::NeedsInput && !p.ended
 }
 
-/// The row's state glyph: an ended agent has its own, never the `!` it died on.
-fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
-    if p.ended {
-        (th.g.ended, th.meta)
-    } else {
-        p.sign(th, crate::data::sessions::now())
-    }
+/// The row's state glyph at the second `now`: an ended agent has its own, never the `!` it died on.
+fn glyph(th: &Theme, p: &Pane, now: u64) -> (&'static str, ratatui::style::Color) {
+    if p.ended { (th.g.ended, th.meta) } else { p.sign(th, now) }
 }
 
 /// [`glyph`] in the list: a done agent with changes for you to review has their mark in its place. One that [`calls`]
@@ -789,14 +785,15 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
 fn row_sign(th: &Theme, p: &Pane, now: u64) -> (&'static str, Style) {
     let (sign, color) = match p.state {
         State::Done if !p.ended && p.review == "pending" => th.review_mark("pending"),
-        _ => glyph(th, p),
+        _ => glyph(th, p, now),
     };
     (sign, if calls(p, now) { th.dim(color) } else { Style::new().fg(color) })
 }
 
 /// Whether the sign of `p`, which blinks to call you, is dim at the second `now`: every other second for one that waits
-/// for you, and for what still runs since 3 hours. From 1 hour on that is one second of six. It stops once someone has opened
-/// the pane since it began to blink so. `@cockpit_calls_tab` in statusbar.conf has the same for the tabs.
+/// for you, and for what still runs since 5 hours. From 3 hours on that is one second of six. It stops once someone has opened
+/// the pane since it began to blink so. In the tabs and borders only the 5 hours blink, `@cockpit_calls_tab` and
+/// `@cockpit_calls_pane` in statusbar.conf.
 fn calls(p: &Pane, now: u64) -> bool {
     use crate::theme::SINCE;
     if needs(p) {
@@ -807,8 +804,8 @@ fn calls(p: &Pane, now: u64) -> bool {
     };
     let age = now.saturating_sub(began);
     let (from, every) = match age {
-        _ if age >= SINCE[2] => (SINCE[2], 2),
-        _ if age >= SINCE[1] => (SINCE[1], 6),
+        _ if age >= SINCE[1] => (SINCE[1], 2),
+        _ if age >= SINCE[0] => (SINCE[0], 6),
         _ => return false,
     };
     now % every == 1 && p.opened.is_none_or(|o| o < began + from)
@@ -929,7 +926,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
         return;
     }
     let g = &th.g;
-    let (gl, gl_c) = glyph(th, p);
+    let (gl, gl_c) = glyph(th, p, now);
     let (rv, rv_c) = if p.review.is_empty() {
         ("", th.meta)
     } else {
@@ -1363,9 +1360,14 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         state(State::NeedsInput),
         state(State::Error),
         state(State::Running),
+        (mark(th.sign(State::Behind, None)), "the turn ended and something still runs"),
         (
-            mark(th.glyph(State::Behind)),
-            "the turn ended and something still runs. It empties at 30m, 1h, 3h and 5h, and blinks from 1h until you open it",
+            mark(th.sign(State::Behind, Some(crate::theme::SINCE[0]))),
+            "the same for 3 hours or more. It blinks gently until you open the pane",
+        ),
+        (
+            mark(th.sign(State::Behind, Some(crate::theme::SINCE[1]))),
+            "the same for 5 hours or more. It blinks like the ! until you open the pane, in the tabs and borders too",
         ),
         state(State::Done),
         state(State::Unknown),
@@ -2816,7 +2818,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     }
     spans.push(Span::styled(word, Style::new().fg(word_c)));
     spans.push(col(action, action_w, th.meta));
-    let old = p.began().is_some_and(|(t, _)| look.now.saturating_sub(t) >= crate::theme::SINCE[2]);
+    let old = p.began().is_some_and(|(t, _)| look.now.saturating_sub(t) >= crate::theme::SINCE[0]);
     let time_c = match () {
         _ if urgent(p) => th.needs,
         _ if old && !p.ended => th.behind,

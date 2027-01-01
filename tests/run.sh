@@ -1117,12 +1117,12 @@ for min in 1 2; do
         mileft "${MIP[1]}" 5; }
     until_out claude "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[min]}" '#{pane_current_command}' >/dev/null
     migot=''
-    for mistep in 0:● 1805:◕ 3605:◑ 10805:◔ 18005:○; do
+    for mistep in 0:● 10740:● 10805:◑ 17940:◑ 18005:○; do
         mileft "${MIP[min]}" "${mistep%%:*}"
         until_out "${mistep#*:}" mitab >/dev/null
         migot+=$(mitab)
     done
-    is "a tab's circle empties after 30 minutes, 1, 3 and 5 hours, agents in the window: $min" '●◕◑◔○' "$migot"
+    is "a tab's circle is half after 3 hours and empty after 5, agents in the window: $min" '●●◑◑○' "$migot"
 done
 # The first of the two asks, and then moves into a window that stays as its own does.
 TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1

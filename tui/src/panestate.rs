@@ -70,9 +70,9 @@ const SHOWN: &str = "#{?%O%,#{@panestate},} ";
 // The known start of what still runs behind each of the window's panes in `behind`, for its tab's circle, while that is
 // the window's state. [`summed`] leaves the oldest one.
 const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
-// The same of the panes that nobody opened since their work passed 3 hours: a tab's circle blinks once its start here is 3
-// hours ago. `@cockpit_opened_mark` in cockpit.tmux has the pane recounted when it is opened.
-const CALLS: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{&&:#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}},#{e|<:#{e|-:#{@cockpit_opened},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind}},10800}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
+// The same of the panes that nobody opened since their work passed 5 hours (`%LONG%`): a tab's circle blinks once its start
+// here is 5 hours ago. `@cockpit_opened_mark` in cockpit.tmux has the pane recounted when it is opened.
+const CALLS: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{&&:#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}},#{e|<:#{e|-:#{@cockpit_opened},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind}},%LONG%}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in every session.
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
@@ -106,7 +106,7 @@ fn formats() -> [(&'static str, String); 10] {
     [
         ("state", a(STATE)),
         ("since", a(SINCE)),
-        ("calls", a(CALLS)),
+        ("calls", a(&CALLS.replace("%LONG%", &crate::theme::SINCE[1].to_string()))),
         ("review", a(REVIEW)),
         ("nb", a(NB)),
         ("ne", a(NE)),

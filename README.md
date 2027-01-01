@@ -21,7 +21,7 @@ phone.
 | blocked | `!` | red | waiting on **you**: a permission prompt |
 | failed | `✕` | red | a turn failed (an API error) |
 | works | `●` | green | its turn runs |
-| still runs | `● ◕ ◑ ◔ ○` | yellow | its turn ended, and something it started still runs. The circle empties with the time |
+| still runs | `● ◑ ○` | yellow | its turn ended, and something it started still runs. The circle is half from 3 hours on and empty from 5 |
 | done | `✓` | grey | finished, and nothing runs any more |
 | idle | `·` | grey | an agent with nothing happening |
 | unread review | `◆` | blue | finished work nobody has read yet |
