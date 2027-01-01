@@ -16,7 +16,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 use std::path::PathBuf;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// The columns that the border and the margins take. The words stand under the agent's name.
 const AROUND: u16 = 5;
@@ -28,6 +28,8 @@ const LATE_MS: u64 = 30_000;
 const ARRIVES: Duration = Duration::from_secs(10);
 /// How long a change waits for another board, which holds the lock for a read and a write of one small file.
 const LOCK_WAIT: Duration = Duration::from_millis(200);
+/// How often it asks tmux whether a pane is closed.
+const ASKS: Duration = Duration::from_secs(1);
 /// Words that nobody touched for so long go, as those of the panel do.
 const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
 
@@ -188,6 +190,8 @@ pub struct Message {
     gone: bool,
     /// the agents of the last look for words whose pane is closed
     looked: Option<Vec<String>>,
+    /// when it asked tmux for its panes last
+    asked: Option<Instant>,
     /// what the board's note is to say
     note: Option<String>,
 }
@@ -289,6 +293,7 @@ impl Message {
         *self = Message {
             files: self.files.take(),
             looked: self.looked.take(),
+            asked: self.asked,
             note: self.note.take(),
             kept: Kept {
                 pane: id.into(),
@@ -441,6 +446,11 @@ impl Message {
         let all = self.all().into_iter().filter_map(|(name, path)| Some((of(&name)?, path)));
         let all: Vec<_> = all.filter(|(id, _)| !ids.contains(id) && self.writes() != Some(id)).collect();
         if !all.is_empty() {
+            // a send to such a pane may go on for a while, and the board's loop comes here many times a second
+            if self.asked.is_some_and(|t| t.elapsed() < ASKS) {
+                return;
+            }
+            self.asked = Some(Instant::now());
             let Some(panes) = crate::data::tmux(&["list-panes", "-a", "-F", "#{pane_id}"]) else {
                 return;
             };
@@ -506,7 +516,7 @@ impl Message {
         let Some(p) = p.filter(|_| !self.under_way() && !self.kept.text.trim().is_empty()) else {
             return Did::Stays;
         };
-        let (who, read, mut asks) = (Who::of(p), self.kept.text.clone(), None);
+        let (who, read, mut asks, mut ours) = (Who::of(p), self.kept.text.clone(), None, None);
         self.with(|s| {
             if s.kept.at > 0 {
                 return; // another board sends them
@@ -518,6 +528,7 @@ impl Message {
                 asks = Some("What runs there changed since you began to write. Enter sends it there");
             } else {
                 (s.kept.at, s.kept.sent) = (now_ms(), read);
+                ours = Some(s.kept.at);
                 s.went = Went::Sending;
             }
         });
@@ -525,7 +536,7 @@ impl Message {
             self.went = Went::Not(asks.into());
             return Did::Asks;
         }
-        let at = self.kept.at;
+        let Some(at) = ours else { return Did::Stays };
         if let Err(why) = self.start_send() {
             self.with(|s| {
                 if s.kept.at == at {
