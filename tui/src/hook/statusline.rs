@@ -15,11 +15,45 @@ use unicode_width::UnicodeWidthStr;
 
 /// The least columns a model's name that has no room whole is cut to. With less it is left out.
 const NAME_W: usize = 24;
-/// The same for the account's name.
-const ACCOUNT_W: usize = 8;
-/// A bar's cells, those of one in a line that has no room for all its parts, and none where the limits
-/// have no room beside such bars. The number always stays.
-const BAR: [usize; 3] = [10, 5, 0];
+
+/// What a line has beside its numbers and the words of a warning.
+#[derive(Clone, Copy)]
+struct Way {
+    /// The thinking level.
+    level: bool,
+    /// A bar's cells.
+    bar: usize,
+    /// How many of the numbers of what the session used.
+    numbers: usize,
+    /// The word "used".
+    used: bool,
+    /// The model's name, and whether it is cut to the room it has.
+    model: Option<bool>,
+}
+
+const WHOLE: Way = Way {
+    level: true,
+    bar: 10,
+    numbers: 2,
+    used: true,
+    model: Some(false),
+};
+const NO_LEVEL: Way = Way { level: false, ..WHOLE };
+const SHORT_BARS: Way = Way { bar: 5, ..NO_LEVEL };
+const ONE_NUMBER: Way = Way { numbers: 1, ..SHORT_BARS };
+const NO_NUMBERS: Way = Way { numbers: 0, ..SHORT_BARS };
+const NO_USED: Way = Way { used: false, ..NO_NUMBERS };
+const NO_BARS: Way = Way { bar: 0, ..NO_USED };
+const CUT_MODEL: Way = Way {
+    model: Some(true),
+    ..NO_BARS
+};
+const NO_MODEL: Way = Way { model: None, ..NO_BARS };
+/// What goes, one thing after the other, until the line fits. The account goes last, and the line without it has what fits by the
+/// same order. So a wider line never shows less of the account than a narrower one.
+const WAYS: [Way; 9] = [
+    WHOLE, NO_LEVEL, SHORT_BARS, ONE_NUMBER, NO_NUMBERS, NO_USED, NO_BARS, CUT_MODEL, NO_MODEL,
+];
 
 /// What the payload says, by the names of
 /// <https://code.claude.com/docs/en/statusline>, "Available data".
@@ -314,11 +348,22 @@ pub fn mark(payload: &[u8]) -> Option<String> {
     job_mark(v.get("session_id")?.as_str()?)
 }
 
+/// A part after the limits, which no narrow line takes out by its rank.
+fn grey(joined: bool, text: String) -> Part {
+    Part {
+        rank: u8::MAX,
+        joined,
+        text: vec![(text, Color::Reset)],
+        link: None,
+    }
+}
+
 impl Seen {
-    /// The parts of the line with bars of `n` cells, each in its place, but for the model: how much of the
+    /// The parts of the line by `way`, each in its place, but for the model: how much of the
     /// context and of each limit is used, one that is low with a mark and in a colour, and what comes next
     /// for it. The word "used" stands once, on the part that stays at any width.
-    fn parts(&self, n: usize, look: &Look) -> Vec<Part> {
+    fn parts(&self, way: Way, look: &Look) -> Vec<Part> {
+        let n = way.bar;
         let (th, g) = (&look.th, &look.th.g);
         let mut parts = vec![];
         let mut put = |rank: [u8; 3], name: &str, used: u8, next: Option<String>| {
@@ -361,78 +406,61 @@ impl Seen {
             let Some(w) = w else { continue };
             put(rank, name, w.used, next(w, name == "7d", self.now));
         }
-        if let Some((s, _)) = parts.iter_mut().min_by_key(|p| p.rank).and_then(|p| p.text.last_mut()) {
+        if way.used
+            && let Some((s, _)) = parts.iter_mut().min_by_key(|p| p.rank).and_then(|p| p.text.last_mut())
+        {
             s.push_str(" used");
         }
         parts
     }
 
-    /// The parts the line has in `w` columns with bars of `n` cells: [`Seen::parts`], then the model, its thinking level, the
-    /// account and the numbers of what the session used. Where not all fits, the parts come in by rank until one does not fit. The model is the last but its level, and its name is
-    /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
-    /// one.
-    fn fitted(&self, n: usize, w: usize, look: &Look) -> Vec<Part> {
-        // what comes after the limits has no rank: it comes in only where they all fit
-        let grey = |joined: bool, text: String| Part {
-            rank: u8::MAX,
-            joined,
-            text: vec![(text, Color::Reset)],
-            link: None,
+    /// The parts the line has by `way`: [`Seen::parts`], then the model, its thinking level, `account` and the numbers, where a 0
+    /// is none. None where they don't fit in `w` columns. A model with nothing before it stays, cut in the middle, while any
+    /// of it fits.
+    fn fitted(&self, way: Way, account: Option<&str>, w: usize, look: &Look) -> Option<Vec<Part>> {
+        let mut parts = self.parts(way, look);
+        let after = account.map_or(0, |a| 3 + a.width());
+        let alone = parts.is_empty();
+        let left = w.saturating_sub(after + if alone { 0 } else { width(&parts) + 3 });
+        let room = match way.model {
+            Some(false) => usize::MAX,
+            Some(true) if left >= NAME_W => left,
+            _ if alone => left,
+            _ => 0,
         };
-        let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
-        let mut parts = self.parts(n, look);
-        let account = look.payer.name().unwrap_or_default();
-        // the columns of each with its gap, none for one that is not there
-        let level = if self.effort.is_empty() { 0 } else { 1 + self.effort.width() };
-        let named = if account.is_empty() { 0 } else { 3 + account.width() };
-        let mut kept = true;
-        while parts.len() > 1 && width(&parts) > w {
-            let last = parts.iter().map(|p| p.rank).max();
-            parts.retain(|p| Some(p.rank) != last);
-            kept = false;
+        let model = look.th.g.trunc_middle(&self.model, room);
+        if !model.is_empty() {
+            parts.push(grey(false, model));
         }
-        let left = free(&parts);
-        if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
-            parts.push(grey(false, look.th.g.trunc_middle(&self.model, left)));
-            // the account comes before the level, which stands between it and the model
-            let left = left.saturating_sub(self.model.width());
-            if level > 0 && level + named <= left {
-                parts.push(grey(true, self.effort.clone()));
-            }
-            if named > 0 && (named <= left || left >= 3 + ACCOUNT_W) {
-                let room = w.saturating_sub(width(&parts) + 3);
-                parts.push(grey(false, look.th.g.trunc(account, room)));
-            }
-            // the numbers come in last, and a 0 is none
-            for (what, n) in ["skills", "mcp"].into_iter().zip(self.used).filter(|(_, n)| *n > 0) {
-                let text = format!("{what} {n}");
-                if level + named > left || text.width() > free(&parts) {
-                    break;
-                }
-                parts.push(Part {
-                    link: Some((USED, text.clone())),
-                    ..grey(false, text)
-                });
-            }
+        if way.level && !self.effort.is_empty() {
+            parts.push(grey(true, self.effort.clone()));
         }
-        parts
+        parts.extend(account.map(|a| grey(false, a.into())));
+        let numbers = ["skills", "mcp"].into_iter().zip(self.used).filter(|(_, n)| *n > 0);
+        parts.extend(numbers.take(way.numbers).map(|(what, n)| {
+            let text = format!("{what} {n}");
+            Part {
+                link: Some((USED, text.clone())),
+                ..grey(false, text)
+            }
+        }));
+        (width(&parts) <= w).then_some(parts)
     }
 
-    /// The line in `w` columns: what fits ([`Seen::fitted`]), with short bars only where they let more in, a part or more of
-    /// a name, and with none only where they let in more of the limits. A worker's marker `mark` stands for the first dot, and leads a line that has none.
+    /// The line in `w` columns: the first of [`WAYS`] that fits, with the account or else without it. Where not even the last one fits,
+    /// the parts of the highest rank go until the rest does, and the one of the lowest stays at any width, the context when there is one. A worker's marker `mark` stands for the first dot, and leads a line that has none.
     pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
         // the marker may lead, with its space
         let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
-        let [long, short, none] = BAR.map(|n| self.fitted(n, w, look));
-        let limits = |p: &[Part]| p.iter().filter(|p| p.rank < u8::MAX).count();
-        let says = |p: &[Part]| (p.len(), p.last().map_or(0, Part::width));
-        let parts = if width(&long) <= w && says(&long) >= says(&short) && limits(&long) >= limits(&none) {
-            long
-        } else if width(&short) <= w && limits(&short) >= limits(&none) {
-            short
-        } else {
-            none
-        };
+        let account = look.payer.name().map(crate::data::accounts::shown);
+        let fits = [account.as_deref(), None]
+            .into_iter()
+            .find_map(|a| WAYS.iter().find_map(|way| self.fitted(*way, a, w, look)));
+        let mut parts = fits.unwrap_or_else(|| self.parts(NO_MODEL, look));
+        while parts.len() > 1 && width(&parts) > w {
+            let last = parts.iter().map(|p| p.rank).max();
+            parts.retain(|p| Some(p.rank) != last);
+        }
         let (mut line, mut mark) = (String::new(), mark);
         for (i, p) in parts.iter().enumerate() {
             match i {
@@ -605,24 +633,26 @@ mod tests {
         let half = used(52, 42);
         let name = "eu.anthropic.claude-fable-5-2-20261104-v1:0 (1M context)";
         let short = "context ━━╸── 52% used · 5h ━━─── 42% · 7d ╸──── 18%";
+        let bare = "context 52% · 5h 42% · 7d 18%";
         let whole = "context ━━━━━───── 52% used · 5h ━━━━────── 42% · 7d ━╸──────── 18% · Fable 5.2\n";
         assert_eq!(line("Fable 5.2", &half, "106", None), whole);
         assert_eq!(line("Fable 5.2", &half, "106", Some("M")), whole.replacen('·', "M", 1));
         assert_eq!(line(name, &half, "115", None), format!("{short} · {name}\n"));
-        assert_eq!(line(name, &half, "86", None), format!("{short} · eu.anthropic.… (1M context)\n"));
-        assert_eq!(line("Fable 5.2", &half, "56", None), format!("{short}\n"));
-        // a phone has the numbers alone
-        assert_eq!(line("Fable 5.2", &half, "44", None), "context 52% used · 5h 42% · 7d 18%\n");
-        assert_eq!(line("Fable 5.2", &half, "22", Some("M")), "M context 52% used\n");
         assert_eq!(
-            line("Fable 5.2", &used(1, 100), "44", None),
-            "context 1% used · ⚠ 5h 100% · 7d 18%\n"
+            line(name, &half, "86", None),
+            format!("{bare} · eu.anthropic.claude-fable…261104-v1:0 (1M context)\n")
         );
-        assert_eq!(line("Fable 5.2", &used(99, 0), "44", None), "⚠ context 99% used · 5h 0% · 7d 18%\n");
+        assert_eq!(line("Fable 5.2", &half, "56", None), format!("{bare} · Fable 5.2\n"));
+        // a phone has the numbers alone
+        assert_eq!(line("Fable 5.2", &half, "44", None), format!("{bare}\n"));
+        assert_eq!(line("Fable 5.2", &half, "22", Some("M")), "M context 52%\n");
+        assert_eq!(line("Fable 5.2", &used(1, 100), "44", None), "context 1% · ⚠ 5h 100% · 7d 18%\n");
+        assert_eq!(line("Fable 5.2", &used(99, 0), "44", None), "⚠ context 99% · 5h 0% · 7d 18%\n");
         // a limit that is used up stays beside a full context
-        assert_eq!(line("Fable 5.2", &used(99, 100), "42", None), "⚠ context 99% used · ⚠ 5h 100%\n");
+        assert_eq!(line("Fable 5.2", &used(99, 100), "37", None), "⚠ context 99% · ⚠ 5h 100%\n");
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
         assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthr…ontext)\n");
+        assert_eq!(line("Fable\\n 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
         // a worker's marker takes two columns of the room
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "14", Some("M")), "M Fabl…5.2\n");
         // a plan can have one limit alone
@@ -656,16 +686,19 @@ mod tests {
         assert_eq!(pace(55, 45), format!("context ━━━━━───── 52% used · {fast} · Fable 5.2 high\n"));
         let calm = "context ━━━━━───── 52% used · 5h ━━━━━───── 54% · 7d ━━━━────── 43% · Fable 5.2 high\n";
         assert_eq!(pace(54, 43), calm);
-        // the bar stays long where a short one lets no more in
+        // the level goes before the bar gets short
         let says = r#""context_window":{"used_percentage":52},"effort":{"level":"xhigh"}"#;
-        assert_eq!(line("Fable 5.2", says, "43", None), "context ━━━━━───── 52% used · Fable 5.2\n");
-        assert_eq!(line("Fable 5.2", says, "44", None), "context ━━╸── 52% used · Fable 5.2 xhigh\n");
+        assert_eq!(line("Fable 5.2", says, "48", None), "context ━━━━━───── 52% used · Fable 5.2\n");
+        assert_eq!(
+            line("Fable 5.2", says, "49", None),
+            "context ━━━━━───── 52% used · Fable 5.2 xhigh\n"
+        );
         // the account, and no limit where nobody knows whose it is
         let on = |cols: &str, payer: Payer| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week},"effort":{{"level":"high"}}}}"#);
             read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(payer), None)
         };
-        let end = "Fable 5.2 high · work-billing\n";
+        let end = "Fable 5.2 high · account work-billing\n";
         let login = |answer| Payer::Login {
             name: Some("work-billing".into()),
             answer,
@@ -680,10 +713,32 @@ mod tests {
             format!("context ━━━━━───── 52% used · {end}")
         );
         assert_eq!(on("106", Payer::Unknown), "context ━━━━━───── 52% used · Fable 5.2 high\n");
-        assert_eq!(
-            on("67", login(Answer::Seen)),
-            "context ━━╸── 52% used · 7d ╸──── 18% · Fable 5.2 · work-billi…\n"
-        );
+        // one thing after the other goes for the account, which stays whole and shows at every larger width
+        let seen = |cols: &str| on(cols, login(Answer::Seen));
+        let named = "Fable 5.2 · account work-billing\n";
+        assert_eq!(seen("86"), format!("context ━━━━━───── 52% used · 7d ━╸──────── 18% · {named}"));
+        assert_eq!(seen("85"), format!("context ━━╸── 52% used · 7d ╸──── 18% · {named}"));
+        assert_eq!(seen("75"), format!("context ━━╸── 52% · 7d ╸──── 18% · {named}"));
+        assert_eq!(seen("70"), format!("context 52% · 7d 18% · {named}"));
+        assert_eq!(seen("58"), "context 52% · 7d 18% · account work-billing\n");
+        // with no room for it, the rest comes back
+        assert_eq!(seen("46"), "context 52% · 7d 18% · Fable 5.2\n");
+        let mut shown = false;
+        for w in 44..=120 {
+            let line = seen(&w.to_string());
+            let has = line.ends_with("· account work-billing\n");
+            assert!(
+                line.trim_end().width() <= w - 4 && !line.contains('…') && has >= shown,
+                "{w}: {line}"
+            );
+            shown = has;
+        }
+        // a new session has the model and the account alone, and no dot before the one that is left
+        let new = read(br#"{"model":{"display_name":"Fable 5.2"}}"#, 0).unwrap();
+        let new = |w| new.line(w, &Look::shipped(login(Answer::Seen)), None);
+        assert_eq!(new(32), "Fable 5.2 · account work-billing\n");
+        assert_eq!(new(20), "account work-billing\n");
+        assert_eq!(new(19), "Fable 5.2\n");
         // the numbers go first, the servers' before the skills', and none is a 0
         let on = |cols: &str, used| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
