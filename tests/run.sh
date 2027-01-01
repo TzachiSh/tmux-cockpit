@@ -3749,9 +3749,9 @@ mb send-keys -t "$MBW" -l 'words for a closed one'
 until_cap "$MB" "$MBW" '*words for a closed one*'
 mb kill-pane -t "${MBP[0]}"
 until_cap "$MB" "$MBW" '*agent1 is gone*'
-mb send-keys -t "$MBW" Enter; sleep 0.5
+mb send-keys -t "$MBW" Enter
 mb send-keys -t "$MBW" Escape
-until_cap "$MB" "$MBW" '*paste list*'
+until_out 'words for a closed one' mb list-buffers -F '#{buffer_sample}'   # the box names the paste list before they are in it
 is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
     "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
 mb kill-server >/dev/null 2>&1
