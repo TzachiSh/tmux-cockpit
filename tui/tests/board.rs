@@ -460,3 +460,66 @@ fn the_list_never_moves_by_itself() {
     let under = Rect { y: 1, height: 22, ..area };
     assert_eq!(nav.list_room(&ps, under), 3);
 }
+
+/// What still runs behind a turn has a full circle, from 3 hours on a half one and from 5 an empty one. The half one dims for
+/// one second of six and the empty one for every other, until someone opens the pane. One opened at 4 hours calls again at 5.
+#[test]
+fn a_circle_is_half_from_3_hours_and_empty_from_5() {
+    const START: u64 = 1_800_000_000;
+    let (h, th) = (3600, cockpit_tui::theme::Theme::fixed());
+    // the sign of the agent's row, and in how many of the six seconds from that age on it is dim
+    let drawn = |age: u64, opened: Option<u64>| {
+        let mut p = pane("%1", "w:0", "server", "behind");
+        p.behind = cockpit_tui::behind::parse(&format!("shell {START} b1 The dev server"));
+        p.opened = opened.map(|o| START + o);
+        let ps = [p];
+        let signs: Vec<_> = (0..6)
+            .map(|s| {
+                let mut nav = board::Nav::new("%1".into());
+                nav.settle(&ps, Rect::new(0, 0, 97, 30));
+                nav.clock = START + age + s;
+                let v = board::View {
+                    panes: &ps,
+                    pvs: &[],
+                    th: &th,
+                    sel: 0,
+                    top: 0,
+                    clock: nav.clock,
+                    note: None,
+                    help: None,
+                    go: None,
+                    stale: None,
+                    lost: false,
+                    never: false,
+                    cause: None,
+                    list: Some(&nav),
+                    confirm: None,
+                    poll_err: "",
+                };
+                let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(97, 30)).unwrap();
+                t.draw(|f| {
+                    board::render(f, f.area(), &v);
+                })
+                .unwrap();
+                let circle = |c: &&ratatui::buffer::Cell| ["●", "◑", "○"].contains(&c.symbol());
+                let c = t.backend().buffer().content().iter().rfind(circle).expect("a circle").clone();
+                (c.symbol().to_string(), c.fg)
+            })
+            .collect();
+        let dim = signs.iter().filter(|(_, c)| *c != th.behind).count();
+        (signs[0].0.clone(), dim)
+    };
+    let all = [
+        (0, None, "●", 0),
+        (3 * h - 6, None, "●", 0),
+        (3 * h, None, "◑", 1),
+        (4 * h, Some(4 * h), "◑", 0),
+        (5 * h - 6, None, "◑", 1),
+        (5 * h, None, "○", 3),
+        (5 * h, Some(4 * h), "○", 3),
+        (6 * h, Some(5 * h), "○", 0),
+    ];
+    for (age, opened, sign, dim) in all {
+        assert_eq!(drawn(age, opened), (sign.to_string(), dim), "{age} s, opened at {opened:?}");
+    }
+}
