@@ -5,7 +5,7 @@ use crate::data::accounts::rename::{End, Kind, LOCK, Note, Place, Step, Tmux, id
 use crate::data::accounts::runs::{self, Found};
 use crate::data::accounts::{self, shown};
 use crate::data::agents::{proc_mark, proc_root};
-use crate::data::{TmuxError, global_option, slot_listing, tmux_said, tmux_write_said};
+use crate::data::{Reread, TmuxError, global_option, rows_by, slot_listing, tmux_said, tmux_write_said};
 use crate::store::{Held, hold};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -35,10 +35,8 @@ impl Tmux for Live {
         };
         match place {
             Place::Global(o) => global_option(o),
-            Place::Pane(pane, o) => {
-                let said = tmux_said(&["display-message", "-p", "-t", pane, &format!("#{{{o}}}")]);
-                said.map(|v| v.trim_end_matches('\n').into()).or_else(gone)
-            }
+            // none for a pane that ended
+            Place::Pane(pane, o) => crate::layout::pane_read("rename read", pane, &format!("#{{{o}}}")).map(Option::unwrap_or_default),
             Place::Env(session) => {
                 let of = session.as_deref().map_or(vec!["-g"], |s| vec!["-t", s]);
                 let said = tmux_said(&[&["show-environment"], &of[..], &[ENV]].concat());
@@ -505,8 +503,18 @@ fn plan(root: &Path, home: &str, old: &str, new: &str, settings: Option<&Path>, 
     for (pane, cfg) in rows.iter().filter_map(|r| r.split_once('\u{1f}')) {
         p.tmux(Place::Pane(pane.into(), CFG.into()), Kind::Paths, cfg, CFG)?;
     }
-    let sessions = tmux_said(&["list-sessions", "-F", "#{session_id}"]).map_err(|e| format!("tmux gave no sessions: {e}"))?;
-    for s in std::iter::once(None).chain(sessions.lines().map(|s| Some(s.to_string()))) {
+    let sessions = rows_by(
+        tmux_said,
+        &["list-sessions"],
+        "#{session_id}",
+        "rename sessions",
+        "list of sessions",
+    )
+    .map_err(|e| match e {
+        Reread::Tmux(e) => said(e),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })?;
+    for s in std::iter::once(None).chain(sessions.into_iter().map(Some)) {
         let place = Place::Env(s);
         let was = Live.get(&place)?;
         p.tmux(place, Kind::Paths, &was, ENV)?;
