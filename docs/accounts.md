@@ -190,9 +190,10 @@ was cut off, as by a stop of the computer, is ended by the next start of cockpit
 step was done. It is finished too when there is another folder with the old name by then. That one stays as it is, and the picker
 names it. When it can go neither way, the picker says what is in the way and which folder has your login and conversations, and the
 account still starts. While a Claude runs on the folder, it waits and says so. What cockpit
-can't tell ends no rename: when tmux doesn't answer, when the tmux server it was begun in still runs beside yours, or when neither name
-has the folder that was renamed, the picker says that the rename isn't finished, and `rename.json` stays. The folder is known by its
-inode, so one that a backup brought back is another one. Then look at it, and delete `rename.json` to leave everything as it is. The token
+can't tell ends no rename: when tmux doesn't answer, when the tmux server it was begun in still runs beside yours, or when a folder can't
+be read, the picker says that the rename isn't finished, and `rename.json` stays. Put right what stopped it, and the next opening of the
+picker ends the rename. Only when neither name has the folder that was renamed may you delete `rename.json`, to leave everything as it is. The
+folder is known by its inode, so one that a backup brought back is another one. The token
 and the saved layouts can then still have the account's other name. A file that has the new name's path before the rename is named, and nothing
 is changed, as the way back could not tell the two apart.
 
