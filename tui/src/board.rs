@@ -2765,7 +2765,11 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
 /// How many messages of other agents wait for an agent that rests, and what brings it to them.
 fn mail(p: &Pane) -> Option<(usize, &'static str)> {
     let rests = !p.ended && !p.other && p.state >= State::Behind;
-    let by = if p.wakes { "type there to go on" } else { "run /reload-plugins there" };
+    let by = if p.wakes {
+        "type there to go on"
+    } else {
+        "run /reload-plugins there"
+    };
     (rests && p.unread > 0).then_some((p.unread, by))
 }
 
