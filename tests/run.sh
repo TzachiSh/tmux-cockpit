@@ -3842,6 +3842,7 @@ $([ -e "$KA/act" ] && echo yes || echo no)"
 KBO="cockpit-kbo-$$"; SOCKS="$SOCKS $KBO"; mkdir "$KBD/p=q 'r'"
 ln -s "$COCKPIT_TUI_BIN" "$KBD/p=q 'r'/cockpit-tui"
 "$TMUX_REAL" -L "$KB" set -g @cockpit_tui_cmd "$(tq "$KBD/p=q 'r'/cockpit-tui")"
+"$TMUX_REAL" -L "$KB" set-environment -g TMUX_COCKPIT_DIR "$DIR"   # where the menu finds scripts/popup-ask
 KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec sleep 3600')
 attach_client "$KBO" 100 30 "$KB" two
 "$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
