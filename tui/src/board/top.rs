@@ -5,6 +5,7 @@
 
 use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
 use crate::behind::{Behind, Kind};
+use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
 use crate::data::words::Command;
@@ -22,6 +23,8 @@ use unicode_width::UnicodeWidthStr;
 const FACTS: u16 = 4;
 /// The most rows of text in the frame.
 const TEXT: u16 = 4;
+/// The rows of the text while the agent thinks, always as many, as what stands there changes meanwhile.
+const THINKS: usize = 2;
 /// The rows it always has: the first line, the frame with one row of text, and the line over the list.
 const FIXED: u16 = 5;
 /// The most rows of all of it.
@@ -158,6 +161,20 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         }
         _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
         _ => of("Said", th.meta, &p.said_all, "", age(p.since)),
+    }
+}
+
+/// What the frame says of `p` where the last action has no words: in grey, what it said last in this turn, else why there is
+/// nothing. Empty when nobody can tell.
+fn unsaid(p: &Pane) -> &str {
+    // a claude that was just started has no state yet either
+    let claude = claude_cmd(&p.cmd) || !p.claude.is_empty();
+    match () {
+        _ if p.other || p.state == State::Unknown && !claude => "Cockpit can't see what it does.",
+        _ => match p.said_now.as_deref() {
+            Some("") => "It has said nothing yet.",
+            said => said.unwrap_or_default(),
+        },
     }
 }
 
@@ -386,17 +403,29 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         (s.more, s.choices) = (String::new(), 0);
     }
     let w = usize::from(inside(at).width).saturating_sub(4);
-    let most = usize::from((1 + plan.facts).min(TEXT));
+    let mut most = usize::from((1 + plan.facts).min(TEXT));
+    // the words of the turn before would say the opposite of the frame, so `facts` leaves them out too
+    let bare = s.text.is_empty() && s.more.is_empty() && s.command.is_empty();
+    if bare {
+        s.more = unsaid(p).into();
+    }
+    let thinks = bare && p.state == State::Running && !p.ended;
+    if thinks {
+        most = most.min(THINKS);
+    }
     // the question comes first, and choices that don't all fit under it are only counted
     let counted = s.choices > 0 && wrap(&s.text, w).len() + wrap(&s.more, w).len() > most;
     if counted {
         s.more.clear();
     }
-    let text = rows_of(&s, most, w, th);
+    let mut text = rows_of(&s, most, w, th);
+    if thinks {
+        text.resize(most, Line::default());
+    }
     let h = text.len() as u16 + 2;
     // what the text leaves of the facts. A row that has nothing true to say stands empty over the first line
     let room = plan.facts + 3 - h;
-    let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), s.word == "Said", th);
+    let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), bare || s.word == "Said", th);
     rows.truncate(room.into());
     let facts_h = rows.len() as u16;
     let who = at.y + u16::from(plan.air) + room - facts_h;
