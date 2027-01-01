@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 mod live;
+pub mod message;
 mod top;
 use live::{Back, Shot, Wants, screen_lines};
 
@@ -580,7 +581,10 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
             ("w", if nav.live { "hide live" } else { "live" }),
         ]),
     };
-    if v.list.is_some() {
+    // beside the live screen the key for a message has the place of the help's
+    if v.list.is_some_and(|n| n.live) && p.is_some() {
+        ks.extend(chrome::pairs(&[(v.th.g.key_tab, "message"), ("esc", "close")]));
+    } else if v.list.is_some() {
         ks.extend(chrome::pairs(&[("?", "signs and keys"), ("esc", "close")]));
     }
     // a kept filter: esc clears it before it closes anything (7.1)
@@ -1485,6 +1489,14 @@ pub const KEYS: &[Key] = &[
         on: On::Both,
     },
     Key {
+        keys: "⇥",
+        desc: "with the agent's screen open: write it a message",
+        grp: Grp::Act,
+        acts: &[Act::Next],
+        hint: "",
+        on: On::List,
+    },
+    Key {
         keys: "1-9",
         desc: "tile by number",
         grp: Grp::Move,
@@ -2161,6 +2173,8 @@ pub struct Nav {
     found: Option<bool>,
     /// how the list stood when the find field opened
     before: Option<Back>,
+    /// the box under the agent's screen
+    pub msg: message::Message,
 }
 
 /// A wheel notch on the list, in rows.
@@ -2198,6 +2212,7 @@ impl Nav {
             gaps: true,
             found: None,
             before: None,
+            msg: message::Message::default(),
         }
     }
 
@@ -2319,7 +2334,11 @@ impl Nav {
     }
 
     /// The most rows of a failure note. A list cut to [`live::LIST_LOW`] rows gives it one at most, and never the selection's.
+    /// While a person writes in the box it has the key line's row alone.
     fn note_rows(&self, ps: &[Pane]) -> usize {
+        if self.msg.writes().is_some() {
+            return 1;
+        }
         let rows = self.rows(ps);
         // a popup is only as high as a short list, which is no low window
         if self.page.is_some() || self.room > usize::from(live::LIST_LOW) || rows.len() <= self.room {
@@ -2844,6 +2863,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let hints = if nav.field {
         // the field has the keys, so its keys are the bar (D19)
         find_hints(&th.g, !rows.is_empty())
+    } else if nav.msg.writes().is_some() {
+        chrome::pairs(&[("Enter", "send"), ("esc", "to the board")])
     } else if rows.is_empty() && nav.filtering() {
         chrome::pairs(&[("/", "edit"), ("?", "keys"), ("esc", "clear filter")])
     } else {
@@ -2854,7 +2875,10 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let whole = area;
     let (area, side) = live::split(area, nav.live);
     let mut drawn = frame(f, area, v, hints, count);
-    live::draw(f, whole, v, nav, on);
+    live::draw(f, whole, v, nav, &mut drawn);
+    if nav.covers(v.panes, whole) {
+        return drawn;
+    }
     let mut body = chrome::with_margin(area, chrome::room(area).body);
     let text = chrome::room(area).body;
     if head <= body.height {
@@ -3311,15 +3335,21 @@ pub fn read_state(path: &std::path::Path) -> Result<Option<Saved>, String> {
     parse_state(&read_small(path, STATE_MAX)?).map(Some)
 }
 
-/// Created new beside it with `O_NOFOLLOW`, mode 0600, then renamed over it:
-/// a rename replaces a symlink rather than following it.
 pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
+    write_own(path, state_text(s).as_bytes())
+}
+
+/// `text` as a file of this user alone. It is created new beside `path` with `O_NOFOLLOW`, mode 0600, then renamed over
+/// it: a rename replaces a symlink rather than following it.
+fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if let Some(d) = path.parent() {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)?;
     }
-    let tmp = path.with_extension(format!("state.{}", std::process::id()));
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".new.{}", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
     let _ = std::fs::remove_file(&tmp);
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -3327,7 +3357,7 @@ pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(&tmp)?;
-    let r = f.write_all(state_text(s).as_bytes()).and_then(|_| std::fs::rename(&tmp, path));
+    let r = f.write_all(text).and_then(|_| std::fs::rename(&tmp, path));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -5199,8 +5229,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     nav.live = saved.live;
     nav.popup = popup_rows(std::env::var("COCKPIT_BOARD_ROWS").ok().as_deref());
     let push = Push::start();
-    // no text box to paste into
-    let mut term = match crate::backend::init(false, true) {
+    nav.msg.start();
+    let mut term = match crate::backend::init(true, true) {
         Ok(t) => t,
         Err(e) => {
             // Push::start() already listed the channel and exit() skips Drop
@@ -5429,6 +5459,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => break,
         }
+        if loaded && list {
+            let shown = nav.watched(&panes).filter(|_| nav.live).map(|p| p.id.clone());
+            dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
+            if let Some(said) = nav.msg.note() {
+                note = Some(Note::failed(said, Instant::now()));
+            }
+        }
         // a sign that blinks draws only at a second in which one of them changes
         let now_dim: Vec<bool> = panes.iter().map(|p| calls(p, nav.clock)).collect();
         dirty |= now_dim != dim;
@@ -5436,7 +5473,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // #284: a new selection needs its screen now, not at the next second
         if dirty {
             let here = here!();
-            if repick(&mut pick, list.then(|| nav.shot(&panes, here)).flatten()) {
+            if repick(&mut pick, list.then(|| nav.shot(&panes, here, &th)).flatten()) {
                 forget(&mut seen, pick.as_ref().map(|s| s.id.as_str()));
                 ask(Kind::Look, &pick, &tiles);
             }
@@ -5557,6 +5594,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 dirty = true;
                 // as with a key, a failure note waits behind the question window, which does not show it
                 note = note.filter(|n| overlay.is_some() || n.ttl.is_some());
+                // the first tap on the list only leaves the box
+                let wrote = nav.msg.writes().is_some();
+                nav.msg.leave();
                 let lit = if let Some(Overlay::Ask { popup, .. }) = &mut overlay {
                     popup.tap(&th, i, screen(here))
                 } else if list {
@@ -5564,7 +5604,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 } else {
                     std::mem::replace(&mut sel, i) == i
                 };
-                if !lit {
+                if !lit || wrote {
                     continue;
                 }
                 if list && nav.field {
@@ -5597,6 +5637,16 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     nav.wheel(down, &panes);
                 } else {
                     (sel, top) = wheel(down, sel, panes.len(), &grid(here, panes.len()), top);
+                }
+                continue;
+            }
+            Some(Input::Paste(s)) => {
+                if nav.msg.writes().is_some() {
+                    let p = nav.watched(&panes).cloned();
+                    nav.msg.paste(&s, p.as_ref());
+                    // an Enter that came along with it sends nothing
+                    wait.start(ms());
+                    dirty = true;
                 }
                 continue;
             }
@@ -5682,6 +5732,19 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 Some(Answer::Help) if !too_small(here) => help = Some(0),
                 Some(Answer::Close) => break,
+                _ => {}
+            }
+            continue;
+        }
+        // the box has the keys: every letter is text
+        if nav.msg.writes().is_some() {
+            let w = nav.box_width(&panes, here);
+            let p = nav.watched(&panes).cloned();
+            match nav.msg.key(k, p.as_ref(), w) {
+                message::Did::Pass if !too_small(here) => help = Some(0),
+                message::Did::Asks => wait.start(ms()),
+                // an Enter after a letter is meant for the box
+                message::Did::Stays if matches!(k.code, KeyCode::Char(_)) => wait.end(),
                 _ => {}
             }
             continue;
@@ -5777,6 +5840,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // on the page of `i` it does nothing, as it could hide the agent of the page
             (Act::Done, _) if nav.page.is_some() => {}
             (Act::Done, _) => nav.toggle_done(&panes),
+            (Act::Next, Some(_)) if list && nav.live && nav.page.is_none() => nav.msg.enter(),
             (Act::Live, _) => {
                 nav.toggle_live(&panes);
                 // no screen from before it was hidden shows as live
@@ -5919,7 +5983,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
         }
     }
-    crate::backend::restore(crate::backend::Screen::Stdout, false);
+    nav.msg.leave();
+    crate::backend::restore(crate::backend::Screen::Stdout, true);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one
     let id = (!panes.is_empty()).then(|| {

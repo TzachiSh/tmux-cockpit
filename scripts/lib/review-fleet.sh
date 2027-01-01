@@ -34,7 +34,7 @@ $(shq "$3"); then $(shq "$SELF") --done $(shq "$store"); fi; } >/dev/null 2>&1 &
 review_pane() {
     local pane=$1 dir=$2 store rc
     local sess
-    review_name --open "$pane" "$dir" || { say_to -e "$REVIEW_CLIENT" "cockpit: no review: $REPLY"; return 1; }
+    review_name "$pane" "$dir" || { say_to -e "$REVIEW_CLIENT" "cockpit: no review: $REPLY"; return 1; }
     sess=$REPLY store="$REPLY/comments.md"
     # umask in the subshell, so the parents and the store are born private.
     # [ ! -L ]: a store path is derivable, so a planted symlink is refused.
@@ -90,7 +90,7 @@ request() {                   # <pane>
                "$(label_ask "$pane")" >&2
            exit 1 ;;
     esac
-    review_name --open "$pane" "$root" || { printf 'tmux-review: %s\n' "$REPLY" >&2; exit 1; }
+    review_name "$pane" "$root" || { printf 'tmux-review: %s\n' "$REPLY" >&2; exit 1; }
     sess=$REPLY store="$REPLY/comments.md"
     # A folder already there may be a review still open in a popup whose launcher died, which the
     # agent asks for again, with or without a store (after `Delete` it has none): a call that

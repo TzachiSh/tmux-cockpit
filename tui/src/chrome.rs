@@ -199,6 +199,8 @@ pub enum Input {
     Row(usize),
     /// a tap on this answer: the first one lights it, and the next one gives it
     Answer(usize),
+    /// text pasted, for a screen that turned that on
+    Paste(String),
     /// anything else of the mouse
     Mouse(MouseEvent),
     /// nothing to do but to draw again: the window changed, or a tap came too soon
@@ -298,6 +300,7 @@ impl Taps {
         Ok(Some(match backend::read()? {
             Event::Key(k) if k.code == KeyCode::Enter && !self.asked.takes_enter(self.ms()) => Input::Nothing,
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
+            Event::Paste(s) => Input::Paste(s),
             Event::Mouse(m) => {
                 let hit = self.drawn.at(&m);
                 let acts = matches!(hit, Some(Hit::Key(_) | Hit::Answer(_)));

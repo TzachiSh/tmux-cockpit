@@ -8,7 +8,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 |------|-------|
 | `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state. `compact` and `fork` keep it and write the own part alone, so the config folder is always that of the claude whose id is saved (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
-| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change, or once the description is 30 minutes old, it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running` and the turn's start (see [What still runs](#what-still-runs), #2112) |
+| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change, or once the description is 30 minutes old, and only in a permission mode that runs the command without asking (#3404), it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running` and the turn's start (see [What still runs](#what-still-runs), #2112) |
 | `UserPromptExpansion` | `session`: a skill or custom command the user typed as `/name`, or a typed prompt of an MCP server, runs no tool, so its used plugin notes the name here for the toolbar's numbers (#3238, see [Context fill and usage: the statusLine](#context-fill-and-usage-the-statusline)). No pane state |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input`: cockpit-tui's hook writes the ask and the state, with the pane's own part, in one tmux call. `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489). For `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see [how-it-works.md](../how-it-works.md#the-ask-on-a-waiting-pane)) |
@@ -936,7 +936,7 @@ the poller once the pane stops running an agent.
 
 **Start and stop.** One poller runs per server, its pid in `@cockpit_poll_pid`. It
 starts from `agent-state sweep`: the config load runs one, and so does every window or
-pane change (`window-linked`, `pane-exited`, `session-closed` and the rest), after the
+pane change (`window-linked`, `pane-moved`, `pane-exited`, `session-closed` and the rest), after the
 debounce, so a burst starts one. An agent-view notification starts it too. A start is a
 compare-and-set on the slot, so a second one exits. It stays for as long as the server
 does and leaves when the server goes, unless a start replaces it (below). It does not leave
@@ -1306,13 +1306,14 @@ cockpit's, so one given meanwhile stays. A failed one is in tui.log, and the nex
 session gets both at the end of its next turn. A layout save leaves cockpit's own out, and after a restore they are
 filled in anew.
 
-In the default permission mode the command asks you first. An allow rule ends the question
+In some permission modes the command asks you first. An allow rule ends the question
 ([pickers-and-menus.md](../pickers-and-menus.md)).
 
 The start note says the name an agent or the user set, at a start, a resume, a `/clear`, a fork and after a
 compaction, and the description, but not one of cockpit's, which can hold a branch's name. It also says when
-another pane of the project has the same name. When a name has a number, no other pane of the project has that
-word, and one of another project has it plain, the note says to take it without the number (#3110). A `claude -p` and a claude another agent started get
+another pane of the project has the same name (#3110). These words on the name ask for no command, as the input of
+`SessionStart` has no `permission_mode` in the hooks page's example (#3404). After a resume or a `/clear` the note can still
+name `cockpit-msg list` for unread mail (#2672). A `claude -p` and a claude another agent started get
 no such words and no name, and the command refuses them. A subagent runs its commands in the same claude with
 the same environment, so the command cannot tell it apart.
 
@@ -1340,7 +1341,13 @@ has up to 45 columns. A text with
 no word left, or a longer one, is refused, and the old description stays. A restore keeps a longer one of an
 older save.
 
-A prompt carries one line that shows the claude its description and asks for a new one if it no longer fits, in two cases.
+A prompt carries one line that shows the claude its description and asks for a new one if it no longer fits, in two cases,
+and only when its own `permission_mode` is `auto` or `bypassPermissions` (`runs_unasked` in `tui/src/hook/event.rs`,
+#3404). By Claude Code's [page on the modes](https://code.claude.com/docs/en/permission-modes), read 2027-01-01, those two
+run the command with no question. `default` and `acceptEdits` ask the user, and `dontAsk` refuses it. In `plan` it hangs on
+settings that the hook does not get. So these, a mode it does not know and a missing field get no line, and a description
+can go out of date there. The hook does not know the user's allow rules either. The line comes at the next prompt in one of
+the two modes.
 Another agent's message and the end of a background task start a turn with a prompt too. A long turn gets no line until the next one.
 
 **The description is old.** The claude wrote it, or got such a line, 30 minutes ago or more. `@cockpit_desc_at` holds that
@@ -1486,7 +1493,7 @@ one at the next launch of claude in it. Such an id was saved before `@cockpit_re
 existed, by a `Stop` first (it drops the option and writes none), or with
 a `cwd` the hook refused. `compact`, a prompt and a cd leave the folder, as their `cwd` follows
 the agent. A new `session_id`, and a launch with a valid folder, also run `@cockpit_layout_bump`,
-the event bump the `window-linked` and `after-split-window` hooks run, so the session is in a
+the event bump the `window-linked`, `pane-moved` and `after-split-window` hooks run, so the session is in a
 layout save a second later (docs/layouts.md "Layout saves"). A prompt, a cd or a `compact` in the
 same session runs none. The bump is in cockpit-tui's hook, the one place that decides an id is
 new or claude launched. It comes after `@cockpit_resume_dir`, so the save
@@ -1737,7 +1744,7 @@ publishes it or its label is unread. The dispatcher makes the note once the writ
 `/clear`'s note counts through the link the same call made, while the pane publishes the new id.
 `<launcher>` is `COCKPIT_MSG`, the `cockpit-msg` beside `agent-state`, which agent-state exports. With it
 unset, or when the list behind the note is refused, the session verb fails with why. The note then
-holds the process sentences alone, when it has them, and is not printed otherwise.
+holds the process sentences, when it has them, and the words on the pane's name, and is not printed with neither.
 A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` with its usage and
 exit 2, until a release that carries list moves `TUI_MIN` (#2670).
 
