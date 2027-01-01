@@ -100,7 +100,7 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
 /// The pane answers while a person types on the board. The rest of the word must not reach the board, where `x` and then
 /// `y` kill the agent.
 #[test]
-fn a_question_that_ends_under_the_typing_keeps_the_keys_until_enter_or_esc() {
+fn a_question_that_ends_under_the_typing_keeps_the_keys_until_esc() {
     let d = std::env::temp_dir().join(format!("ask-ends-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let held = fake::env_lock();
@@ -149,12 +149,27 @@ fn a_question_that_ends_under_the_typing_keeps_the_keys_until_enter_or_esc() {
             let step = window.key(&th, KeyCode::Char(c).into(), area, None);
             assert!(matches!(step, Step::Chose | Step::Stay), "{c}: {step:?}");
         }
+        // another line may follow, so it opens no pane and does not leave
+        assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Chose);
+        // the risks cover the words
+        for code in [KeyCode::F(2), KeyCode::Enter, KeyCode::F(2)] {
+            assert_eq!(window.key(&th, code.into(), area, None), Step::Stay);
+        }
+        // with the last letter gone Enter does what it does without words
+        let mut emptied = window.clone();
+        for _ in 0..40 {
+            emptied.key(&th, KeyCode::Backspace.into(), area, None);
+        }
+        let leaves = if ends { Step::Close } else { Step::Jump };
+        assert_eq!(emptied.key(&th, KeyCode::Enter.into(), area, None), leaves);
     }
     let mut drawn = ratatui::Terminal::new(ratatui::backend::TestBackend::new(97, 48)).unwrap();
     drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();
     let drawn = drawn.backend().to_string();
-    assert!(drawn.contains("explicitlyq?ijk y"), "a letter is gone: {drawn}");
-    assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Close);
+    assert!(
+        drawn.contains("explicitly") && drawn.contains("q?ijk y"),
+        "a letter is gone: {drawn}"
+    );
     assert_eq!(window.key(&th, KeyCode::Esc.into(), area, None), Step::Close);
 
     // an Enter that was meant for a new line sends, and the person types on, over the send and the end
@@ -208,9 +223,14 @@ fn a_question_that_ends_under_the_typing_keeps_the_keys_until_enter_or_esc() {
     drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();
     let drawn = drawn.backend().to_string();
     assert!(
-        drawn.contains("explicitly") && !drawn.contains("first") && drawn.contains("Lead has your answer"),
+        drawn.contains("explicitly") && !drawn.contains("first") && drawn.contains("Lead has your answer. This is not sent"),
         "{drawn}"
     );
-    assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Close);
+    assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Chose);
+    for _ in 0.."explicitly\n".len() {
+        window.key(&th, KeyCode::Backspace.into(), area, None);
+    }
+    let left = window.key(&th, KeyCode::Enter.into(), area, None);
+    assert_eq!(left, Step::Close, "an empty field keeps Enter as the way back");
     std::fs::remove_dir_all(&d).unwrap();
 }
