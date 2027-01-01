@@ -1,7 +1,7 @@
 //! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix y. A
 //! row per account: its number, its name, its login's email, then what is used of its 5-hour and its
 //! weekly window, each as a bar and a number, from the account's kept reading (data/accounts.rs), then
-//! the limit of one model and how old the reading is. A window that is low has a mark. As the picker
+//! the limit of one model. A window that is low has a mark. As the picker
 //! opens, each folder's claude says whether it is logged in (#1846), and one whose reading is old is asked
 //! for its limits (data/accounts/usage.rs). Every row and column has its place from the start, so none moves
 //! when an answer comes. A row with nothing to show says why, and the line under the list says what to do for
@@ -112,14 +112,11 @@ const AROUND: u32 = 5;
 /// The popup's columns beside a row: the border, and the two at each side.
 const SIDES: usize = 6;
 
-/// The gap before the age of a reading and its cells, `6d23h ago` at most.
-const AGE_W: usize = 2 + 9;
-
-/// The gap before the limit of one model and its cells: its name, its share, the time to its reset and its age.
-const MODEL_W: usize = 2 + MODEL_NAME + 5 + 7 + 11;
+/// The gap before the limit of one model and its cells: its name, its share and the time to its reset.
+const MODEL_W: usize = 2 + MODEL_NAME + 5 + 7;
 
 /// The widest a model's name is drawn in its column.
-const MODEL_NAME: usize = 8;
+const MODEL_NAME: usize = 6;
 
 /// The cells of a time behind a share: a blank, and `1h59m` at most.
 const TIME_W: usize = 6;
@@ -155,8 +152,7 @@ pub struct Fit {
     pub times: [usize; 2],
     /// Whether a header names the columns. Else each window has its label in the row.
     pub header: bool,
-    /// Whether the age of the reading has a column, and the limit of one model.
-    pub age: bool,
+    /// Whether the limit of one model has a column.
     pub model: bool,
     /// Whether the number of agents has a column, at the row's right end.
     pub agents: bool,
@@ -177,7 +173,7 @@ impl Fit {
 
     /// The cells a row with names `name_w` wide has.
     fn cells(self, name_w: usize) -> usize {
-        let beside = [(self.age, AGE_W), (self.model, MODEL_W), (self.agents, AGENTS_W)];
+        let beside = [(self.model, MODEL_W), (self.agents, AGENTS_W)];
         let beside: usize = beside.into_iter().filter(|(has, _)| *has).map(|(_, w)| w).sum();
         self.lead(name_w) + 2 * MARK_W + self.window(0) + self.window(1) + beside
     }
@@ -190,15 +186,13 @@ fn whole(email: usize, agents: bool) -> Fit {
         bar: 10,
         times: TIMES,
         header: true,
-        age: true,
         model: true,
         agents,
     }
 }
 
 /// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email `email_w`: every column.
-/// Then none for the model, beside bars of 10 cells, of 5 or none, and none for the age: the line under the list has
-/// both. Then the email's is cut at its end, but [`EMAIL_MIN`] wide at least, or the email is in the title. Then no
+/// Then none for the model, beside bars of 10 cells, of 5 or none: the line under the list has it. Then the email's is cut at its end, but [`EMAIL_MIN`] wide at least, or the email is in the title. Then no
 /// header, no agents' column and no times, the floor, whatever `w` is. It never asks what a reading says, so no column moves
 /// when one comes.
 pub fn fit(w: usize, name_w: usize, email_w: usize, agents: bool) -> Fit {
@@ -209,13 +203,12 @@ pub fn fit(w: usize, name_w: usize, email_w: usize, agents: bool) -> Fit {
         times: TIMES_BARE,
         ..no_model
     };
-    let least = Fit { age: false, ..bare };
-    let room = w.saturating_sub(Fit { email: 0, ..least }.cells(name_w) + GAP.len());
+    let room = w.saturating_sub(Fit { email: 0, ..bare }.cells(name_w) + GAP.len());
     let cut = Fit {
         email: if room >= EMAIL_MIN { room.min(email_w) } else { 0 },
-        ..least
+        ..bare
     };
-    let wide = [all, no_model, Fit { bar: 5, ..no_model }, bare, least, cut];
+    let wide = [all, no_model, Fit { bar: 5, ..no_model }, bare, cut];
     wide.into_iter().find(|f| f.cells(name_w) <= w).unwrap_or_default()
 }
 
@@ -224,17 +217,16 @@ fn name_w<'a>(names: impl Iterator<Item = &'a str>) -> usize {
     names.map(|n| shown(n).width()).max().unwrap_or(0).min(NAME_MAX)
 }
 
-/// The columns and rows of the popup that shows `accounts`, each a name and an email, whole, on a terminal of `w`
-/// columns: one too narrow for the header has no row for it.
+/// The columns and rows of the popup that shows `accounts`, each a name and an email, on a terminal of `w` columns:
+/// no wider than the columns it has room for, and one too narrow for the header has no row for it.
 pub fn wants(accounts: &[(String, Option<String>)], agents: &Agents, w: u32) -> (u32, u32) {
     let email = accounts.iter().filter_map(|(_, e)| Some(e.as_ref()?.width())).max().unwrap_or(0);
     let names = name_w(accounts.iter().map(|(n, _)| n.as_str()));
     let many = accounts.len() > 1;
-    let cells = whole(email, many).cells(names);
-    let header = fit((w as usize).saturating_sub(SIDES), names, email, many).header;
+    let f = fit((w as usize).saturating_sub(SIDES), names, email, many);
     (
-        u32::try_from(cells + SIDES).unwrap_or(u32::MAX),
-        accounts.len() as u32 + AROUND + u32::from(header) + u32::from(agent_lines(accounts.len(), agents)),
+        u32::try_from(f.cells(names) + SIDES).unwrap_or(u32::MAX),
+        accounts.len() as u32 + AROUND + u32::from(f.header) + u32::from(agent_lines(accounts.len(), agents)),
     )
 }
 
@@ -288,15 +280,10 @@ fn resets(w: Window) -> String {
     w.left.map_or(String::new(), fmt_dur)
 }
 
-/// The limit of one model in its column: `Fable 42%  4d`, and how old it is once it is not new.
+/// The limit of one model in its column: `Fable 42%  4d`.
 fn model_cell(m: &Model, g: &Glyphs) -> String {
     let left = m.left.map_or(String::new(), |l| format!("  {}", fmt_dur(l)));
-    let age = if m.age > FRESH {
-        format!("  {} ago", fmt_dur(m.age))
-    } else {
-        String::new()
-    };
-    format!("{} {}%{left}{age}", g.trunc(&m.name, MODEL_NAME), m.used)
+    format!("{} {}%{left}", g.trunc(&m.name, MODEL_NAME), m.used)
 }
 
 /// The same as a sentence, for the line under the list.
@@ -625,14 +612,6 @@ impl View {
                     let aged = a.model.as_ref().is_some_and(|m| m.age > FRESH);
                     spans.push(Span::styled(padded(format!("{GAP}{model}"), MODEL_W), faded(meta, aged)));
                 }
-                if f.age {
-                    let age = match a.asking {
-                        true => format!("{GAP}{reading}"),
-                        false if open.age > FRESH => format!("{GAP}{} ago", fmt_dur(open.age)),
-                        false => String::new(),
-                    };
-                    spans.push(Span::styled(age, meta));
-                }
             }
             s @ Said::Open(None, Some(_)) => spans.extend(instead(&s.words().unwrap_or_default(), th.needs)),
             _ if a.asking => spans.extend(instead(&reading, th.meta)),
@@ -671,13 +650,15 @@ impl View {
         }
         let (_, f) = self.layout(w);
         let mut rest = vec![];
-        if a.asking && open.is_some() && !f.age {
+        if a.asking && open.is_some() {
             rest.push("reading…".into());
         }
-        if let Some(m) = a.model.as_ref().filter(|_| !f.model) {
-            rest.push(model_said(m));
+        match &a.model {
+            Some(m) if !f.model => rest.push(model_said(m)),
+            Some(m) if m.age > FRESH => rest.push(format!("{} read {} ago", m.name, fmt_dur(m.age))),
+            _ => {}
         }
-        if let Some(open) = open.filter(|o| !f.age && o.age > FRESH) {
+        if let Some(open) = open.filter(|o| o.age > FRESH) {
             rest.push(format!("read {} ago", fmt_dur(open.age)));
         }
         if let Some(open) = open.filter(|_| !f.header) {

@@ -97,7 +97,8 @@ of the answer is kept. Claude Code first adds up the old conversations of the ac
 gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
 in the same folder and environment just before, so a `claude` that picks its version by the folder is asked as the one checked.
 
-A row says `reading…` while its account is asked, and how old its reading is once that is over 5 minutes. When the
+The line under the list says `reading…` while the chosen account is asked, and how old its reading is once that is over
+5 minutes. A row with no reading yet says `reading…` itself. When the
 limits can't be read, a row with nothing to show says why, and the line under the list says what to do. Claude Code can
 give figures up to 60 minutes old when its own request is refused, and doesn't say so. Cockpit sees it only where a share is
 lower than the kept one, as above. Else the row shows them as new.
