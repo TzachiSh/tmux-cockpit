@@ -2527,6 +2527,15 @@ macro_rules! spent_mine {
     };
 }
 
+/// #2671: whether [`RESTARTED`] names the pane's process and that one runs: cockpit restarts the claude there, and
+/// the new one has not said its start yet. As a tmux format, by a macro as [`spent_mine!`]. tmux 3.8 gives a dead pane no pid.
+macro_rules! restarting {
+    () => {
+        "#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}}"
+    };
+}
+pub(crate) use restarting;
+
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
 pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
@@ -3034,9 +3043,8 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{@cockpit_role_by},#{?#{@cockpit_role_auto},2,1},}",
     // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
     concat!("\u{1f}", clean_option!("@cockpit_desc")),
-    // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
-    // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
-    "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
+    // #3064: Restarting, 1 while [`restarting!`]. Last, so no reader of Subs to Desc moves.
+    concat!("\u{1f}#{?", restarting!(), ",1,}"),
     // #3062: Panel what the pane's open panel does ([`crate::panel::app::App::sign`]). Last, so no
     // reader of Subs to Restarting moves.
     concat!("\u{1f}", clean_option!("@cockpit_panel")),
@@ -4303,12 +4311,12 @@ pub fn lent(named: &str, stored: &str, cmd: &str) -> bool {
 /// program in front there. They store the command tmux named the pane by, and it is another's when
 /// the one in front is neither that nor a shell, or is no claude and the claude they named is
 /// seen behind it.
-/// After a claude that quit, only its session is left, which is no other agent's. For what is shown
-/// only.
+/// After a claude that quit, only its session is left, which is no other agent's. A dead pane has no program in front,
+/// and tmux names it by the first word of the command that started it. For what is shown only.
 fn other_in_front(f: &[&str]) -> bool {
     let (cmd, named, stored) = (f[Field::Cmd.i()], f[Field::ClaudePid.i()], f[Field::AgentCmd.i()]);
     let empty = |x: Field| unsentinel(f[x.i()]).is_empty();
-    if is_shell(cmd) {
+    if is_shell(cmd) || f[Field::Pid.i()].is_empty() {
         return false;
     }
     if named.is_empty() && stored.is_empty() {
