@@ -13,6 +13,7 @@ pub mod info;
 pub mod sessions;
 // an agent's subagents (#313)
 pub mod subagents;
+pub mod tasks;
 pub mod transcript;
 // what a tool call does, in plain words (#3281)
 pub(crate) mod words;
@@ -1404,6 +1405,10 @@ pub struct Pane {
     /// Whether that call still runs, and the seconds since it was made
     pub doing_runs: bool,
     pub doing_since: Option<u64>,
+    /// The commands that the turn waits for, the one that runs longest first
+    pub commands: Vec<words::Command>,
+    /// The commands of `behind` that are known, each with its entry's id
+    pub tasks: Vec<words::Command>,
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
@@ -1469,8 +1474,8 @@ pub struct Pane {
     pub account: Option<String>,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
     pub turn: Option<(u64, Option<u64>)>,
-    /// What still runs behind a turn that ended, the oldest known start first. Empty in any state but
-    /// [`State::Behind`]
+    /// What still runs behind a turn that ended, the oldest known start first. While a turn runs or waits for you, what it
+    /// runs in the background, without its agents. Empty in any other state
     pub behind: Vec<crate::behind::Behind>,
     /// When a running turn that is quiet did something last ([`crate::behind::QUIET`])
     pub quiet_at: Option<u64>,
@@ -1808,6 +1813,8 @@ impl Hash for Pane {
             doing_more,
             doing_runs,
             doing_since: _,
+            commands,
+            tasks,
             said,
             said_all,
             asked,
@@ -1852,6 +1859,7 @@ impl Hash for Pane {
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
+        (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -1941,6 +1949,11 @@ impl Pane {
         }
         let first = self.behind.first().and_then(|b| b.start.map(|t| (t, b.seen)));
         first.or_else(|| self.turn?.1.map(|end| (end, true)))
+    }
+
+    /// The command of its task `b`, when it is known.
+    pub(crate) fn command_of(&self, b: &crate::behind::Behind) -> Option<&words::Command> {
+        self.tasks.iter().find(|c| c.id == b.id)
     }
 
     pub fn label(&self) -> &str {
@@ -2082,8 +2095,9 @@ struct Facts {
     call_runs: bool,
     /// the API's error that ended the turn, `""` for none
     failed: String,
-    /// the calls that have no result yet
+    /// the calls that have no result yet, and the commands among them, the oldest first
     open: Vec<words::Call>,
+    commands: Vec<words::Command>,
     text: String,
     /// all of the text that `text` is the first line of
     said: String,
@@ -2216,7 +2230,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
-    let fa = read_facts(&t.to_string_lossy());
+    let path = t.to_string_lossy();
+    let fa = read_facts(&path);
     let found = transcript_candidates(&fa);
     // @panestate wins, with one exception below; the transcript speaks for panes the hooks
     // never touched. A pane bound to a job is the poller's: no @panestate is its idle, never
@@ -2241,6 +2256,14 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
         p.msg = fa.failed;
     }
     (p.ask, p.question) = (fa.ask, fa.question);
+    if p.state == State::Running {
+        p.commands = fa.commands;
+    } else if !matches!(p.state, State::Behind | State::NeedsInput) {
+        p.behind.clear();
+    }
+    if !p.behind.is_empty() {
+        p.tasks = fold::commands(&path, &p.id, &mut p.behind, sessions::now());
+    }
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
         (p.doing_more, p.doing_runs) = (c.more.clone(), fa.call_runs);
@@ -2883,7 +2906,7 @@ pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list,
 /// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
 /// an agent's, so a claude whose hooks set no @panestate, and whose pane shows no version-shaped
 /// name, is not seen. An unread list is [`agents_read`]'s to refuse, which its caller asks first.
-/// [`agents_on`]'s, the layout save's ([`layout_panes`]) and `cockpit-tui resume`'s (#2066). The
+/// [`agents_paid`]'s, the layout save's ([`layout_panes`]) and `cockpit-tui resume`'s (#2066). The
 /// refusal names the fix, the plugin's load: cockpit.tmux sets the list whenever it is empty.
 pub(crate) fn agents_named() -> Result<(), &'static str> {
     match agents_listed() {
@@ -3397,6 +3420,13 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         turn: crate::behind::turn(&own(f[Field::Turn.i()].into())),
         behind: match state {
             State::Behind => crate::behind::parse(f[Field::Behind.i()]),
+            State::Running | State::NeedsInput => {
+                use crate::behind::Kind;
+                let mut all = crate::behind::parse(&own(f[Field::Behind.i()].into()));
+                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow));
+                all.sort_by_key(|b| b.start.unwrap_or(u64::MAX));
+                all
+            }
             _ => Vec::new(),
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
@@ -5342,29 +5372,20 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Refus
     Ok(())
 }
 
-/// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
-/// runs, not ended, by its own read and agent test ([`row_pane`]), off the one pane listing
-/// ([`pane_listing`]). A claude started outside tmux, or one whose hooks have not run or saw no
-/// dir, is no such pane. `Err` when the board cannot name panes for the account: tmux gives no
-/// list, or cut it at each read ([`listing_why`], #2718), the agent list is unread
-/// ([`agents_read`]) or empty ([`agents_named`], #2056), the accounts cannot be read
-/// ([`accounts::read`]), or `name` is not among them.
-pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+/// The panes whose agent runs, not ended, by the board's own read and agent test ([`row_pane`]), each with the account of
+/// `listed` that pays ([`account_of`]), off the one pane listing ([`pane_listing`]). It looks up no session and reads no
+/// transcript, so it never waits for a `claude agents`. A claude started outside tmux is no such pane. `Err` when the
+/// board cannot name panes: tmux gives no list, or cut it at each read ([`listing_why`], #2718), or the agent list is
+/// unread ([`agents_read`]) or empty ([`agents_named`], #2056).
+pub(crate) fn agents_paid(listed: &[(String, std::path::PathBuf)]) -> Result<Vec<Pane>, String> {
     let rows = pane_listing("account panes", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(e) => format!("tmux gave no list of panes: {e}"),
         e => listing_why(e),
     })?;
     agents_read()?;
     agents_named()?;
-    let found = accounts::read()?;
-    let listed = &found.accounts;
-    if !listed.iter().any(|(n, _)| n == name) {
-        return Err(found.with_pool_note(format!(
-            "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
-        )));
-    }
     let (mut procs_t, mut skipped) = (None, 0);
-    let on: Vec<String> = rows
+    let on = rows
         .iter()
         .filter_map(|l| {
             let f: Vec<&str> = l.split(SEP).collect();
@@ -5373,12 +5394,26 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
                 skipped += 1;
                 return None;
             }
-            let (p, _) = row_pane(&f, &mut procs_t, true)?;
-            (!p.ended && account_of(&f, listed).as_deref() == Some(name)).then_some(p.id)
+            let (mut p, _) = row_pane(&f, &mut procs_t, true)?;
+            p.account = account_of(&f, listed);
+            (!p.ended).then_some(p)
         })
         .collect();
     skipped_rows("accounts list-panes", skipped);
     Ok(on)
+}
+
+/// #1815: the panes of [`agents_paid`] that account `name` pays for. One whose hooks have not run or saw no dir is none
+/// of them. `Err` also when the accounts cannot be read ([`accounts::read`]), or `name` is not among them.
+pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+    let found = accounts::read()?;
+    if !found.accounts.iter().any(|(n, _)| n == name) {
+        return Err(found.with_pool_note(format!(
+            "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
+        )));
+    }
+    let on = agents_paid(&found.accounts)?.into_iter();
+    Ok(on.filter(|p| p.account.as_deref() == Some(name)).map(|p| p.id).collect())
 }
 
 /// A name the board shows, an agent's as Field::AgentName holds it or a folder's as the session

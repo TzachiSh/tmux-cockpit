@@ -187,7 +187,7 @@ pub static ALL: [Setting; 90] = [
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
     key("@cockpit_branch_key", "Branches", "Opens the branches of the pane's repo, where you switch to one.", "b"),
-    key("@cockpit_start_key", "Accounts", "Opens the accounts, where you start Claude on one of them.", "y"),
+    key("@cockpit_start_key", "Accounts", "Opens the accounts, where you start Claude on one of them.", "q"),
     key("@cockpit_move_key", "Move the window", "Moves the window to another session, or to a new one.", "M"),
     key("@cockpit_fullscreen_key", "Full screen", "Hides the bar and the borders of the session, and shows them again.", "e"),
     key("@cockpit_reload_key", "Reload", "Loads the tmux config and cockpit again.", "R"),
