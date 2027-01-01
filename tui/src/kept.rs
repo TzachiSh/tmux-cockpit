@@ -117,17 +117,56 @@ pub fn conversation(claude: &str) -> Option<&str> {
     crate::board::is_session_id(id).then_some(id)
 }
 
-/// The one of `files` that `of` reads as words for the conversation `id`, with what `of` made of it. None when two
-/// are: nothing says which words are meant, so both wait.
-pub fn one_of<T>(files: Vec<File>, kind: &str, id: &str, of: impl Fn(&Path, &str) -> Option<(String, T)>) -> Option<(PathBuf, T)> {
+/// A file with what a reader made of it.
+pub type Read<T> = (PathBuf, T);
+
+/// Those of `files` that `of` reads as words for the conversation `id`, each with what `of` made of it: the one that
+/// was written last, and the older ones. The one place that decides between two: the pane that runs the conversation
+/// takes the newest, and the caller hands the older ones to tmux's paste list, so none waits out of sight.
+pub fn for_conversation<T>(
+    files: Vec<File>,
+    kind: &str,
+    id: &str,
+    of: impl Fn(&Path, &str) -> Option<(String, T)>,
+) -> Option<(Read<T>, Vec<Read<T>>)> {
     let read = |f: File| {
         f.pane(kind)?;
         let (its, t) = of(&f.path, &std::fs::read_to_string(&f.path).ok()?)?;
         (its == id).then_some((f.path, t))
     };
-    let mut all = files.into_iter().filter_map(read);
-    let one = all.next()?;
-    all.next().is_none().then_some(one)
+    let mut all: Vec<_> = files.into_iter().filter_map(read).collect();
+    all.sort_by_key(|(path, _)| std::fs::metadata(path).and_then(|m| m.modified()).ok());
+    let newest = all.pop()?;
+    Some((newest, all))
+}
+
+/// The words in the text of a hidden panel's file: what stands after the folder. A file that was cut short has no
+/// such part, and a person gets all of it.
+fn words(text: &str) -> &str {
+    text.split_once('\0').map_or(text, |(_, words)| words)
+}
+
+/// A write that was interrupted leaves its temporary file: `new.<random>` of the panel's wrapper, and
+/// `<name>.new.<pid>` of [`crate::board::write_own`]. Those that are [`WAIT`] old go, their words to tmux's paste
+/// list first. True when tmux took any. The caller holds the folder's lock.
+pub fn old_temps(dir: &Path) -> bool {
+    let mut took = false;
+    for (name, path) in files(dir) {
+        let temp = name.starts_with("new.") || name.rsplit_once(".new.").is_some_and(|(_, pid)| pid.parse::<u32>().is_ok());
+        if !temp || !waited_out(&path) {
+            continue;
+        }
+        let text = std::fs::read(&path)
+            .map(|b| String::from_utf8_lossy(&b).replace('\0', "\n"))
+            .unwrap_or_default();
+        if text.trim().is_empty() {
+            let _ = std::fs::remove_file(&path);
+        } else if crate::data::tmux_keep(&text, "0").is_ok() {
+            let _ = std::fs::remove_file(&path); // else the next look hands over a second copy
+            took = true;
+        }
+    }
+    took
 }
 
 /// The names of before #3428 had the bare pid, with no start. The files that this server wrote under such a name
@@ -229,20 +268,32 @@ pub fn main(args: &[String]) -> i32 {
     0
 }
 
+/// What the panel's wrapper says when words went to the paste list.
+const PASTED: &str = "cockpit: words from before tmux restarted are in tmux's paste list";
+
 fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
     let _lock = crate::board::both::lock(dir, crate::board::both::LOCK_WAIT)?;
     old_name(dir, mine);
     let to = dir.join(format!("{mine}-{}.kept", pane.trim_start_matches('%')));
+    let mut note = None;
     if !to.exists()
         && let Ok(Some((pid, named, sess))) = crate::panel::claude_read(pane)
         && let Some(line) = crate::panel::claude_line(&pid, &named, &sess)
-        && let Some((from, text)) = one_of(left_over(dir, mine), "kept", &sess, |_, text| hidden(text))
+        && let Some(((from, text), older)) = for_conversation(left_over(dir, mine), "kept", &sess, |_, text| hidden(text))
         && let Some(text) = for_pane(&text, pane, &line)
         && crate::board::write_own(&to, text.as_bytes()).is_ok()
     {
         let _ = std::fs::remove_file(from); // one that stays waits, and is seen as another's
+        for (path, text) in older {
+            if words(&text).trim().is_empty() || crate::data::tmux_keep(words(&text), pane).is_ok() {
+                let _ = std::fs::remove_file(path); // else the next open hands over a second copy
+                note = Some(PASTED.to_string());
+            }
+        }
     }
-    let mut note = None;
+    if old_temps(dir) {
+        note = Some(PASTED.to_string());
+    }
     for f in left_over(dir, mine) {
         if f.pane("kept").is_none() && !f.rest.ends_with(".unsent") {
             continue;
@@ -259,15 +310,14 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
         };
         let words = match f.pane("kept") {
             Some(_) if hidden(&text).is_some() && !waited_out(&f.path) => continue,
-            // a file that was cut short has no such part, and a person gets all of it
-            Some(_) => text.split_once('\0').map_or(text.as_str(), |(_, t)| t),
+            Some(_) => words(&text),
             None => &text,
         };
         let n = f.rest.split(['-', '.']).next().unwrap_or_default();
         if words.trim().is_empty() || crate::data::tmux_keep(words, n).is_ok() {
             let _ = std::fs::remove_file(&f.path); // else the next open hands over a second copy
             if !words.trim().is_empty() {
-                note = Some("cockpit: words from before tmux restarted are in tmux's paste list".to_string());
+                note = Some(PASTED.to_string());
             }
         }
     }

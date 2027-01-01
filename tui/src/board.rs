@@ -504,15 +504,29 @@ fn line_says(stale: bool, poll_err: &str, list: Option<&Nav>) -> bool {
 }
 
 /// The agents in `names` that words from before a restart of tmux wait for (#3428), in `w` columns: with their names
-/// when those fit.
-fn words_wait(names: &[String], w: usize) -> Option<String> {
-    let says = match names.len() {
+/// when those fit, else with as many whole names as fit, and with the count alone when not one does. The names have
+/// the color of an agent's name, and the words around them the dim one.
+fn words_wait(names: &[String], w: usize, th: &Theme) -> Option<Vec<Span<'static>>> {
+    const WAIT: &str = "Words wait for ";
+    let (dim, name) = (Style::new().fg(th.meta), Style::new().fg(th.value));
+    let count = match names.len() {
         0 => return None,
         1 => "Words wait for 1 agent that doesn't run".to_string(),
         n => format!("Words wait for {n} agents that don't run"),
     };
-    let all = format!("{says}: {}", names.join(", "));
-    Some(if all.width() <= w { all } else { says })
+    let all = names.join(", ");
+    if count.width() + 2 + all.width() <= w {
+        return Some(vec![Span::styled(format!("{count}: "), dim), Span::styled(all, name)]);
+    }
+    // as many whole names as fit, and how many more
+    for k in (1..=names.len()).rev() {
+        let (some, more) = (names[..k].join(", "), names.len() - k);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        if WAIT.width() + some.width() + more.width() <= w {
+            return Some(vec![Span::styled(WAIT, dim), Span::styled(some, name), Span::styled(more, dim)]);
+        }
+    }
+    Some(vec![Span::styled(th.g.trunc(&count, w), dim)])
 }
 
 /// The board's part of the screen `area`: under the row of [`line_above`] when it `says` something and no empty row
@@ -542,7 +556,7 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
     let th = v.th;
     let sep = ", ";
     let w = usize::from(area.width);
-    // (drop rank, text, style): the lowest rank goes first
+    // (drop rank, text): the lowest rank goes first
     let mut parts = vec![];
     let stale = v
         .stale
@@ -550,30 +564,33 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
         .map(|s| format!("{} for {}", not_updated(th).content, fmt_age(s)));
     let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push((4, s, not_updated(th).style));
+        parts.push((4, vec![Span::styled(s, not_updated(th).style)]));
     }
     if !v.poll_err.is_empty() {
         let why = format!("{} cockpit: {}", th.g.error, old_states().shown());
-        parts.push((3, th.g.trunc(&why, w.saturating_sub(stale_w)), Style::new().fg(th.needs)));
+        let why = th.g.trunc(&why, w.saturating_sub(stale_w));
+        parts.push((3, vec![Span::styled(why, Style::new().fg(th.needs))]));
     }
-    if let Some(words) = v.list.and_then(|n| words_wait(n.msg.waits(), w)) {
-        parts.push((2, th.g.trunc(&words, w), Style::new().fg(th.value)));
+    if let Some(words) = v.list.and_then(|n| words_wait(n.msg.waits(), w, th)) {
+        parts.push((2, words));
     }
     if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
-        parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), Style::new().fg(th.value)));
+        let find = format!("Find: {}", th.g.trunc(nav.filter.trim(), 24));
+        parts.push((1, vec![Span::styled(find, Style::new().fg(th.value))]));
     }
-    while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
+    let wide = |part: &[Span]| part.iter().map(Span::width).sum::<usize>();
+    while parts.iter().map(|p| wide(&p.1) + sep.width()).sum::<usize>() > w + sep.width() {
         let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
             break;
         };
         parts.remove(k);
     }
     let mut spans = vec![];
-    for (i, (_, t, style)) in parts.into_iter().enumerate() {
+    for (i, (_, part)) in parts.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep, Style::new().fg(th.meta)));
         }
-        spans.push(Span::styled(t, style));
+        spans.extend(part);
     }
     f.render_widget(Line::from(spans), area);
 }
@@ -5677,6 +5694,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
             if let Some(said) = nav.msg.note() {
                 note = Some(Note::failed(said, Instant::now()));
+            } else if let Some(text) = nav.msg.told() {
+                note = Some(Note {
+                    text,
+                    at: Instant::now(),
+                    ttl: None,
+                    failed: false,
+                });
             }
         }
         if loaded {

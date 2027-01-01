@@ -219,6 +219,8 @@ pub struct Message {
     asked: Option<Instant>,
     /// what the board's note is to say
     note: Option<String>,
+    /// what the board is to tell, where nothing went wrong
+    told: Option<String>,
     /// the conversation whose words from before a restart were looked for
     sought: Option<String>,
     /// the agents that words from before a restart wait for, and when they were looked for
@@ -253,6 +255,11 @@ impl Message {
     /// What the board's note is to say, once.
     pub fn note(&mut self) -> Option<String> {
         self.note.take()
+    }
+
+    /// What the board is to tell, once, where nothing went wrong.
+    pub fn told(&mut self) -> Option<String> {
+        self.told.take()
     }
 
     /// The folder that keeps what is typed, and the server ([`crate::kept::mark`]).
@@ -315,6 +322,7 @@ impl Message {
         self.closed(ps);
         self.look(ps);
         self.note.is_some()
+            || self.told.is_some()
             || was
                 != (
                     self.went.clone(),
@@ -373,13 +381,15 @@ impl Message {
             let k = Kept::of(text)?;
             let id = crate::kept::conversation(&k.who.claude)?.to_string();
             let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
-            if k.left(&said).is_empty() {
+            let left = k.left(&said).to_string();
+            if left.is_empty() {
                 drop_file(path, k.at);
                 return None;
             }
-            Some((id, k))
+            Some((id, (k, left)))
         };
-        let Some((from, k)) = crate::kept::one_of(crate::kept::left_over(&dir, &server), "message", &p.sess, of) else {
+        let left = crate::kept::left_over(&dir, &server);
+        let Some(((from, (k, _)), older)) = crate::kept::for_conversation(left, "message", &p.sess, of) else {
             return;
         };
         let k = Kept {
@@ -391,6 +401,16 @@ impl Message {
             Ok(()) => {
                 let _ = std::fs::rename(beside(&from, ".said"), beside(&to, ".said")); // none: the sender said nothing
                 drop_file(&from, k.at); // a file that stays is seen as another's words, and waits
+                for (path, (old, words)) in older {
+                    let took = crate::data::tmux_keep(&words, &self.kept.pane);
+                    self.note = Some(match &took {
+                        Ok(_) => format!("{} had older words too. They are kept in tmux's paste list", old.name),
+                        Err(e) => format!("{} had older words too, and tmux took no copy of them: {e}", old.name),
+                    });
+                    if took.is_ok() {
+                        drop_file(&path, old.at); // else the next look hands over a second copy
+                    }
+                }
                 self.read();
             }
             Err(e) => super::log(&format!("cockpit-tui: board: words from before a restart did not come back: {e}")),
@@ -410,6 +430,7 @@ impl Message {
             waits: std::mem::take(&mut self.waits),
             asked: self.asked,
             note: self.note.take(),
+            told: self.told.take(),
             kept: Kept {
                 pane: id.into(),
                 ..Kept::default()
@@ -492,6 +513,12 @@ impl Message {
             let left = left.filter_map(|f| Some((format!("%{}", f.pane("message").or(f.pane("answer"))?), f.path)));
             Some(left.collect::<Vec<_>>())
         };
+        if self.looked.is_none()
+            && let Some(_lock) = lock(&dir, Duration::ZERO)
+            && crate::kept::old_temps(&dir)
+        {
+            self.told = Some("In tmux's paste list: words that an interrupted write left, after 30 days".into());
+        }
         let left = if self.looked.is_none() {
             left().unwrap_or_default()
         } else {
@@ -547,10 +574,12 @@ impl Message {
                         (_, true) => "ran before tmux restarted",
                         _ => "is gone",
                     };
-                    self.note = Some(match &took {
-                        Ok(_) => format!("{name} {why}. Your words are kept in tmux's paste list"),
-                        Err(e) => format!("{name} {why}, and tmux took no copy of your words: {e}"),
-                    });
+                    match &took {
+                        // nothing went wrong: the time is up. The place comes first, as a narrow board cuts the end
+                        Ok(_) if waited => self.told = Some(format!("In tmux's paste list: the words for {name}, after 30 days")),
+                        Ok(_) => self.note = Some(format!("{name} {why}. Your words are kept in tmux's paste list")),
+                        Err(e) => self.note = Some(format!("{name} {why}, and tmux took no copy of your words: {e}")),
+                    }
                     took.is_ok()
                 };
                 if took {
