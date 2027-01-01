@@ -5698,7 +5698,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
             if let Some(said) = nav.msg.note() {
                 note = Some(Note::failed(said, Instant::now()));
-            } else if let Some(text) = nav.msg.told() {
+            // one that says what went wrong stays until it is read: this one waits for its turn
+            } else if !note.as_ref().is_some_and(|n| n.failed)
+                && let Some(text) = nav.msg.told()
+            {
                 note = Some(Note {
                     text,
                     at: Instant::now(),

@@ -72,15 +72,27 @@ pub fn left_over(dir: &Path, mine: &str) -> Vec<File> {
 /// How long words wait for a conversation that does not run, from their last write. Then tmux's paste list gets them.
 pub const WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
-/// Whether the words in `path` have waited [`WAIT`]. A file whose time can't be read has not.
-pub fn waited_out(path: &Path) -> bool {
+/// Whether the file `path` was last written more than [`WAIT`] ago. One whose time can't be read was not.
+fn waited_out(path: &Path) -> bool {
     let at = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     at.and_then(|at| at.elapsed().ok()).is_some_and(|d| d > WAIT)
 }
 
-/// The agents that left-over words in `dir` wait for: one name for each conversation that none of `runs` is. `named`
-/// reads the conversation and the agent's name from a message's file, and none when the agent has its words. A hidden
-/// panel's file has no name, so its agent is called by the last part of its folder. It only reads, under no lock.
+/// Whether the words in `path`, which wait for the conversation `id`, go to tmux's paste list by their age: the one
+/// rule for the board's box and for a hidden panel. They waited [`WAIT`], and no pane runs the conversation: `runs`
+/// has those that do, and is none when tmux did not say, so nothing goes then. Words for a conversation that runs
+/// stay, however old, until its pane takes them.
+pub fn aged(path: &Path, id: &str, runs: Option<&[&str]>) -> bool {
+    runs.is_some_and(|runs| !runs.contains(&id)) && waited_out(path)
+}
+
+/// What the board calls an agent that words wait for when their file has no name for it.
+const UNNAMED: &str = "an agent with no name";
+
+/// The agents that left-over words in `dir` wait for: one name for each conversation that none of `runs` is, so two
+/// agents with one name are two. `named` reads the conversation and the agent's name from a message's file, and none
+/// when the agent has its words. A hidden panel's file has no name, so its agent is called by the last part of its
+/// folder, and one with no folder is "an agent with no name". It only reads, under no lock.
 pub fn waiting(dir: &Path, mine: &str, runs: &[&str], named: impl Fn(&Path, &str) -> Option<(String, String)>) -> Vec<String> {
     let mut all = std::collections::BTreeMap::new();
     for f in left_over(dir, mine) {
@@ -90,24 +102,18 @@ pub fn waiting(dir: &Path, mine: &str, runs: &[&str], named: impl Fn(&Path, &str
                 all.insert(id, name);
             }
         } else if f.pane("kept").is_some()
-            && let Some((id, _)) = hidden(&text)
+            && let Some((id, folder)) = hidden(&text)
         {
-            let folder = text
-                .splitn(4, '\n')
-                .nth(3)
-                .and_then(|rest| rest.split_once('\0'))
-                .map_or("", |(folder, _)| folder);
-            let name = Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = Path::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned());
             all.entry(id).or_insert(name.unwrap_or_default());
         }
     }
     let mut names: Vec<String> = all
         .into_iter()
         .filter(|(id, _)| !runs.contains(&id.as_str()))
-        .map(|(_, name)| name)
+        .map(|(_, name)| if name.trim().is_empty() { UNNAMED.into() } else { name })
         .collect();
     names.sort();
-    names.dedup();
     names
 }
 
@@ -156,9 +162,14 @@ pub fn old_temps(dir: &Path) -> bool {
         if !temp || !waited_out(&path) {
             continue;
         }
-        let text = std::fs::read(&path)
-            .map(|b| String::from_utf8_lossy(&b).replace('\0', "\n"))
-            .unwrap_or_default();
+        let text = match std::fs::read(&path) {
+            Ok(b) => String::from_utf8_lossy(&b).replace('\0', "\n"),
+            Err(e) => {
+                let name = path.display();
+                crate::data::log(&format!("cockpit-tui: {name}, left by an interrupted write, can't be read, it stays: {e}"));
+                continue;
+            }
+        };
         if text.trim().is_empty() {
             let _ = std::fs::remove_file(&path);
         } else if crate::data::tmux_keep(&text, "0").is_ok() {
@@ -187,15 +198,16 @@ pub fn old_name(dir: &Path, mine: &str) {
     }
 }
 
-/// Calls `f` with the claude of each `"of"` in a hidden panel's state. An answer, a question left open and a filled
-/// template keep the claude they are for there, and not in the file's line of the claude (`of_out` in panel/action.rs).
-fn ofs(v: &mut serde_json::Value, f: &mut dyn FnMut(&mut serde_json::Value)) {
+/// Calls `f` with each `"of"` in a hidden panel's state: the command, the folder and the claude. An answer, a question
+/// left open and a filled template keep the folder and the claude they are for there, and not in the file's own
+/// lines (`of_out` in panel/action.rs).
+fn ofs(v: &mut serde_json::Value, f: &mut dyn FnMut(&mut [serde_json::Value])) {
     use serde_json::Value;
     match v {
         Value::Object(m) => {
             for (k, v) in m {
                 match v.as_array_mut().map(Vec::as_mut_slice) {
-                    Some([_, _, claude]) if k == "of" => f(claude),
+                    Some(of @ [_, _, _]) if k == "of" => f(of),
                     _ => ofs(v, f),
                 }
             }
@@ -213,9 +225,9 @@ fn for_pane(text: &str, pane: &str, line: &str) -> Option<String> {
     let same = |claude: &str| conversation(claude).is_some() && conversation(claude) == conversation(line);
     let mut state: serde_json::Value = serde_json::from_str(state).ok()?;
     *state.as_object_mut()?.get_mut("pane")? = pane.into();
-    ofs(&mut state, &mut |claude| {
-        if claude.as_str().is_some_and(same) {
-            *claude = line.into();
+    ofs(&mut state, &mut |of| {
+        if of[2].as_str().is_some_and(same) {
+            of[2] = line.into();
         }
     });
     let own = match own.strip_prefix("pane:") {
@@ -225,27 +237,32 @@ fn for_pane(text: &str, pane: &str, line: &str) -> Option<String> {
     Some(format!("{head}\n{state}\n{own}\n{rest}"))
 }
 
-/// The conversation that a hidden panel's file names, in its line of the claude or else in its state, with the
-/// file's text.
+/// The conversation that a hidden panel's file names and the folder that it was opened on: in its line of the claude
+/// and the line under it, or else in the first `"of"` of its state that names a conversation.
 fn hidden(text: &str) -> Option<(String, String)> {
-    let mut lines = text.split('\n');
-    let (state, own) = (lines.nth(1)?, lines.next()?);
-    let mut id = own.strip_prefix("pane:").and_then(conversation).map(str::to_string);
-    if id.is_none()
-        && let Ok(mut state) = serde_json::from_str(state)
-    {
-        ofs(&mut state, &mut |claude| {
-            id = id.take().or_else(|| conversation(claude.as_str()?).map(str::to_string));
-        });
+    let mut lines = text.splitn(4, '\n');
+    let (state, own, rest) = (lines.nth(1)?, lines.next()?, lines.next().unwrap_or_default());
+    if let Some(id) = own.strip_prefix("pane:").and_then(conversation) {
+        let folder = rest.split_once('\0').map_or("", |(folder, _)| folder);
+        return Some((id.into(), folder.into()));
     }
-    Some((id?, text.to_string()))
+    let mut found = None;
+    ofs(&mut serde_json::from_str(state).ok()?, &mut |of| {
+        if found.is_none()
+            && let Some(id) = of[2].as_str().and_then(conversation)
+        {
+            found = Some((id.to_string(), of[1].as_str().unwrap_or_default().to_string()));
+        }
+    });
+    found
 }
 
 /// `cockpit-tui panel-kept %N`, for scripts/cockpit-panel before it opens on that pane: prints the server's part of
 /// the names in `panel/` ([`mark`]), and under it a note for the person or an empty line. Before that, unless
 /// COCKPIT_READONLY is set, the files this server kept under a name of before #3428 get their name of now
 /// ([`old_name`]), a hidden panel that a server which is gone kept for the pane's conversation becomes the pane's, and
-/// the texts of such a server that name no conversation, or that waited [`WAIT`] for theirs, go to tmux's paste list. Exit 0, 3 when tmux did not say
+/// the texts of such a server that name no conversation, or that are old and wait for one that no pane runs
+/// ([`aged`]), go to tmux's paste list. Exit 0, 3 when tmux did not say
 /// which server it is, and 2 for a usage error.
 pub fn main(args: &[String]) -> i32 {
     let [pane] = args else {
@@ -279,21 +296,28 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
     if !to.exists()
         && let Ok(Some((pid, named, sess))) = crate::panel::claude_read(pane)
         && let Some(line) = crate::panel::claude_line(&pid, &named, &sess)
-        && let Some(((from, text), older)) = for_conversation(left_over(dir, mine), "kept", &sess, |_, text| hidden(text))
+        && let Some(((from, text), older)) =
+            for_conversation(left_over(dir, mine), "kept", &sess, |_, text| Some((hidden(text)?.0, text.to_string())))
         && let Some(text) = for_pane(&text, pane, &line)
         && crate::board::write_own(&to, text.as_bytes()).is_ok()
     {
         let _ = std::fs::remove_file(from); // one that stays waits, and is seen as another's
         for (path, text) in older {
-            if words(&text).trim().is_empty() || crate::data::tmux_keep(words(&text), pane).is_ok() {
+            let blank = words(&text).trim().is_empty();
+            if blank || crate::data::tmux_keep(words(&text), pane).is_ok() {
                 let _ = std::fs::remove_file(path); // else the next open hands over a second copy
-                note = Some(PASTED.to_string());
+                if !blank {
+                    note = Some(PASTED.to_string());
+                }
             }
         }
     }
     if old_temps(dir) {
         note = Some(PASTED.to_string());
     }
+    // after the pane took what is its own: the conversations that run, for the files that wait for another
+    let runs = crate::data::tmux(&["list-panes", "-a", "-F", "#{@cockpit_session}"]);
+    let runs: Option<Vec<&str>> = runs.as_deref().map(|all| all.lines().collect());
     for f in left_over(dir, mine) {
         if f.pane("kept").is_none() && !f.rest.ends_with(".unsent") {
             continue;
@@ -309,7 +333,7 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
             }
         };
         let words = match f.pane("kept") {
-            Some(_) if hidden(&text).is_some() && !waited_out(&f.path) => continue,
+            Some(_) if hidden(&text).is_some_and(|(id, _)| !aged(&f.path, &id, runs.as_deref())) => continue,
             Some(_) => words(&text),
             None => &text,
         };

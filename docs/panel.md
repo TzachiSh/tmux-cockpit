@@ -1509,8 +1509,9 @@ pane brings it back. After tmux restarts, the pane that runs the same conversati
 - **After tmux restarts** a pane has another number, so the work belongs to its conversation (#3428). The next panel on
   the pane that runs that conversation takes the file over: `cockpit-tui panel-kept` writes the pane and its claude into it.
   An answer, a question left open and a filled template name their claude in the state's `of`, and that is read and
-  written too. Until then it stays on disk, for 30 days from its last write, and the board names the agent it waits for
-  ([board.md](board.md)). Then its text goes to tmux's paste list. Of two kept files for one conversation the newest
+  written too. Until then it stays on disk, and the board names the agent it waits for
+  ([board.md](board.md)). After 30 days from its last write its text goes to tmux's paste list, unless a pane runs its
+  conversation: then it stays for the next panel on that pane. Of two kept files for one conversation the newest
   is taken, and the text of the other goes to the paste list. Work that names no
   conversation, a file that was cut short, and a text tmux did not take, go to tmux's paste list at the next panel,
   with the note `cockpit: words from before tmux restarted are in tmux's paste list`. A file that can't be read stays,

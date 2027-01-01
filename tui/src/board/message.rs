@@ -494,8 +494,10 @@ impl Message {
     /// No way leads back to the words for a pane that is closed, so tmux's paste list gets them, as those of the panel. The
     /// file goes once tmux took them, so of two boards one does it. Words being written stay until `esc`. The same for
     /// the words of a server that is gone which name no conversation: a shell's, and an answer, whose question went
-    /// with its server. Those that name one wait for it ([`Self::back`]), for [`crate::kept::WAIT`] from their last write.
+    /// with its server. Those that name one wait for it ([`Self::back`]): the pane that runs it takes them however old
+    /// they are, and for one that no pane runs they go by their age ([`crate::kept::aged`]).
     fn closed(&mut self, ps: &[Pane]) {
+        let runs: Vec<&str> = ps.iter().map(|p| p.sess.as_str()).collect();
         let ids: Vec<String> = ps.iter().map(|p| p.id.clone()).collect();
         if self.looked.as_ref() == Some(&ids) || crate::data::readonly() {
             return;
@@ -555,7 +557,8 @@ impl Message {
                 let mut waited = false;
                 let (name, words, at) = match Kept::of(&text) {
                     Some(kept) if before && crate::kept::conversation(&kept.who.claude).is_some() => {
-                        if !crate::kept::waited_out(path) {
+                        let id = crate::kept::conversation(&kept.who.claude).unwrap_or_default();
+                        if !crate::kept::aged(path, id, Some(&runs[..])) {
                             continue;
                         }
                         waited = true;

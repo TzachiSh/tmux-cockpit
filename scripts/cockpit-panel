@@ -146,7 +146,7 @@ unsent_load() {               # <pane> <file>
 # A hidden panel is one that ended with work in it. It is one file per pane, keyed on the server too, its pid and
 # start: a new server hands out %0 again, and other -L servers share this directory. cockpit-tui panel-kept gives that
 # key (#3428). Before it answers, a hidden panel that a server which is gone kept for this pane's conversation becomes
-# this pane's, and no file goes by its age. With no key
+# this pane's, and a file goes by its age only when no pane runs its conversation. With no key
 # nothing opens (#3008): a new panel would take a hidden one's place, and could not keep its own.
 # A text tmux did not take is <key>-<N>-<time>-<pid>-<k>.unsent (#2875).
 HDIR=$STATE/tmux-cockpit/panel dropped=''
