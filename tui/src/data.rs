@@ -3818,7 +3818,8 @@ pub struct LayoutPane {
     pub claude_session: Option<String>,
     /// #2974: `claude_session`, `cfg` and `resume_dir` are not those of the claude whose argv `runs`
     /// holds ([`others_session`]), as with two claudes in one shell and the older one back in front,
-    /// until its next prompt. An argv that resumes that session is its own.
+    /// until its next prompt. An argv that resumes that session is its own. Never for a pane that holds no
+    /// session id, as there is none to take for another agent's.
     pub other_named: bool,
     /// #3037: its claude runs in a sandbox ([`agents::apart`]), which a resume starts it without
     pub apart: bool,
@@ -3942,7 +3943,8 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     let id = unsentinel(f[Field::Sess.i()]);
     let resumes = matches!(&runs, Runs::Claude(Some(argv)) if !id.is_empty() && argv.contains(&id));
     let apart = read.as_ref().is_some_and(|pid| agents::apart(pid, f[Field::Pid.i()]));
-    let other_named = !resumes && read.is_some_and(|pid| others_session(f, &pid));
+    // a pane that holds no session id has none of another agent's: its save says that no id was saved
+    let other_named = !id.is_empty() && !resumes && read.is_some_and(|pid| others_session(f, &pid));
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
     let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
     Some(LayoutPane {
