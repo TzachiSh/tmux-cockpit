@@ -4939,9 +4939,9 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         let pvs = if !want.tiles.is_empty() {
             previews(&crate::data::tmux_argv(), &caps)
         } else {
-            let cols = want.pick.as_ref().map_or(0, |s| s.cols);
+            let (cols, asked) = want.pick.as_ref().map_or((0, &[][..]), |s| (s.cols, &s.asked[..]));
             caps.into_iter()
-                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows, cols)))
+                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows, cols, asked)))
                 .collect()
         };
         parts.previews = shot.elapsed();

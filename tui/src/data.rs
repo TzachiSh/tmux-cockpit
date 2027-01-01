@@ -5476,7 +5476,8 @@ fn cap(text: &str) -> String {
 /// #284: the screen on the board, `n` rows of `w` cells of the selected agent's visible
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
 /// one tmux command, so the two describe the same moment. `None` when it fails.
-pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
+/// `asked`: the questions that the board shows itself, whose dialog is left out ([`crate::panel::last::without_question`]).
+pub fn screen(id: &str, n: usize, w: usize, asked: &[String]) -> Option<String> {
     if n == 0 {
         return Some(String::new());
     }
@@ -5499,6 +5500,7 @@ pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
     let (body, cursor) = split_cursor(&out)?;
     // the board has a box of its own under it (#3281)
     let body = crate::panel::last::without_empty_box(body);
+    let body = crate::panel::last::without_question(body, asked);
     let cursor = cursor.filter(|y| *y < body.split('\n').count());
     let v = view(body, cursor, n, w);
     // the rows the cap took come back blank, so the newest stays where it was

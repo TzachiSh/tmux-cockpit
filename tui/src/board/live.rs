@@ -31,12 +31,14 @@ pub(super) const LIST_LOW: u16 = 3;
 /// From this height it has an empty row under the agent.
 const GAP_FROM: u16 = 11;
 
-/// The agent whose screen the board shows, by pane id, and the rows and cells of it that are read.
+/// The agent whose screen the board shows, by pane id, the rows and cells of it that are read, and the questions whose
+/// answers stand in the box under it, so that each stands on the board once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot {
     pub id: String,
     pub rows: usize,
     pub cols: usize,
+    pub asked: Vec<String>,
 }
 
 /// The rows that the list asks for with the agents under the done line hidden, and with them shown.
@@ -320,10 +322,18 @@ impl Nav {
     pub(super) fn shot(&self, ps: &[Pane], area: Rect, th: &Theme) -> Option<Shot> {
         let (_, text, _) = self.live_parts(ps, area, th)?;
         let p = self.watched(ps).filter(|_| text.height > 0)?;
+        let narrow = split(screen(area), true).1.is_none();
+        let answers = matches!(self.holds(ps, self.live_at(ps, area)?, narrow, th), Holds::Answers(..));
         Some(Shot {
             id: p.id.clone(),
             rows: text.height.into(),
             cols: text.width.into(),
+            asked: self
+                .ask
+                .iter()
+                .filter(|_| answers)
+                .flat_map(|a| a.ask.questions.iter().map(|q| q.text.clone()))
+                .collect(),
         })
     }
 
