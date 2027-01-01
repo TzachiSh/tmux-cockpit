@@ -117,6 +117,19 @@ else
     tmux set-option -gq @cockpit_agents_glob "|$inner|" ';' set-option -gq @cockpit_agents_made "|$inner|"
 fi
 [ -z "$agents_hint" ] || fix_hint=${fix_hint:+$fix_hint · }${agents_hint#"${fix_hint:+cockpit: }"}
+# #1248: where a popup is a pane of a window (tmux 3.9), a popup opens on the pane its client is on, names that
+# client's pid in its command, and ends when that client has left. popup_open reads @cockpit_popup_client for the
+# first two, from the client's own row, and scripts/popup-left does the third at each detach: tmux sends a client
+# that loses its terminal the same hook. A tmux that did not say which kind it is gets none of it, and the load says so.
+popup_pane='' popup_hint=''
+popup_is_pane
+case $? in
+    0) popup_pane=1
+       tmux set-option -g @cockpit_popup_client '#{client_pid} #{window_id} #{pane_id}' \; \
+           set-hook -g 'client-detached[15]' "run-shell -b $(fesc "$(shq "$DIR/scripts/popup-left")")" ;;
+    2) popup_hint="cockpit: tmux didn't answer, so a popup may open out of sight or stay after you leave. Press prefix R" ;;
+esac
+[ -z "$popup_hint" ] || fix_hint=${fix_hint:+$fix_hint · }${popup_hint#"${fix_hint:+cockpit: }"}
 # Kept beside load_hint, not in it: the tests of a free load_hint below also decide the restore, and
 # a list or a saved value to fix must not hold the automatic saves.
 tmux set-option -gu @cockpit_fix_hint
@@ -138,17 +151,6 @@ home=${HOME:-/nonexistent}
 while [ "$home" != / ] && [ "${home%/}" != "$home" ]; do home=${home%/}; done
 home_re=$(printf '%s' "$home" | sed -e 's/[][\\.*^$+?(){}|]/\\&/g' -e 's/%/%%/g')
 tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
-
-# #1248: where a popup is a pane of a window (tmux 3.9), a popup opens on the pane its client is on, names that
-# client's pid in its command, and ends when that client has left. popup_open reads @cockpit_popup_client for the
-# first two, from the client's own row, and scripts/popup-left does the third at each detach: tmux sends a client
-# that loses its terminal the same hook.
-popup_pane=''
-if popup_is_pane; then
-    popup_pane=1
-    tmux set-option -g @cockpit_popup_client '#{client_pid} #{window_id} #{pane_id}' \; \
-        set-hook -g 'client-detached[15]' "run-shell -b $(fesc "$(shq "$DIR/scripts/popup-left")")"
-fi
 
 # Whether the tmux option $1 is as tmux ships it: its value is $2. What the user has set stays, so cockpit gives its
 # own look only then. An empty value is the user's too, and a read that fails says nothing, so both leave it alone.

@@ -444,15 +444,17 @@ client_look() {               # <client> <option>...
 # 0 for silence, with the status of the popup's command in POPUP_STATUS. 1 for a refusal, with the line that says so in REPLY
 # and tmux's own words in POPUP_WHY.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
-  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said target=$2 pid='' win pane cmd
+  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said target=$2 pid='' win pane at='' cmd
   local -a frame=()
   # @cockpit_popup_client is set where a popup is a pane: the client's pid, the window it shows and its active pane.
   # A popup on a pane of another window would open there, out of the client's sight, so it goes on the pane the
-  # client is on. The target's window is read at this moment.
+  # client is on. The target's window is read at this moment. A target that is gone has none and stays the
+  # target, so tmux refuses the popup as it always did.
   client_look "$1" @cockpit_popup_client @cockpit_popup_frame
   read -r pid win pane <<< "${REPLY%%$'\x1f'*}"
   REPLY=${REPLY#*$'\x1f'}
-  [ -z "$pane" ] || [ "$(tmux display-message -p -t "$2" '#{window_id}' 2>/dev/null)" = "$win" ] || target=$pane
+  [ -z "$pane" ] || at=$(tmux display-message -p -t "$2" '#{?pane_id,#{window_id},}' 2>/dev/null) || at=''
+  [ -z "$at" ] || [ "$at" = "$win" ] || target=$pane
   local -a args=(-c "$1" -t "$target" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
     -T " #{E:@cockpit_popup_name}$name#[nobold]${fact:+  #{E:@cockpit_popup_fact\}$fact} ")
   read -ra frame <<< "$REPLY"
