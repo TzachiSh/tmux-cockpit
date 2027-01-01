@@ -1404,4 +1404,35 @@ mod tests {
         assert_eq!(create_file(&t, &tmp, &t.join("c"), b"new").map_err(|e| e.1.to_string()), Ok(true));
         assert_eq!(text(&t.join("c")), "new");
     }
+
+    /// Three messages, the first one read at once and the others never.
+    #[test]
+    fn the_sweep_takes_a_message_a_week_after_it_was_read_or_a_month_after_it_was_sent() {
+        let t = Tmp::new("sweep");
+        let (me, day) = ("ab".repeat(16), 24 * 3600);
+        for d in ["refs", "msg"] {
+            own_dir(&t.join(d), euid()).unwrap();
+        }
+        let ids = ["1", "2", "3"].map(|n| n.repeat(32));
+        for id in &ids {
+            store(&t, &me, id, [b"hi\n", b"body", b"{}"]).unwrap();
+        }
+        let inbox = t.join("msg").join(&me);
+        own_dir(&inbox.join("read"), euid()).unwrap();
+        put(&inbox.join("read"), &ids[0], b"").unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let left = || {
+            ids.each_ref()
+                .map(|id| inbox.join(format!("{id}.json")).exists() && t.join("refs").join(format!("{id}.md")).exists())
+        };
+        sweep(&t, now + 6 * day);
+        assert_eq!(left(), [true, true, true]);
+        sweep(&t, now + 8 * day);
+        assert_eq!(left(), [false, true, true], "a read one goes");
+        sweep(&t, now + 29 * day);
+        assert_eq!(left(), [false, true, true]);
+        sweep(&t, now + 31 * day);
+        assert_eq!(left(), [false; 3]);
+        assert!(!inbox.exists(), "an empty inbox goes too");
+    }
 }
