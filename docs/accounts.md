@@ -152,6 +152,22 @@ too. With no account at all, the key shows why. With no state folder, when neith
 `XDG_STATE_HOME` nor `HOME` is an absolute path, it says so and opens no picker. The key is bound
 with one account or none too.
 
+**Rename an account.** The picker's `n` asks for a new name of the chosen account. Its name is its folder's, so the folder moves
+from `~/.claude-2` to `~/.claude-work`. `main` can't be renamed, as its folder is Claude Code's own. The name follows the rules of a new
+account's, below. Nothing moves while a Claude runs on the folder, in tmux or outside it, or while the account pays for an agent
+on another one: the picker names them, and what you typed stays. Cockpit finds them by the processes of this computer and by the
+folder's `sessions/` files. It can't see a Claude in a container or on another computer that shares your home.
+
+With the folder go the account's reading, its token, `@cockpit_pool` in tmux and in cockpit's saved settings, the folder in each
+saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder the paths of its plugins are corrected, and
+Claude Code's own guard for `rm`. Your login comes along as the file it is, and old conversations aren't touched: they open with
+`--resume` as before. Your tmux.conf is never changed: the picker names each line that still says the old name, and each open shell that still
+points at the old folder. A Claude started there makes that folder again, empty.
+
+All of it happens or nothing. A step that fails takes the others back, and the picker says why. The steps are first written to
+`tmux-cockpit/rename.json` under the state folder. So a rename that was cut off, as by a stop of the computer, is ended by the next start of cockpit
+or of the picker: put back, or finished when only its last step was missing. While a Claude runs on either folder it waits and says so.
+
 Add account, the picker's `a`, asks for the new account's name under the list. Enter makes
 `~/.claude-<name>` with it at once, and Enter with no name makes the next free `~/.claude-<N>`, from
 2 up. A name has letters, digits, `-` and `_`, and at most 12 of them. One that breaks this, `main`,

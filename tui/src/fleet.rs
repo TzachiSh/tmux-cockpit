@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use std::path::Path;
 
 pub mod accounts_pick;
+mod accounts_rename;
 pub mod accounts_token;
 
 /// The glyph pair: status glyph + review mark, the two leading columns.
@@ -365,6 +366,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["auto-all", name] => return auto_all_main(name, &managed),
         ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane, None),
         ["add", pane, name] if crate::board::is_pane_id(pane) => accounts_add(pane, Some(*name)),
+        ["rename", old, new] => accounts_rename::rename(old, new).map(|says| says.iter().for_each(crate::out::line)),
+        ["settle"] => accounts_rename::settle().map(|said| said.iter().for_each(crate::out::line)),
         ["login", dir] => return accounts_login(dir, None, &managed),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
@@ -383,7 +386,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N [<name>] | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N [<name>] | rename <name> <new name> | settle | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
             );
             return 2;
         }
@@ -639,18 +642,30 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// running when the picker exits dies with it ([`bounded`](crate::panel::capture::bounded)'s
 /// parent-death signal).
 fn picker(managed: &Path) -> i32 {
+    let mut told = accounts_rename::settle().map_or_else(|why| Some(vec![why + "."]), |said| said.map(|s| vec![s + "."]));
+    let mut told = told.take().map(|says| (String::new(), says));
+    loop {
+        match picked(managed, told.take()) {
+            accounts_pick::Ended::Exit(rc) => return rc,
+            accounts_pick::Ended::Renamed(name, says) => told = Some((name, says)),
+        }
+    }
+}
+
+/// One screen of the [`picker`], with what it has to tell.
+fn picked(managed: &Path, told: Option<(String, Vec<String>)>) -> accounts_pick::Ended {
     use crate::data::accounts;
     let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f)));
     let (root, found) = match found {
         Ok(f) => f,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
-            return 2;
+            return accounts_pick::Ended::Exit(2);
         }
     };
     if let Err(why) = crate::store::present_dir(&root.join(crate::data::accounts::DIR), crate::store::euid()) {
         crate::out::err_line(format_args!("cockpit-tui: accounts: {why}"));
-        return 2;
+        return accounts_pick::Ended::Exit(2);
     }
     accounts::log_pool_unread(&found);
     let claude = crate::panel::request::claude_path();
@@ -679,6 +694,10 @@ fn picker(managed: &Path) -> i32 {
             std::thread::spawn(move || {
                 let go = || !ended.load(std::sync::atomic::Ordering::SeqCst);
                 let said = set.clone().and_then(|set| {
+                    // another window renamed the account since: a claude would make the old folder again
+                    if set.as_ref().is_some_and(|d| !d.is_dir()) {
+                        return Err("its folder is gone".into());
+                    }
                     let status = accounts::auth_status(set.as_deref(), &claude, &none?);
                     accounts::auth_said(status, accounts::PICK_WAIT, go)
                 });
@@ -724,6 +743,7 @@ fn picker(managed: &Path) -> i32 {
     let new = accounts_pick::New {
         next: accounts::next_number(&home),
         refused: &|name| accounts::name_refused(&home, name),
+        rename: &accounts_rename::rename,
     };
     accounts_pick::run(
         rows,
@@ -732,6 +752,7 @@ fn picker(managed: &Path) -> i32 {
         limits_of,
         || picker_agents(&found.accounts),
         &new,
+        told,
     )
 }
 

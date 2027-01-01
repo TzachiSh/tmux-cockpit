@@ -77,6 +77,14 @@ lhint() {                     # [-e] <text>, -e for an error, as dmsg's
     case $1 in -e) load_hint=$ERR_MARK${2//#/##} ;; *) load_hint=${1//#/##} ;; esac
 }
 
+# A rename of an account that was cut off is ended before anything reads the account's name: its note is there then.
+rename_hint=''
+# shellcheck source=scripts/lib/xdg.sh
+if . "$DIR/scripts/lib/xdg.sh" && state_home && [ -e "$REPLY/tmux-cockpit/rename.json" ]; then
+    rename_hint=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" accounts settle 2>&1) || { err_line "$rename_hint"; rename_hint=$REPLY; }
+    rename_hint=${rename_hint:+cockpit: ${rename_hint%%$'\n'*}}
+fi
+
 # The settings the user changed (#3129) are set before the first option is read, so they win over
 # tmux.conf and each reader still asks tmux alone. The mark is there when an earlier load set some: with
 # the file gone, they go back. The binary checks each value, and its line says what does not count.
@@ -88,6 +96,7 @@ if cockpit_saved_file; [ -e "$REPLY" ] || [ -n "$cockpit_xdg_wrong" ] ||
           fix_hint="your saved settings don't count now: $REPLY. Press prefix R"; }
     fix_hint=${fix_hint:+cockpit: ${fix_hint%%$'\n'*}}
 fi
+[ -z "$rename_hint" ] || fix_hint=$rename_hint${fix_hint:+ · ${fix_hint#cockpit: }}
 
 # The agents cockpit knows, a|b|c, which cockpit-tui is built with too (data::KNOWN).
 read -r known < "$DIR/scripts/lib/agent-names"

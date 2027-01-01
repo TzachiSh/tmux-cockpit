@@ -22,7 +22,7 @@ struct Saved {
 }
 
 /// The option that says what the last load set.
-pub(super) const MARK: &str = "@cockpit_saved";
+pub(crate) const MARK: &str = "@cockpit_saved";
 pub(super) const FILE_MAX: u64 = 64 * 1024;
 /// The bytes after which a tmux call takes no more values: it refuses one of about 16 KB.
 const CALL_MAX: usize = 4000;
@@ -141,7 +141,7 @@ fn plan(saved: &Values, live: &Values, was: &Marks) -> (Vec<(String, Option<Stri
 }
 
 /// The file's place, its folder held against another cockpit command for as long as `held` lives.
-struct Place {
+pub(crate) struct Place {
     path: PathBuf,
     /// The path as a line shows it.
     name: String,
@@ -365,6 +365,31 @@ fn open(make: bool) -> Result<(Place, Values), String> {
     }
     let saved = read(&at).map_err(|why| format!("nothing changed: no value in {} counts: {why}", at.name))?;
     Ok((at, saved))
+}
+
+const POOL: &str = "@cockpit_pool";
+
+/// A file, its text, and the text that it is to have.
+pub(crate) type Changed = (PathBuf, String, String);
+
+/// The settings file, held, and its change when `to` makes another pool of the saved one.
+pub(crate) fn with_pool(to: &dyn Fn(&str) -> String) -> Result<(Place, Option<Changed>), String> {
+    let (at, mut saved) = open(false)?;
+    let new = saved.get(POOL).map(|was| (was.clone(), to(was))).filter(|(was, now)| was != now);
+    let Some((_, now)) = new else { return Ok((at, None)) };
+    saved.insert(POOL.into(), now);
+    let was = std::fs::read_to_string(&at.path).map_err(|e| format!("cannot read {}: {e}", at.name))?;
+    let file = at.path.clone();
+    Ok((at, Some((file, was, text(saved)?))))
+}
+
+/// [`MARK`]'s value `mark` after the same change of the pool, when that changes it.
+pub(crate) fn mark_with_pool(mark: &str, to: &dyn Fn(&str) -> String) -> Option<String> {
+    let mut all = marks(mark);
+    let pool = all.get_mut(POOL)?;
+    let now = to(&pool.set);
+    (now != pool.set).then(|| pool.set = now)?;
+    serde_json::to_string(&all).ok()
 }
 
 /// The text of a file with `set`.

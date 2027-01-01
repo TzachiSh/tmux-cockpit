@@ -221,6 +221,24 @@ fn limits(out: &[u8]) -> Result<Limits, Why> {
     }
 }
 
+/// Keeps every window from asking account `name` for its limits while it is held.
+pub(crate) fn hold_asks(root: &Path, name: &str) -> Result<crate::store::Held, String> {
+    let folder = root.join(super::DIR);
+    crate::store::own_leaf(&folder, crate::store::euid())?;
+    let open = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join(format!("{name}.ask")));
+    let held = open.and_then(|f| crate::store::hold(f, libc::LOCK_EX, Duration::from_millis(50)));
+    held.map_err(|e| match e.kind() {
+        std::io::ErrorKind::WouldBlock => format!(
+            "another window asks {} for its usage right now. Try again in a moment",
+            super::shown(name)
+        ),
+        _ => format!("cannot lock the usage of {}: {e}", super::shown(name)),
+    })
+}
+
 /// Asks the claude of account `name` for its limits and keeps them under `root`, the state folder's
 /// `tmux-cockpit/`. One ask of an account runs at a time: a second one waits, and takes what the first one got.
 pub(crate) fn ask(root: &Path, name: &str, dir: Option<&Path>, claude: &str, go: impl Fn() -> bool) -> Result<(), Why> {

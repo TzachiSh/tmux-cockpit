@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod due;
 pub(crate) mod limit;
+pub(crate) mod rename;
+pub(crate) mod runs;
 pub(crate) mod trust;
 pub(crate) mod usage;
 
@@ -163,7 +165,7 @@ pub(crate) fn next_folder(home: &str) -> Result<(String, PathBuf), String> {
     Err(format!("no free ~/{PREFIX}<N> from 2 to {LAST}"))
 }
 
-fn folder_of(home: &str, name: &str) -> PathBuf {
+pub(crate) fn folder_of(home: &str, name: &str) -> PathBuf {
     PathBuf::from(format!("{home}/{PREFIX}{name}"))
 }
 
@@ -594,6 +596,11 @@ fn order(name: &str) -> (bool, usize, &str) {
 /// the folder, and would land in the empty one.
 pub(crate) fn run_under(dir: Option<&str>, claude: &str, profiles: Option<&Path>) -> Result<String, String> {
     use crate::msg::sh_quote;
+    let var = |k| std::env::var(k).ok();
+    let root = crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref());
+    if let Some(why) = root.zip(dir).and_then(|(root, d)| rename::under_way(&root, d)) {
+        return Err(why);
+    }
     if claude.contains('=') {
         return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
     }

@@ -8,12 +8,12 @@
 //! the chosen account. With two accounts or more each row ends with the number of its agents, and a line of
 //! its own names those of the chosen one. The screen is pick.rs's with no filter, since its keys are commands. Like the saves
 //! picker it writes one action line and the caller (`scripts/tm`) acts on it: `start <name>`, or `add <name>`, or `add` for
-//! the next number.
+//! the next number. A rename happens while it is open, as what was typed stays in its box when it is refused.
 use crate::backend::WideCellBackend;
 use crate::board::AGED;
 use crate::chrome::{self, Input, Taps};
 use crate::data::accounts::usage::{FRESH, Model, Why};
-use crate::data::accounts::{Said, said, shown};
+use crate::data::accounts::{MAIN, Said, said, shown};
 use crate::data::{Allowance, Lines, Window, fmt_dur};
 use crate::pick::{self, Look, Pick};
 use crate::sessions::{Act, emit};
@@ -53,17 +53,32 @@ pub struct Account {
 /// account that pays for it, none where the board can't tell.
 pub type Agents = Result<Vec<(String, Option<String>)>, String>;
 
-/// What the picker needs for a new account's name.
+/// What the picker needs for an account's new name.
 pub struct New<'a> {
     /// The number it gets with no name typed, none when each is taken.
     pub next: Option<u32>,
     /// Why no account can be made with this name.
     pub refused: &'a dyn Fn(&str) -> Option<String>,
+    /// Renames the first account to the second name.
+    pub rename: &'a dyn Fn(&str, &str) -> Renamed,
+}
+
+/// What a rename has to tell, or why nothing has changed.
+pub type Renamed = Result<Vec<String>, String>;
+
+/// How the picker ended.
+pub enum Ended {
+    /// With this exit.
+    Exit(i32),
+    /// The account with this name was renamed to it, so each row is to be read again, with what to tell.
+    Renamed(String, Vec<String>),
 }
 
 /// The name that is typed for a new account.
 #[derive(Default)]
 struct Naming {
+    /// The account it is the new name of, none for a new account.
+    of: Option<String>,
     text: String,
     /// Why the name was refused, until the next key.
     why: Option<String>,
@@ -94,6 +109,10 @@ pub enum Step {
     Start(String),
     /// Add an account with the name typed, or with the next number for none.
     Add(String),
+    /// Give the first account the second name.
+    Rename(String, String),
+    /// It has the name by now, with what to tell.
+    Renamed(String, Vec<String>),
     /// Read every account's limits now.
     Ask,
     Cancel,
@@ -322,6 +341,9 @@ pub struct View {
     g: Glyphs,
     agents: Agents,
     naming: Option<Naming>,
+    /// What a rename has to tell. A key takes away the first `told` of it, the ones in sight.
+    says: Vec<String>,
+    told: usize,
 }
 
 impl View {
@@ -364,6 +386,8 @@ impl View {
             g,
             agents,
             naming: None,
+            says: vec![],
+            told: 0,
         };
         // the header's row decides where the list starts
         v.pick.header = v.header(0);
@@ -484,12 +508,25 @@ impl View {
                 _ => Step::Continue,
             };
         }
+        self.says.drain(..self.told.min(self.says.len()));
+        if !self.says.is_empty() {
+            return Step::Continue;
+        }
         let plain = k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
         let ctrl = |c| k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char(c);
         if let Some(n) = self.naming.as_mut().filter(|_| !ctrl('c')) {
             n.why = None;
             match k.code {
-                KeyCode::Enter => return Step::Add(n.text.clone()),
+                KeyCode::Enter => {
+                    return match &n.of {
+                        Some(of) if n.text.is_empty() || *of == n.text => {
+                            self.naming = None;
+                            Step::Continue
+                        }
+                        Some(of) => Step::Rename(of.clone(), n.text.clone()),
+                        None => Step::Add(n.text.clone()),
+                    };
+                }
                 KeyCode::Esc => self.naming = None,
                 KeyCode::Backspace => drop(n.text.pop()),
                 _ if ctrl('u') => n.text.clear(),
@@ -506,6 +543,15 @@ impl View {
             }
             KeyCode::Char('a') if plain => {
                 self.naming = Some(Naming::default());
+                return Step::Continue;
+            }
+            KeyCode::Char('n') if plain => {
+                match self.selected().map(|a| a.name.clone()) {
+                    Some(name) if name == MAIN => self.says = vec!["main can't be renamed: its folder is Claude Code's own.".into()],
+                    of => {
+                        self.naming = of.is_some().then(|| Naming { of, ..Default::default() });
+                    }
+                }
                 return Step::Continue;
             }
             KeyCode::Char('r') if plain => return Step::Ask,
@@ -711,9 +757,13 @@ impl View {
     /// The lines under the list in `w` cells while a name is typed: the name, then why it was refused or what Enter does.
     fn naming(&self, n: &Naming, next: Option<u32>, w: usize, th: &Theme) -> Vec<Line<'static>> {
         // the longest name and the cursor stay whole in the narrowest window
-        let asks = if w < 38 { "Name: " } else { "Name of the new account: " };
+        let asks = match &n.of {
+            _ if w < 38 => "Name: ".into(),
+            Some(of) => format!("New name of {}: ", self.g.trunc(&shown(of), NAME_MAX)),
+            None => "Name of the new account: ".into(),
+        };
         let meta = Style::new().fg(th.meta);
-        let name = self.g.trunc_left(&pick::clean(&n.text), w.saturating_sub(asks.len() + 1));
+        let name = self.g.trunc_left(&pick::clean(&n.text), w.saturating_sub(asks.width() + 1));
         let typed = Line::from(vec![
             Span::styled(asks, meta),
             Span::styled(name, Style::new().fg(th.value)),
@@ -721,10 +771,12 @@ impl View {
         ]);
         let said = match (&n.why, next) {
             (Some(why), _) => format!("{} {why}", self.g.error),
+            (None, _) if n.of.is_some() => "No Claude may run on it. Cockpit can't see one in a container or on another computer.".into(),
             (None, Some(next)) if n.text.is_empty() => format!("Enter alone takes the next number, {next}."),
             _ => String::new(),
         };
-        vec![typed, self.cut(said.clone(), chrome::said(th, &said, th.meta), w)]
+        let st = chrome::said(th, &said, th.meta);
+        std::iter::once(typed).chain(wrapped(&said, w, st)).collect()
     }
 
     /// The lines on agents under [`note`](View::note), in `w` cells: the names of the chosen account's, with their
@@ -802,6 +854,12 @@ impl View {
     }
 }
 
+/// `text` in lines of `w` cells, all in `st`.
+fn wrapped(text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    let lines = crate::panel::view::wrap(text, w.max(1));
+    lines.into_iter().map(|l| Line::from(Span::styled(l, st))).collect()
+}
+
 /// `s`, dimmed for a reading that is [`AGED`] old.
 fn faded(s: Style, dim: bool) -> Style {
     if dim { s.add_modifier(Modifier::DIM) } else { s }
@@ -823,6 +881,7 @@ fn hints(w: usize) -> Vec<(String, String)> {
         ("Enter", "start"),
         ("1-9", "start"),
         ("a", "add"),
+        ("n", "rename"),
         ("r", "read again"),
         ("?", "keys"),
         ("esc", "close"),
@@ -847,6 +906,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
         r("Enter", "start Claude as this account, in a new window"),
         r("1-9", "start Claude as the account with that number"),
         r("a", "add an account: type its name, then log in to Claude with it"),
+        r("n", "rename this account: its folder moves, so no Claude may run on it"),
         r("r", "read every account's limits and agents again"),
         r("", "leave"),
         r("esc  q  ^C", "close"),
@@ -862,14 +922,36 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, next: Option<u32>, th: &The
     let rows = usize::from(v.pick.frame(area).body.height).saturating_sub(v.pick.header.lines().count() + 1);
     let free = rows.saturating_sub(v.accounts.len()) as u16;
     v.pick.below = 1 + agent_lines(v.accounts.len(), &v.agents).min(free);
-    if v.naming.is_some() {
-        v.pick.below = v.pick.below.max(2);
+    // what is said takes the place of the lines on agents, and more rows when it needs them
+    let over = match &v.naming {
+        Some(n) => Some(v.naming(n, next, w, th)),
+        None if v.says.is_empty() => None,
+        None => {
+            // as many whole sentences as fit, and the next key shows the rest
+            let mut lines = vec![];
+            v.told = 0;
+            for s in &v.says {
+                let more = wrapped(s, w, Style::new().fg(th.value));
+                if v.told > 0 && lines.len() + more.len() > rows {
+                    break;
+                }
+                lines.extend(more);
+                v.told += 1;
+            }
+            Some(lines)
+        }
+    };
+    if let Some(lines) = &over {
+        v.pick.below = v.pick.below.max(lines.len().min(rows) as u16).max(2);
     }
+    v.pick.clamp(area);
     let v: &View = v;
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(match v.naming {
+            Some(Naming { of: Some(_), .. }) => chrome::pairs(&[("Enter", "rename"), ("esc", "back")]),
             Some(_) => chrome::pairs(&[("Enter", "add"), ("esc", "back")]),
+            None if v.told < v.says.len() => chrome::pairs(&[("any key", "more")]),
             None => hints(w),
         }),
         row: Some(&row),
@@ -882,8 +964,8 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, next: Option<u32>, th: &The
         let g = pick::geo(area, &v.pick);
         let y = (g.list.y + v.pick.shown.len() as u16 + 1).min(g.part.y);
         let w = usize::from(g.part.width);
-        let lines = match &v.naming {
-            Some(n) => v.naming(n, next, w, th),
+        let lines = match over {
+            Some(lines) => lines,
             None => std::iter::once(v.note(w, th)).chain(v.agents_said(w, th)).collect(),
         };
         for (line, y) in lines.into_iter().zip(y..g.part.bottom()) {
@@ -899,7 +981,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, next: Option<u32>, th: &The
 /// ([`pick::open_screen`]) before anything else. `ask` starts a [`Round`] of questions once it is open,
 /// so a picker that cannot draw asks no claude (#1846): each account's login, then its limits, where an
 /// account says [`asking`](Account::asking). r asks for all of them. `read` reads an account's kept limits
-/// again, and `agents` the agents, before the screen opens and with r. The flag given to `ask` turns as the picker ends, and its threads are waited for, so no claude stays.
+/// again, and `agents` the agents, before the screen opens and with r. `told` is an account that is chosen from the start, and what to tell. The flag given to `ask` turns as the picker ends, and its threads are waited for, so no claude stays.
 pub fn run(
     accounts: Vec<Account>,
     open: impl FnOnce() -> Result<Terminal<WideCellBackend<std::fs::File>>, i32>,
@@ -907,16 +989,21 @@ pub fn run(
     read: impl Fn(&mut Account),
     agents: impl Fn() -> Agents,
     new: &New,
-) -> i32 {
+    told: Option<(String, Vec<String>)>,
+) -> Ended {
     let first = agents();
     let mut term = match open() {
         Ok(t) => t,
-        Err(c) => return c,
+        Err(c) => return Ended::Exit(c),
     };
     let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
     let th = Theme::load();
     let mut v = View::new(accounts, first, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
-    let ended = Arc::new(AtomicBool::new(false));
+    if let Some((name, says)) = told {
+        v.pick.sel = v.accounts.iter().position(|a| a.name == name).unwrap_or(0);
+        v.says = says;
+    }
+    let mut ended = Arc::new(AtomicBool::new(false));
     let due = |v: &View| v.accounts.iter().map(|a| a.asking).collect();
     let mut round = ask(due(&v), ended.clone());
     let mut taps = Taps::default();
@@ -952,10 +1039,30 @@ pub fn run(
                     v.naming = Some(Naming {
                         text: name,
                         why: Some(why),
+                        of: None,
                     })
                 }
                 None => break Step::Add(name),
             },
+            Step::Rename(of, name) => {
+                // the picker's own questions run a claude on the account's folder
+                ended.store(true, Ordering::SeqCst);
+                for t in std::mem::take(&mut round.threads) {
+                    let _ = t.join();
+                }
+                match (new.rename)(&of, &name) {
+                    Ok(says) => break Step::Renamed(name, says),
+                    Err(why) => {
+                        v.naming = Some(Naming {
+                            of: Some(of),
+                            text: name,
+                            why: Some(why),
+                        });
+                        ended = Arc::new(AtomicBool::new(false));
+                        round = ask(due(&v), ended.clone());
+                    }
+                }
+            }
             s => break s,
         }
     };
@@ -968,9 +1075,10 @@ pub fn run(
     let line = match step {
         Step::Start(name) => format!("start {name}"),
         Step::Add(name) => format!("add {name}").trim_end().to_string(),
-        Step::Continue | Step::Ask | Step::Cancel => return 1,
+        Step::Renamed(name, says) => return Ended::Renamed(name, says),
+        Step::Continue | Step::Ask | Step::Cancel | Step::Rename(..) => return Ended::Exit(1),
     };
-    match emit(
+    let exit = match emit(
         &Act {
             line,
             text: None,
@@ -983,5 +1091,6 @@ pub fn run(
             crate::out::err_line(format_args!("cockpit-tui: accounts: cannot write the action: {e}"));
             3
         }
-    }
+    };
+    Ended::Exit(exit)
 }

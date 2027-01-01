@@ -4982,6 +4982,45 @@ asw_line 4 2; asw_line 5 2   # the limits count from the new claude's next answe
 until_file "$aswd/log" '*moved from 3 to main*'
 is "the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode" \
     "|shown new|shown old|shown|shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
+# A rename moves the account's folder and each place that names it. It changes nothing while a claude runs on the folder, in
+# tmux or not, and one that is killed between two steps is put back by the next start of cockpit.
+aswn="$aswd/ren"; aswo="$aswn/.claude-2"; aswk="$aswn/state/tmux-cockpit"
+(umask 077; mkdir -p "$aswo/plugins" "$aswo/projects" "$aswk/accounts" "$aswk/layouts" "$aswn/conf/tmux-cockpit/tokens"; echo t > "$aswn/conf/tmux-cockpit/tokens/2"
+    echo r > "$aswk/accounts/2"; echo "{\"p\":\"$aswo/x\"}" | tee "$aswo/plugins/known_marketplaces.json" > "$aswk/layouts/1795950000000-manual.json"
+    echo "$aswo" > "$aswo/projects/talk.jsonl"; echo '{"schema":1,"set":{"@cockpit_pool":"main 2"}}' > "$aswn/conf/tmux-cockpit/settings.json")
+cp "$(command -v sleep)" "$aswn/claude"
+printf '%s\n' '#!/bin/sh' "[ ! -d '$aswn/.claude-work' ] || [ ! -e '$aswn/cut' ] || { rm '$aswn/cut'; kill -9 \$PPID; exit; }" "exec $(tq "$TMUX_REAL") \"\$@\"" > "$aswn/tmux"
+chmod +x "$aswn/tmux"
+"$TMUX_REAL" -L "$ASW" set -g @cockpit_pool 'main 2' \; set-environment -g CLAUDE_CONFIG_DIR "$aswo" \; \
+    set-environment -g XDG_CONFIG_HOME "$aswn/conf" >/dev/null 2>&1
+asw_ren() {                   # <verb and names>: that verb of accounts, and where all of it is then
+    asw_out=$(env -u TMUX_PANE HOME="$aswn" XDG_STATE_HOME="$aswn/state" XDG_CONFIG_HOME="$aswn/conf" COCKPIT_TMUX="$aswn/tmux" \
+        TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts "$@" 2>&1)
+    aswat=$(cd "$aswn" && echo .claude-* state/tmux-cockpit/accounts/? state/tmux-cockpit/accounts/wor? conf/tmux-cockpit/tokens/*
+        cat .claude-*/plugins/known_marketplaces.json state/tmux-cockpit/layouts/1795950000000-manual.json conf/tmux-cockpit/settings.json .claude-*/projects/talk.jsonl
+        "$TMUX_REAL" -L "$ASW" show -gv @cockpit_pool \; show-environment -g CLAUDE_CONFIG_DIR; ls "$aswk" | grep rename.json)
+}
+asw_ren settle; aswwas=$aswat
+CLAUDE_CONFIG_DIR="$aswo" "$aswn/claude" 300 & aswi=$!
+until_out "*claude*300*" sh -c "tr '\\0' ' ' < /proc/$aswi/cmdline"
+asw_ren rename 2 work; kill "$aswi"; wait "$aswi" 2>/dev/null
+case $asw_out in *"account 2 is in use: a Claude outside tmux, pid $aswi"*) aswsee=named ;; *) aswsee="[$asw_out]" ;; esac
+[ "$aswat" = "$aswwas" ] && aswsee="$aswsee same" || aswsee="$aswsee changed"
+: > "$aswn/cut"; asw_ren rename 2 work; [ -d "$aswn/.claude-work" ] && aswsee="$aswsee|cut" || aswsee="$aswsee|not cut"
+asw_ren settle; [ "$aswat" = "$aswwas" ] && aswsee="$aswsee back" || aswsee="$aswsee [$aswat]"
+asw_ren rename 2 work
+is "an account is renamed with all that names it, never while a claude runs on it, and one that was cut off is put back" \
+    "named same|cut back|account 2 is now account work.
+.claude-work state/tmux-cockpit/accounts/? state/tmux-cockpit/accounts/work conf/tmux-cockpit/tokens/work
+{\"p\":\"$aswn/.claude-work/x\"}
+{\"p\":\"$aswn/.claude-work/x\"}
+    \"@cockpit_pool\": \"main work\"
+$aswo
+main work
+CLAUDE_CONFIG_DIR=$aswn/.claude-work" \
+    "$aswsee|$asw_out
+$(printf '%s\n' "$aswat" | grep -v '^ *[{}]*$\|"schema"\|"set"')"
+"$TMUX_REAL" -L "$ASW" set-environment -gu CLAUDE_CONFIG_DIR \; set-environment -gu XDG_CONFIG_HOME >/dev/null 2>&1
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line asw_pick asw_aged asw_share
 fi

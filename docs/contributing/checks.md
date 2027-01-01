@@ -330,4 +330,5 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | accounts | `the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode` | tests/run.sh, the accounts switch restarts block |
 | accounts | `a status line is a reading only when it shows a new answer, also after a /clear and a restart` | tests/run.sh, the accounts switch restarts block |
 | accounts | `the accounts window names the agents of each account, a billed one where its use goes` | tests/run.sh, the accounts switch restarts block |
+| accounts | `an account is renamed with all that names it, never while a claude runs on it, and one that was cut off is put back` | tests/run.sh, the accounts switch restarts block |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |
