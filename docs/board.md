@@ -121,7 +121,8 @@ second later.
 
 The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
 from the transcript and kept in memory only. One that began hours ago is looked for in the background, and until it is
-found its description stands there. A subagent's command and a monitor keep their description.
+found its description stands there. A monitor keeps its description. A subagent's command stands in another transcript,
+so it reads `a command` until the turn ends, and then its description.
 
 Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
