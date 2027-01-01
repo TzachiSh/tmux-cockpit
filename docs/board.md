@@ -125,8 +125,9 @@ number stands in the list too, before the description, for an agent that shares 
 
 **An agent's own numbers.** Up to 4 pull requests or issues that the agent named with its description stand after its folder, as
 `~/api  #12 #7`, or `acme/web#7` for one of another project ([states.md](reference/states.md#a-pane-an-agent-named)). Cockpit checks
-their form and asks nobody about them. In a project that is not on github.com they have no `#`. In a narrow window the
-path is cut to 12 columns, and then the last numbers go, and `i` has all of them. The list has none of them.
+their form and asks nobody about them. In a project that is not on github.com they have no `#`. The one that the first
+line shows as its branch's pull request is left out here. In a narrow window the path is cut to 12 columns, and then the last
+numbers go. `i` has all of them, and the list has none.
 
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,

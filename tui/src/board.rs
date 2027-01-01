@@ -2901,7 +2901,10 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let about = about.unwrap_or_default();
     // a number that agents share tells none of them apart
     let pull = top::pull(p, look.ps).filter(|_| sessions && !top::shares(p, look.ps));
-    let pull = pull.map(|n| n + " ").filter(|n| n.width() + TEXT_MIN <= left).unwrap_or_default();
+    let pull = pull
+        .map(|n| n.name() + " ")
+        .filter(|n| n.width() + TEXT_MIN <= left)
+        .unwrap_or_default();
     let left = left - pull.width();
     let task_w = TASK_W - pull.width();
     spans.push(Span::styled(pull, Style::new().fg(th.meta)));

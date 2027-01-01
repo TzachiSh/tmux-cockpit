@@ -7,7 +7,6 @@ use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign
 use crate::behind::{Behind, Kind};
 use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::Changes;
-use crate::data::numbers::Numbers;
 use crate::data::pull::{self, Place, Pull};
 use crate::data::subagents::{Sub, SubState};
 use crate::data::words::Command;
@@ -314,7 +313,9 @@ fn in_background(b: &Behind, time: String, w: usize, th: &Theme) -> String {
 
 /// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: messages that wait, its session, its folder, what runs in the
 /// background of its turn, what it changed, its newest commit where `plan` has it, its task, and its last words where the frame doesn't `say` them.
-fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &Theme) -> Vec<Line<'static>> {
+/// `shown` is the pull request on the first line, which its own numbers leave out.
+#[allow(clippy::too_many_arguments)]
+fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, shown: Option<&Pull>, th: &Theme) -> Vec<Line<'static>> {
     let meta = Style::new().fg(th.meta);
     let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
     let room = w.saturating_sub(NAMES);
@@ -329,7 +330,7 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &
     if !dir(p).is_empty() {
         // the path is cut first, then the numbers go from the last on
         let least = folder(p, room, th).iter().map(Span::width).sum::<usize>().min(FOLDER_MIN);
-        let all = numbers(p);
+        let all = numbers(p, shown);
         let some = (1..=all.len()).rev().map(|n| format!("  {}", all[..n].join(" ")));
         let some = some.into_iter().find(|s| least + s.width() <= room).unwrap_or_default();
         let folder = folder(p, room - some.width(), th);
@@ -436,7 +437,8 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
     let h = text.len() as u16 + 2;
     // what the text leaves of the facts. A row that has nothing true to say stands empty over the first line
     let room = plan.facts + 3 - h;
-    let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), bare || s.word == "Said", th);
+    let (line, shown) = first(p, ps, now, usize::from(at.width), None, th);
+    let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), bare || s.word == "Said", shown, th);
     rows.truncate(room.into());
     let facts_h = rows.len() as u16;
     let who = at.y + u16::from(plan.air) + room - facts_h;
@@ -473,24 +475,24 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
             ..inner
         },
     );
-    f.render_widget(first(p, ps, now, usize::from(at.width), None, th), row(who, 1));
+    f.render_widget(line, row(who, 1));
 }
 
-/// The open pull request of the branch agent `p` is on, as `#12`, by what the agents of `ps` in its folder know. Theirs is its
+/// The open pull request of the branch agent `p` is on, by what the agents of `ps` in its folder know. Theirs is its
 /// own too: it is the branch's.
-pub(super) fn pull(p: &Pane, ps: &[Pane]) -> Option<String> {
+pub(super) fn pull<'a>(p: &Pane, ps: &'a [Pane]) -> Option<&'a Pull> {
     let place = Place::new(&p.root, fleet::branch(&p.loc))?;
-    pull::of(&place, ps.iter().filter_map(|o| o.pr.as_ref())).map(Pull::name)
+    pull::of(&place, ps.iter().filter_map(|o| o.pr.as_ref()))
 }
 
-/// The PR and issue numbers that agent `p` named itself.
-fn numbers(p: &Pane) -> Vec<String> {
-    p.numbers.as_ref().map(Numbers::names).unwrap_or_default()
+/// The PR and issue numbers that agent `p` named itself, without the pull request that is `shown` beside them.
+fn numbers(p: &Pane, shown: Option<&Pull>) -> Vec<String> {
+    p.numbers.as_ref().map(|n| n.names(shown)).unwrap_or_default()
 }
 
 /// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch with
-/// its pull request. The branch is cut first, then the pull request goes.
-pub(super) fn first(p: &Pane, ps: &[Pane], now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
+/// its pull request, and that pull request where it has room. The branch is cut first, then the pull request goes.
+pub(super) fn first<'a>(p: &Pane, ps: &'a [Pane], now: u64, w: usize, word: Option<&str>, th: &Theme) -> (Line<'static>, Option<&'a Pull>) {
     let g = &th.g;
     let (sign, sign_c) = row_sign(th, p, now);
     let waits = if needs(p) {
@@ -503,21 +505,23 @@ pub(super) fn first(p: &Pane, ps: &[Pane], now: u64, w: usize, word: Option<&str
     let used = sign.width() + 1 + waits.width() + account.width() + if account.is_empty() { 0 } else { 2 };
     let name = g.trunc(&p.full_label().name(g), w.saturating_sub(used));
     let left = w.saturating_sub(used + name.width() + 2);
+    let mut shown = None;
     let branch = if left < super::BRANCH_MIN {
         String::new()
     } else {
         let name = word.unwrap_or(fleet::branch(&p.loc));
         let least = name.width().min(super::BRANCH_MIN);
-        let pull = pull(p, ps).filter(|_| word.is_none()).map(|n| format!(" {n}")).unwrap_or_default();
-        let pull = if least + pull.width() > left { "" } else { &pull };
-        g.trunc_middle(name, left - pull.width()) + pull
+        let end = |n: &Pull| format!(" {}", n.name());
+        shown = pull(p, ps).filter(|n| word.is_none() && least + end(n).width() <= left);
+        let pull = shown.map(end).unwrap_or_default();
+        g.trunc_middle(name, left - pull.width()) + &pull
     };
     let branch = match (account.as_str(), branch.as_str()) {
         ("", _) | (_, "") => account + &branch,
         _ => format!("{account}  {branch}"),
     };
     let name_c = if dimmed(p) { th.meta } else { th.value };
-    ends(
+    let line = ends(
         vec![
             Span::styled(format!("{sign} "), sign_c),
             Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
@@ -525,7 +529,8 @@ pub(super) fn first(p: &Pane, ps: &[Pane], now: u64, w: usize, word: Option<&str
         ],
         vec![Span::styled(branch, Style::new().fg(th.meta))],
         w,
-    )
+    );
+    (line, shown)
 }
 
 /// The files that [`details`] lists one by one.
@@ -653,7 +658,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     out.push(Line::default());
     let branch = crate::pick::clean(fleet::branch(&p.loc));
     if !branch.is_empty() {
-        let pull = pull(p, ps).map_or(String::new(), |n| format!(" {n}"));
+        let pull = pull(p, ps).map_or(String::new(), |n| format!(" {}", n.name()));
         part(&mut out, head("Branch", meta), text(&(branch + &pull), value));
     }
     part(&mut out, head("Session", meta), vec![Line::from(session(p, room, th))]);
@@ -664,7 +669,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
         }
         part(&mut out, head("Folder", meta), rows);
     }
-    let all = numbers(p).join(" ");
+    let all = numbers(p, None).join(" ");
     if !all.is_empty() {
         part(&mut out, head("Numbers", meta), text(&all, value));
     }

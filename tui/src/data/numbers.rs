@@ -1,6 +1,7 @@
 //! The PR and issue numbers that a claude names with its pane's description, `cockpit-msg name <Name> "<description>" 3429
 //! acme/api#12` (#3439). They belong to the conversation that named them, and each call states all of them. Cockpit asks nobody
 //! what a number is.
+use super::pull::Pull;
 use crate::board::is_session_id;
 use crate::panel::changes::{github_repo, owner_repo};
 
@@ -75,10 +76,15 @@ impl Numbers {
         self.given.join(" ")
     }
 
-    /// As the board shows them: `#12` on github.com, where an issue and a pull request never have one number.
-    pub fn names(&self) -> Vec<String> {
+    /// As the board shows them, without the pull request that is `shown` beside them: `#12` on github.com, where an issue and
+    /// a pull request never have one number.
+    pub fn names(&self, shown: Option<&Pull>) -> Vec<String> {
+        let other = |n: &&String| {
+            let (repo, n) = n.split_once('#').map_or((self.repo.as_deref(), n.as_str()), |(r, n)| (Some(r), n));
+            !shown.zip(repo).is_some_and(|(pull, repo)| pull.is(repo, n))
+        };
         let sign = if self.repo.is_some() { "#" } else { "" };
         let name = |n: &String| if n.contains('#') { n.clone() } else { format!("{sign}{n}") };
-        self.given.iter().map(name).collect()
+        self.given.iter().filter(other).map(name).collect()
     }
 }
