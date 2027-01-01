@@ -10,6 +10,7 @@ mod activein;
 mod fold;
 pub mod gitsafe;
 pub mod info;
+pub mod pull;
 pub mod sessions;
 // an agent's subagents (#313)
 pub mod subagents;
@@ -1468,6 +1469,8 @@ pub struct Pane {
     pub account: Option<String>,
     /// the number of its session, `@cockpit_num` (Field::SessionNum), none for a tenth session
     pub session_num: Option<u8>,
+    /// what its status line said last of its branch's pull request (Field::Pr)
+    pub pr: Option<pull::Said>,
     /// That account's email, or why nobody can tell it
     pub account_more: String,
     /// its claude pays with a key or token of its own (#3408)
@@ -1851,6 +1854,7 @@ impl Hash for Pane {
             account_more,
             own_key,
             session_num,
+            pr,
             state_from_transcript,
             turn,
             behind,
@@ -1900,7 +1904,8 @@ impl Hash for Pane {
             account_more,
         ]
         .hash(h);
-        (state, subs_n, ended, part, num, ctx, account, kind, session_num, own_key, permit).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
+        (pr, own_key, permit).hash(h);
         (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
@@ -3106,6 +3111,8 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
     // SessionNum the number that the go keys give the session (#3287). Last, so no reader before it moves.
     concat!("\u{1f}", clean_option!("@cockpit_num")),
+    // Pr what the pane's status line said last of its branch's pull request ([`pull::PR`]). Last, so no reader before it moves.
+    concat!("\u{1f}", clean_option!("@cockpit_pr")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3175,6 +3182,7 @@ pub enum Field {
     Unread,
     Mail,
     SessionNum,
+    Pr,
 }
 
 impl Field {
@@ -3184,7 +3192,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::SessionNum.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Pr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3511,6 +3519,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         unread: f[Field::Unread.i()].parse().unwrap_or(0),
         wakes: f[Field::Mail.i()] == "1",
         session_num: f[Field::SessionNum.i()].parse().ok(),
+        pr: pull::Said::parse(f[Field::Pr.i()]),
         permit: words::permit(f[Field::Ask.i()]),
         own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
@@ -4966,7 +4975,7 @@ pub fn note_account_at(pane: &str) -> Option<Option<String>> {
 /// pane ends: its state with the text, ask, wait and allowance that go with it and its context
 /// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
 /// transcript and start folder, its subagent count, its foreground and agent-view marks, the review
-/// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
+/// marks of its Stop, the pull request its status line named ([`pull::PR`]), and the session's name that line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
 /// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the turn's times
@@ -5145,6 +5154,7 @@ const HOOKS_RECORD: &[&str] = &[
     "@cockpit_review_queued",
     "@cockpit_review_err",
     "@cockpit_title",
+    pull::PR,
     "@cockpit_claude_pid",
     "@cockpit_agent_cmd",
     SANDBOXED,

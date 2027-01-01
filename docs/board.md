@@ -108,6 +108,21 @@ names it before the branch: `main`, or `account 2` for the folder `~/.claude-2`.
 the part over the list names it. Where nobody can tell, it says `account ?`, never another name, and `i` says why. It also shows the
 account's email. [accounts.md](accounts.md) says what cockpit goes by.
 
+**The branch's pull request.** Behind the branch stands its open pull request, as `pay #12`, or `pay !12` for a merge request of
+GitLab. Claude Code names it in its status line, so this needs [cockpit's status line](install.md), and cockpit asks nobody and
+tells no agent. Claude Code finds it only with a GitHub token, as `gh auth login` saves one
+([its page](https://code.claude.com/docs/en/interactive-mode#pr-review-status)), and only for the folder its session is in. So an agent
+that was started in the main checkout and works in a worktree through `cd` in its commands has that worktree's branch here, and no number.
+
+Each pane keeps what its own line said last until its Claude ends, and the newest one in a folder and on its branch counts for all agents
+there. That a branch has none counts only from a pane that named one before, as a Claude that just started has not looked yet. So
+when only an idle agent named it, a merged one stays until that agent's status line is drawn again. A number that a pane holds for one
+branch is not taken for another, as a line right after a switch can still have the old one. So after `git branch -m`, or when a branch moves
+to another folder, that pane shows no number there until a line has none or its Claude ends.
+
+In a narrow window the branch is cut to 6 columns, and then the number goes, and `i` has both. In a window of 120 columns or more the
+number stands in the list too, before the description, for an agent that shares neither its folder nor its branch.
+
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
 `Page` for a web page, `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question and for a permission whose tool the hooks could not name, and `Failed` after

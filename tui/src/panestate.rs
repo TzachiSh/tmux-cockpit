@@ -21,6 +21,7 @@ use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{RESTARTING, SANDBOX};
 use crate::data::agents::{all_digits, left_behind};
+use crate::data::pull::PR;
 use crate::data::{Launch, NOT_OWN, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::name::{CLAUDE_NOW, OWNED, agents_off};
 use crate::out;
@@ -724,7 +725,7 @@ fn named_unset(pane: &str) -> String {
         .map(|(by, _)| agents_off(pane, by, &[CLAUDE_NOW.into()]))
         .map(|(when, drop)| format!(" ; if -F -t {pane} '{when}' {{ {drop} }}"))
         .concat();
-    let named = ["@cockpit_claude_pid", "@cockpit_agent_cmd"].map(|o| format!(" ; set-option -pqu -t {pane} {o}"));
+    let named = ["@cockpit_claude_pid", "@cockpit_agent_cmd", PR].map(|o| format!(" ; set-option -pqu -t {pane} {o}"));
     off_unset(pane) + &ended_unset(pane) + &role + &named.concat()
 }
 
@@ -740,7 +741,8 @@ fn named_unset(pane: &str) -> String {
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
 /// mark goes too (#2673): a `0` left behind would let auto mode restart a new claude without the
-/// mod while it holds text a restart would lose. An agent's name and description go with the claude that set them,
+/// mod while it holds text a restart would lose. What its status line said of the pull request goes, as a new claude that has
+/// not found it yet would seem to say that it is closed (#3439). An agent's name and description go with the claude that set them,
 /// `me`, the mark of the one that ends (#3064).
 fn end_part(pane: &str, end: &End, me: Option<&str>) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
@@ -770,9 +772,15 @@ fn end_part(pane: &str, end: &End, me: Option<&str>) -> Vec<String> {
     for (when, drop) in OWNED.map(|(by, _)| agents_off(pane, by, &who)) {
         c.extend(["if-shell", "-F", "-t", pane, &when, &drop, ";"].map(String::from));
     }
-    for o in ["@cockpit_cwd", "@cockpit_dir_before", "@cockpit_claude_pid", "@cockpit_agent_cmd"]
-        .into_iter()
-        .chain(crate::data::MOD_RECORD)
+    for o in [
+        "@cockpit_cwd",
+        "@cockpit_dir_before",
+        "@cockpit_claude_pid",
+        "@cockpit_agent_cmd",
+        PR,
+    ]
+    .into_iter()
+    .chain(crate::data::MOD_RECORD)
     {
         c.extend(unset(o));
     }
