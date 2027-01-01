@@ -299,8 +299,8 @@ beside `not updated for 12s`, the one part that outlasts it, and the redraw gate
 to it alone redraws a settled board (#1738).
 
 **`turn`, `behind`, `quiet_at`:** `@cockpit_turn`, `@cockpit_behind` and `@cockpit_quiet`, read by `tui/src/behind.rs`
-([What still runs](../reference/states.md#what-still-runs)). A row has `behind` in `State::Behind`, and without the agents while its turn runs or waits, and `quiet_at` only in
-`State::Running`. `Pane::sign` gives the sign and colour, and `Pane::works` whether a turn of its own runs.
+([What still runs](../reference/states.md#what-still-runs)). A row in `State::Behind` has all of `behind`. While a turn runs or waits it has
+only the commands, monitors and workflows, as the agents count for the turn. `quiet_at` is there only in `State::Running`. `Pane::sign` gives the sign and colour, and `Pane::works` whether a turn of its own runs.
 
 ### Signatures and the transcript reader
 
