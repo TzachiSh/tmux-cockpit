@@ -849,6 +849,19 @@ signs
 –         ended
 ◆         changes for you to review
 ←         where you are, the pane you opened the board from
+◫         Read: reads a file
+✎◫        Edit or Write: changes a file, or writes a new one
+⌕◫        Search: searches in files
+⌕⊛        Web: searches the web
+⊛         Page: opens a web page
+>_        Run: runs a command now
+>         a command still runs in the background, with its own time
+★         Skill: uses a skill
+⇄         MCP: uses a tool of an MCP server
+✉→        Message: writes to another agent
+♙         Agent: a subagent or a teammate works for it
+✻         Thinks: between two actions
+✉2        2 messages of other agents wait for it. The part over the list says what brings them
 · shop    behind a name: the agent's tmux session
 account ?  cockpit can't tell which account pays. i says why
 wk/       a worktree, a second folder of the project
