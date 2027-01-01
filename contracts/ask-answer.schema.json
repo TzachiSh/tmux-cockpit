@@ -14,9 +14,8 @@
       "pattern": "^toolu_[A-Za-z0-9_]{1,128}$"
     },
     "replies": {
-      "description": "One per question, in order.",
+      "description": "One per question, in order. None once the hook has ended, as the words stay no longer than they are needed.",
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "properties": {

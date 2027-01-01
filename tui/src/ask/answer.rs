@@ -132,7 +132,11 @@ impl Wait {
         let before = store.get(&answer).map(|(_, r)| r);
         let mut mine = None;
         let got = self.look(&store, (&answer, before), &wait, start, &mut mine);
-        let ended = mine.map_or(Ok(()), |id| publish(&store, &wait, &id, SystemTime::now(), true));
+        let ended = mine.map_or(Ok(()), |id| {
+            let ended = publish(&store, &wait, &id, SystemTime::now(), true);
+            empty(&store, &answer, &id);
+            ended
+        });
         let got = got?;
         ended?;
         Ok(got)
@@ -296,6 +300,23 @@ pub enum Refused {
     Failed(String),
 }
 
+/// Takes the person's words out of the answer to `use_id`, once nobody reads them any more. The id stays, so that no second
+/// answer goes out for it.
+fn empty(store: &LocalStore, key: &Key, use_id: &str) {
+    let v = json!({"schema_version": 1, "use_id": use_id, "replies": []});
+    let theirs = |now: Option<&Value>| now.is_some_and(|n| n["use_id"] == use_id && *n != v);
+    if let Err(e) = write(store, key, &v, theirs) {
+        crate::data::log(&format!("cockpit-tui: ask: the answer's words stay in the store: {e}"));
+    }
+}
+
+/// [`empty`] for the ask `use_id` of `transcript`, from a board that saw it end.
+pub fn clear(store: &LocalStore, transcript: &Path, use_id: &str) {
+    if let Some(key) = session_of(transcript).and_then(|s| Key::new(&format!("ask.{s}")).ok()) {
+        empty(store, &key, use_id);
+    }
+}
+
 /// Hands `replies` to the hook that waits on the ask `use_id`. It must be open in `transcript` and waited on as this is
 /// called, whatever the board last drew: the pane may have answered, or a newer ask come.
 pub fn put(store: &LocalStore, transcript: &Path, use_id: &str, replies: &[Reply]) -> Result<(), Refused> {
@@ -307,7 +328,13 @@ pub fn put(store: &LocalStore, transcript: &Path, use_id: &str, replies: &[Reply
     let key = Key::new(&format!("ask.{session}")).map_err(|e| Refused::Failed(e.to_string()))?;
     let v = json!({"schema_version": 1, "use_id": use_id, "replies": replies});
     match write(store, &key, &v, |now| now.is_none_or(|v| v["use_id"] != use_id)) {
-        Ok(true) => Ok(()),
+        Ok(true) => {
+            // the hook ended meanwhile, with or without it, so it empties nothing any more
+            if open(store, transcript, use_id) != Open::Yes {
+                empty(store, &key, use_id);
+            }
+            Ok(())
+        }
         Ok(false) => Err(Refused::Answered),
         Err(e) => Err(Refused::Failed(e)),
     }

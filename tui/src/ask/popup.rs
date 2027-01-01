@@ -48,6 +48,8 @@ pub struct Popup {
     /// the cursor in the own words of the question on screen
     pub(super) caret: usize,
     pub(super) went: Went,
+    /// the question ended while a person was at it, and how
+    pub(super) ended: Option<String>,
     /// the answers as they were sent
     pub(super) sent: Option<Map<String, Value>>,
     /// the question on screen
@@ -212,39 +214,6 @@ fn preview(th: &Theme, text: &str, pad: usize, w: usize, most: usize) -> Vec<Lin
     out
 }
 
-fn help_rows(g: &Glyphs, takes: bool) -> Vec<(String, String)> {
-    let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
-    if takes {
-        return vec![
-            kv("Enter", "give this answer, and send when it is the last one"),
-            kv("1-9", "go to an answer, or pick it where you can choose several"),
-            kv("space", "pick the answer you are on, where you can choose several"),
-            kv("letters", "type your own answer"),
-            kv("↑ ↓", "move, and scroll a long option"),
-            kv("⇥ ⇧⇥", "change question"),
-            kv("F2", "the risks, why one is suggested, and the action"),
-            kv(
-                "click",
-                "move to an answer or show a question; a second click on the answer gives it",
-            ),
-            kv("esc", "back. What you typed is kept"),
-            kv("F1", "this help"),
-        ];
-    }
-    vec![
-        kv("Enter", "open the pane to answer"),
-        kv("↑ ↓ j k", "move, and scroll a long option"),
-        kv("← → ⇥ ⇧⇥", "change question"),
-        kv("i", "the risks, why one is suggested, and the action"),
-        kv(
-            "click",
-            "move to an answer or show a question; a second click on the answer opens the pane",
-        ),
-        kv("esc q", "back"),
-        kv("? F1", "this help"),
-    ]
-}
-
 impl Popup {
     /// The window on the first question of `ask`, which the agent `who` asks in `pane`. `at`: the transcript it stands in,
     /// `file`: where what is typed for it is kept.
@@ -261,6 +230,7 @@ impl Popup {
             open: Open::No,
             caret: 0,
             went: Went::None,
+            ended: None,
             sent: None,
             step: 0,
             cur: vec![0; n],
@@ -279,22 +249,26 @@ impl Popup {
     }
 
     /// A key over `area`, or in the box, whose own words have `boxed` columns. The help takes any key but a scroll key as
-    /// its close.
+    /// its close. A letter is text or nothing, never a command: a person who types does not see in time that the question
+    /// closed, and the letters after it would be keys of the board.
     pub fn key(&mut self, th: &Theme, k: KeyEvent, area: Rect, boxed: Option<usize>) -> Step {
-        let (code, takes) = (k.code, self.takes());
+        let code = k.code;
         if let Some(t) = self.help {
-            self.help = chrome::help_scroll(code, t, &help_rows(&th.g, takes), area);
+            self.help = chrome::help_scroll(code, t, &self.help_rows(&th.g), area);
             return Step::Stay;
         }
         let small = chrome::too_small(area, (MIN_W, MIN_H));
-        if self.risks.is_some() && !small && matches!(code, KeyCode::Esc | KeyCode::F(2) | KeyCode::Char('q' | 'i')) {
+        if self.risks.is_some() && !small && matches!(code, KeyCode::Esc | KeyCode::F(2)) {
             self.risks = None;
             return Step::Stay;
         }
-        if small || code == KeyCode::Esc {
+        if code == KeyCode::Esc {
             return Step::Close;
         }
-        if takes && self.risks.is_none() {
+        if small {
+            return Step::Stay;
+        }
+        if self.writes() && self.risks.is_none() {
             let was = (self.step, self.cur[self.step], self.given.own[self.step].len());
             if let Some(step) = self.give(k, boxed.unwrap_or_else(|| Self::own_w(area))) {
                 if boxed.is_none() && was.0 == self.step && was != (self.step, self.cur[self.step], self.given.own[self.step].len()) {
@@ -305,12 +279,10 @@ impl Popup {
             }
         }
         match code {
-            KeyCode::Enter if !takes => return Step::Jump,
-            KeyCode::Char('q') if !takes => return Step::Close,
+            KeyCode::Enter if self.ended.is_some() => return Step::Close,
+            KeyCode::Enter if !self.takes() => return Step::Jump,
             KeyCode::F(1) => self.help = Some(0),
-            KeyCode::Char('?') if !takes => self.help = Some(0),
             KeyCode::F(2) => self.risks = Some(0),
-            KeyCode::Char('i') if !takes => self.risks = Some(0),
             KeyCode::Left | KeyCode::BackTab => self.go(self.step.saturating_sub(1)),
             KeyCode::Right | KeyCode::Tab => self.go((self.step + 1).min(self.ask.questions.len().saturating_sub(1))),
             KeyCode::Up | KeyCode::Down if boxed.is_some() => {
@@ -320,8 +292,6 @@ impl Popup {
             }
             KeyCode::Up => self.mv(th, area, true),
             KeyCode::Down => self.mv(th, area, false),
-            KeyCode::Char('k') if !takes => self.mv(th, area, true),
-            KeyCode::Char('j') if !takes => self.mv(th, area, false),
             _ => {}
         }
         Step::Stay
@@ -358,7 +328,7 @@ impl Popup {
             self.go(i);
             return Step::Stay;
         };
-        if self.sending() || option > options {
+        if self.sending() || self.ended.is_some() || option > options {
             return Step::Stay;
         }
         let there = option == self.cur[self.step];
@@ -544,7 +514,7 @@ impl Popup {
             });
             lines.extend(o.lines);
         }
-        if self.takes() {
+        if self.writes() {
             lines.push(Line::default());
             let own = self.own_lines(th, w - 1, boxed.then(|| OWN.saturating_sub(self.said(th, w - 1).len()).max(1)));
             at.push(Opt {
@@ -590,6 +560,37 @@ impl Popup {
         }
     }
 
+    fn help_rows(&self, g: &Glyphs) -> Vec<(String, String)> {
+        let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
+        let gives = [
+            kv("Enter", "give this answer, and send when it is the last one"),
+            kv("1-9", "go to an answer, or pick it where you can choose several"),
+            kv("space", "pick the answer you are on, where you can choose several"),
+            kv("letters", "type your own answer"),
+        ];
+        let reads = [kv("Enter", if self.ended.is_some() { "back" } else { "open the pane to answer" })];
+        let (first, click) = match self.takes() {
+            true => (
+                &gives[..],
+                "move to an answer or show a question; a second click on the answer gives it",
+            ),
+            false => (
+                &reads[..],
+                "move to an answer or show a question; a second click on the answer opens the pane",
+            ),
+        };
+        let mut rows = first.to_vec();
+        rows.extend([
+            kv("↑ ↓", "move, and scroll a long option"),
+            kv("⇥ ⇧⇥", "change question"),
+            kv("F2", "the risks, why one is suggested, and the action"),
+            kv("click", click),
+            kv("esc", "back. What you typed is kept"),
+            kv("F1", "this help"),
+        ]);
+        rows
+    }
+
     /// The question in the box, `w` columns wide, with its own text where `head` says so, and which answer each line is of.
     /// None where the box is not for it: several questions, several answers to pick, or a preview.
     pub fn boxed(&self, th: &Theme, w: usize, head: bool) -> Option<Vec<(Line<'static>, Option<usize>)>> {
@@ -609,34 +610,26 @@ impl Popup {
     /// The key line while a person is at it. In the box esc goes to the board.
     pub fn hints(&self, th: &Theme, boxed: bool) -> Vec<(String, String)> {
         let q = &self.ask.questions[self.step];
-        let (updown, sides) = (th.g.key_updown, if th.g.ascii { "left/right" } else { "←→" });
+        let updown = th.g.key_updown;
         let back = if boxed { "to the board" } else { "back" };
         let one = self.ask.questions.len() == 1;
         let digits = format!("1-{}", q.options.len().min(9));
+        let enter = match () {
+            _ if self.ended.is_some() => "",
+            _ if !self.takes() => "open",
+            _ if self.last() => "send",
+            _ => "next",
+        };
         let mut hints = if self.risks.is_some() {
+            vec![("F2", "answers"), (updown, "move"), ("esc", "back")]
+        } else {
             vec![
-                (if self.takes() { "F2" } else { "i" }, "answers"),
-                (updown, "move"),
-                ("esc", "back"),
-            ]
-        } else if self.takes() {
-            vec![
-                ("Enter", if self.last() { "send" } else { "next" }),
-                (digits.as_str(), if self.on_own() { "" } else { "pick" }),
+                ("Enter", enter),
+                (digits.as_str(), if self.on_own() || !self.takes() { "" } else { "pick" }),
                 ("F2", "risks"),
                 (updown, "move"),
                 (th.g.key_tab, "question"),
                 ("F1", "keys"),
-                ("esc", back),
-            ]
-        } else {
-            vec![
-                ("Enter", "open"),
-                // before the arrows, as the last ones go first where there is no room
-                ("i", "risks"),
-                (updown, "move"),
-                (sides, "question"),
-                ("?", "keys"),
                 ("esc", back),
             ]
         };
@@ -757,7 +750,7 @@ impl Popup {
             return card;
         }
         if let Some(top) = self.help {
-            return chrome::help(f, area, th, &help_rows(&th.g, self.takes()), top).2;
+            return chrome::help(f, area, th, &self.help_rows(&th.g), top).2;
         }
         let b = self.lay(th, area);
         let n = self.ask.questions.len();

@@ -2094,10 +2094,11 @@ impl Nav {
         }
     }
 
-    fn leave_ask(&mut self) {
-        if let Some(a) = &mut self.ask {
-            a.on = false;
-        }
+    /// The person leaves the question. What the board's note is to say, when it had ended meanwhile.
+    fn leave_ask(&mut self) -> Option<String> {
+        let says = self.ask.as_mut()?.leave()?;
+        self.ask = None;
+        Some(says).filter(|s| !s.is_empty())
     }
 
     /// The box holds the question of the agent whose screen shows, if it asks one. True when that changed.
@@ -5653,7 +5654,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // the first tap on the list only leaves the box
                 let wrote = nav.busy();
                 nav.msg.leave();
-                nav.leave_ask();
+                if let Some(says) = nav.leave_ask() {
+                    note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                }
                 let lit = if list {
                     nav.tap(i, &panes)
                 } else {
@@ -5828,7 +5831,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     taps.chose();
                 }
                 Step::Next => wait.start(ms()),
-                Step::Close => nav.leave_ask(),
+                Step::Close => {
+                    if let Some(says) = nav.leave_ask() {
+                        note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                    }
+                    // a second Enter opens no pane
+                    wait.start(ms());
+                }
                 Step::Jump => {
                     a.hand_over();
                     action_line = Some(format!("jump {}", a.pane));
@@ -5893,8 +5902,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 continue;
             }
         }
-        // the field has the keys: every printable key is text, q and x included (D14)
-        if list && nav.field && !too_small(here) && !panes.is_empty() {
+        // the field has the keys: every printable key is text, q and x included (D14), also once the window gets too small
+        // or the last agent goes in the middle of a word. Only esc is then the card's
+        if list && nav.field && !(too_small(here) && k.code == KeyCode::Esc) {
             match find_key(k) {
                 Some(FindKey::Close) => break,
                 Some(FindKey::Help) => help = Some(0),
@@ -6079,6 +6089,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
     }
     nav.msg.leave();
+    nav.leave_ask(); // nobody reads its note any more
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one

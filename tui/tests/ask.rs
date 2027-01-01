@@ -1,11 +1,11 @@
 //! The board's answer to an agent's question (#1507): the keys that give it, its send and the hook's wait over one
-//! store, with a transcript the test writes in Claude Code's place.
+//! store, with a transcript the test writes in Claude Code's place. And that its letters never are keys of the board.
 mod fake;
 
 use cockpit_tui::ask::answer::{Open, Refused, Reply, Wait, open, put};
 use cockpit_tui::ask::model;
 use cockpit_tui::ask::popup::{Popup, Step};
-use cockpit_tui::store::LocalStore;
+use cockpit_tui::store::{Key, LocalStore, Store};
 use cockpit_tui::theme::Theme;
 use crossterm::event::KeyCode;
 use ratatui::layout::Rect;
@@ -18,7 +18,7 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     let d = std::env::temp_dir().join(format!("ask-answer-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let held = fake::env_lock();
-    // SAFETY: this program has one test, and no other thread yet
+    // SAFETY: each test of this program holds the lock from before its first other thread to its end
     unsafe { fake::set_var(&held, "XDG_STATE_HOME", &d) };
     let root = d.join("tmux-cockpit/store");
     let file = d.join("11111111-2222-4333-8444-555555555555.jsonl");
@@ -92,5 +92,69 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
         json!({"Which colour?": "$(id)", "Which fruits?": "Apple, Plum, Fig"})
     );
     assert_eq!(open(&store, &file, "toolu_new"), Open::Over, "the hook ended its wait");
+    let left = store.get(&Key::new("ask.11111111222243338444555555555555").unwrap()).unwrap().0;
+    assert_eq!(left["replies"], json!([]), "own words stay in the store");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// The pane answers while a person types on the board. The rest of the word must not reach the board, where `x` and then
+/// `y` kill the agent.
+#[test]
+fn a_question_that_ends_under_the_typing_keeps_the_keys_until_enter_or_esc() {
+    let d = std::env::temp_dir().join(format!("ask-ends-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let held = fake::env_lock();
+    // SAFETY: each test of this program holds the lock from before its first other thread to its end
+    unsafe { fake::set_var(&held, "XDG_STATE_HOME", &d) };
+    let (root, file) = (d.join("tmux-cockpit/store"), d.join("11111111-2222-4333-8444-555555555555.jsonl"));
+    let row = |kind: &str, block: Value| {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&file).unwrap();
+        writeln!(f, "{}", json!({"type": kind, "message": {"content": [block]}})).unwrap();
+    };
+    let input = json!({"questions": [{"question": "Which?", "header": "One", "options": [{"label": "A", "description": ""}, {"label": "B", "description": ""}]}]});
+    row(
+        "assistant",
+        json!({"type": "tool_use", "id": "toolu_one", "name": "AskUserQuestion", "input": input}),
+    );
+    let wait = Wait {
+        store: root.clone(),
+        pane: "%none".into(),
+        session: "11111111222243338444555555555555".into(),
+        transcript: file.clone(),
+        ask: model::parse("", &input).unwrap(),
+        input: input.clone(),
+    };
+    let hook = std::thread::spawn(move || wait.run());
+    let store = LocalStore::new(&root).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while open(&store, &file, "toolu_one") != Open::Yes {
+        assert!(Instant::now() < end, "the hook never named its ask");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (th, area) = (Theme::fixed(), Rect::new(0, 0, 97, 48));
+    let asks = model::parse("toolu_one", &input).unwrap();
+    let mut window = Popup::open(asks.clone(), "%none", "Lead", Some(file.clone()), None);
+    window.on = true;
+    assert_eq!(window.key(&th, KeyCode::Char('e').into(), area, None), Step::Chose);
+    row("user", json!({"type": "tool_result", "tool_use_id": "toolu_one"}));
+    assert_eq!(hook.join().unwrap().unwrap(), None, "the pane decides");
+
+    // first the hook alone has ended, then the board read that the question did
+    for (word, ends) in [("xplicitly", false), ("q?ijk y", true)] {
+        match ends {
+            true => assert_eq!(window.over(None, true), None, "it closed under the typing"),
+            false => assert_eq!(window.over(Some(&asks), true), None),
+        }
+        for c in word.chars() {
+            let step = window.key(&th, KeyCode::Char(c).into(), area, None);
+            assert!(matches!(step, Step::Chose | Step::Stay), "{c}: {step:?}");
+        }
+    }
+    let mut drawn = ratatui::Terminal::new(ratatui::backend::TestBackend::new(97, 48)).unwrap();
+    drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();
+    let drawn = drawn.backend().to_string();
+    assert!(drawn.contains("explicitlyq?ijk y"), "a letter is gone: {drawn}");
+    assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Close);
+    assert_eq!(window.key(&th, KeyCode::Esc.into(), area, None), Step::Close);
     std::fs::remove_dir_all(&d).unwrap();
 }

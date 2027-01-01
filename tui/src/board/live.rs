@@ -257,7 +257,11 @@ impl Nav {
 
     /// What the box holds under the screen in `at`. `narrow`: the screen stands in the place of the frame with the question.
     fn holds(&self, ps: &[Pane], at: Rect, narrow: bool, th: &Theme) -> Holds<'_> {
-        let Some(p) = self.watched(ps).filter(|p| needs(p) && self.msg.writes().is_none()) else {
+        // a question that ended stays while a person is at it
+        let Some(p) = self
+            .watched(ps)
+            .filter(|p| self.msg.writes().is_none() && (needs(p) || self.busy()))
+        else {
             return Holds::Message;
         };
         let w = usize::from((at.width + margin(at)).saturating_sub(AROUND));

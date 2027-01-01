@@ -82,7 +82,7 @@ another key amends this table.
   (`ask::facts`), so a prompt-injected agent that tags a question gains nothing past the
   never-list and the facts.
 - Tags show as plain text in Claude Code's own dialog too.
-- The question window takes a well-formed tag out of the question's text. Behind `i` it puts one line in
+- The question window takes a well-formed tag out of the question's text. Behind `F2` it puts one line in
   the tag's own values: `The agent says this is: merge PR <n>`, `clean up lane <branch>` or
   `continue the queue`. The line claims nothing the cockpit checked. A tag
   that is not well formed stays in the text as written, with no line.

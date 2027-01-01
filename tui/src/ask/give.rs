@@ -106,12 +106,18 @@ impl Popup {
 
     /// Whether an answer given here reaches the agent.
     pub(super) fn takes(&self) -> bool {
-        self.open == Open::Yes
+        self.open == Open::Yes && self.ended.is_none()
+    }
+
+    /// Whether own words can be typed: an answer begun goes on as text also once nobody takes it, as a person who types does
+    /// not see that at once.
+    pub(super) fn writes(&self) -> bool {
+        self.takes() || !self.given.own[self.step].is_empty()
     }
 
     /// Whether the row for own words has the cursor.
     pub(super) fn on_own(&self) -> bool {
-        self.takes() && self.cur[self.step] == self.ask.questions[self.step].options.len()
+        self.writes() && self.cur[self.step] == self.ask.questions[self.step].options.len()
     }
 
     /// Whether an Enter now gives the last answer that is missing.
@@ -132,9 +138,13 @@ impl Popup {
         }
     }
 
-    /// The board read the agent again, and it asks `now`; `there`: it is in the list. None while it is the same question,
-    /// else what to say of the end of this one, which is empty where nobody was at it.
+    /// The board read the agent again, and it asks `now`; `there`: it is in the list. None while this question stays: it is
+    /// the same, or it ended with a person at it who had not sent, and who leaves it with a key ([`Popup::leave`]). Until then it has the keys, or
+    /// the rest of a word would be keys of the board. Else what to say of its end, which is empty where nobody was at it.
     pub fn over(&mut self, now: Option<&Ask>, there: bool) -> Option<String> {
+        if self.ended.is_some() {
+            return None;
+        }
         if now.is_some_and(|a| a.use_id == self.ask.use_id) {
             if self.both.unsaved {
                 self.with(|_| ());
@@ -154,6 +164,10 @@ impl Popup {
             .as_deref()
             .and_then(|f| crate::data::transcript::answers(f, &self.ask.use_id));
         let ours = self.sent.is_some() && took == self.sent;
+        // a hook that was killed left them there
+        if let (Some(_), Some(at), Some(store)) = (&self.sent, &self.at, LocalStore::at_default_root()) {
+            answer::clear(&store, at, &self.ask.use_id);
+        }
         if ours {
             for (own, chosen) in self.given.own.iter_mut().zip(&self.given.chosen) {
                 if chosen.as_ref().is_some_and(|c| !c.own.is_empty()) {
@@ -174,13 +188,35 @@ impl Popup {
             _ if now.is_some() => format!("{who} has moved on to another question"),
             _ => format!("{who} has moved on: the question is no longer open"),
         };
-        Some(match keep(&words, &self.pane) {
+        // one who pressed Enter to send types no more
+        if self.on && !self.sending() {
+            let stay = if words.is_empty() {
+                ""
+            } else {
+                ". Your words stay here until you go back"
+            };
+            (self.ended, self.went, self.risks) = (Some(says + stay), Went::None, None);
+            return None;
+        }
+        Some(says + &self.keep_words())
+    }
+
+    /// The words go to tmux's paste list, as the end of a line that says so.
+    fn keep_words(&self) -> String {
+        match keep(&self.given.words(), &self.pane) {
             Ok(more) => {
                 self.forget();
-                says + more
+                more.into()
             }
-            Err(more) => says + &more,
-        })
+            Err(more) => more,
+        }
+    }
+
+    /// The person goes back to the board. What to say when the question had ended, which closes it.
+    pub fn leave(&mut self) -> Option<String> {
+        self.on = false;
+        self.ended.take()?;
+        Some(self.keep_words().trim_start_matches([',', '.', ' ']).to_string())
     }
 
     /// The person goes to the agent's pane, so the words go where they can be pasted.
@@ -192,7 +228,9 @@ impl Popup {
     }
 
     fn forget(&self) {
-        if let Some(f) = self.both.path.as_ref().filter(|_| !crate::data::readonly()) {
+        // another board may have the next question's words in it
+        let mine = |f: &&PathBuf| !crate::data::readonly() && Given::other(f, &self.ask).is_none();
+        if let Some(f) = self.both.path.as_ref().filter(mine) {
             let _ = std::fs::remove_file(f); // none there is as good
         }
     }
@@ -204,7 +242,7 @@ impl Popup {
     }
 
     fn change(&mut self, f: impl FnOnce(&mut String, &mut usize) -> usize) {
-        self.with(|p| {
+        let change = |p: &mut Self| {
             let s = p.step;
             let left = f(&mut p.given.own[s], &mut p.caret);
             p.given.chosen[s] = None;
@@ -212,7 +250,9 @@ impl Popup {
                 0 => Went::None,
                 n => Went::Not(format!("The answer is full: {n} characters were left out")),
             };
-        });
+        };
+        // the file of one that ended may be the next question's
+        if self.ended.is_some() { change(self) } else { self.with(change) }
     }
 
     /// The cursor goes to row `i` of the question, the one for own words being the last.
@@ -244,7 +284,7 @@ impl Popup {
 
     /// `s` pasted while the question is open: it goes to the own words.
     pub fn paste(&mut self, s: &str) {
-        if !self.takes() || self.sending() {
+        if !self.writes() || self.sending() {
             return;
         }
         if !self.on_own() {
@@ -268,6 +308,9 @@ impl Popup {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if self.sending() {
             return (!matches!(k.code, KeyCode::Esc | KeyCode::F(_))).then_some(Step::Stay);
+        }
+        if !self.takes() && (!self.on_own() || k.code == KeyCode::Enter && k.modifiers.is_empty()) {
+            return None;
         }
         let options = self.ask.questions[self.step].options.len();
         match k.code {
@@ -376,6 +419,9 @@ impl Popup {
 
     /// What stands under the answers, and whether it is bad news.
     pub(super) fn says(&self) -> (&str, bool) {
+        if let Some(says) = &self.ended {
+            return (says, false);
+        }
         match (&self.went, self.open) {
             (Went::Sending(_), _) => ("Sending", false),
             (Went::Not(why), _) => (why, true),

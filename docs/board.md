@@ -860,7 +860,9 @@ ahead of your `Enter`, nothing is sent until one more. Of two answers sent at on
 An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
 send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. What you type is in
 `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of
-it. When the question goes without your words, its pane closes, or you go to the pane, they are in tmux's paste list.
+it. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
+ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
+place. When the question goes without your words, its pane closes, or you go to the pane, they are in tmux's paste list.
 
 The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
 questions the first row has the header of each, and the one on screen is blue and bold. Below
@@ -876,7 +878,7 @@ one whose text keeps a `[risk:` or `[undo:` that is not well formed. A high risk
 answer can't be undone, always show in the warning colour under its name, as
 `⚠ high risk · can't be undone`. The name and that line stay in sight while you scroll through a long
 answer, and where such an answer is below the last row, that row says so, as `… 14 more: ⚠ high risk`.
-`i` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
+`F2` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
 it, under a line that says that the agent wrote this and nothing checks it. An action tag at the
 end of the question gives a line there too, `The agent says this is: merge PR <n>`, `clean up
 lane <branch>` or `continue the queue`. When the answers' quantities compare, each has a bar
@@ -895,17 +897,19 @@ well formed, an action tag included, stays in the text.
 | `esc` | back to the answers, or to the board. What you typed stays |
 | `F1` | the keys |
 
-Where the window is only to read, `Enter` opens the pane, `j` and `k` move too, `i` shows the risks, `?` the keys and `q` goes back.
+Where the window is only to read, `Enter` opens the pane. A letter does nothing there, as in the window it is text and never
+a command.
 
 A click on an answer moves to it, on any of its lines, and picks it where you can choose several. A second one there does
 what `Enter` does. A click on a question's name shows that question. A click on a
 hint, and one that comes after the window changed its size, are as in the list ("Clicks and taps" under [Keys](#keys)).
 The wheel does nothing here.
 
-When a new read finds the pane's question gone (answered or dismissed in the pane, or the pane
-closed), the window closes with the note `the question is no longer open`; when it finds
-another one in its place, with `a newer ask replaced it`. A board too
-small for the window shows `Make the window larger or rotate`, and any key closes it.
+When the question ends while you are at it, as with an answer in the pane, it stays and says so: `<agent> has an answer,
+from its pane or another board`, `<agent> has moved on to another question`, `<agent> has moved on: the question is no
+longer open` or `<agent> is gone`. What you type still goes to your own answer, so no letter of it is a key of the board, and
+only `Enter` or `esc` goes back. Your words are then in tmux's paste list. The same holds when it is too late to answer
+here. A board too small for the window shows `Make the window larger or rotate` and takes only `esc`.
 
 ## The info screen
 
