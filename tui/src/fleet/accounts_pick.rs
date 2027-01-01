@@ -1,12 +1,14 @@
-//! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix y. A
+//! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix q. A
 //! row per account: its number, its name, its login's email, then what is used of its 5-hour and its
 //! weekly window, each as a bar and a number, from the account's kept reading (data/accounts.rs), then
-//! the limit of one model and how old the reading is. A window that is low has a mark. As the picker
+//! the limit of one model. A window that is low has a mark. As the picker
 //! opens, each folder's claude says whether it is logged in (#1846), and one whose reading is old is asked
 //! for its limits (data/accounts/usage.rs). Every row and column has its place from the start, so none moves
 //! when an answer comes. A row with nothing to show says why, and the line under the list says what to do for
-//! the chosen account. The screen is pick.rs's with no filter, since its keys are commands. Like the saves
-//! picker it writes one action line and the caller (`scripts/tm`) acts on it: `start <name>` or `add`.
+//! the chosen account. With two accounts or more each row ends with the number of its agents, and a line of
+//! its own names those of the chosen one. The screen is pick.rs's with no filter, since its keys are commands. Like the saves
+//! picker it writes one action line and the caller (`scripts/tm`) acts on it: `start <name>`, or `add <name>`, or `add` for
+//! the next number.
 use crate::backend::WideCellBackend;
 use crate::board::AGED;
 use crate::chrome::{self, Input, Taps};
@@ -47,6 +49,26 @@ pub struct Account {
     pub why: Option<Why>,
 }
 
+/// The Claude agents of this tmux server as the board lists them, or why there is no list: each one's name, and the
+/// account that pays for it, none where the board can't tell.
+pub type Agents = Result<Vec<(String, Option<String>)>, String>;
+
+/// What the picker needs for a new account's name.
+pub struct New<'a> {
+    /// The number it gets with no name typed, none when each is taken.
+    pub next: Option<u32>,
+    /// Why no account can be made with this name.
+    pub refused: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// The name that is typed for a new account.
+#[derive(Default)]
+struct Naming {
+    text: String,
+    /// Why the name was refused, until the next key.
+    why: Option<String>,
+}
+
 /// How often the picker looks for an answer while one is due (#1846).
 const ANSWER_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -70,15 +92,15 @@ pub enum Step {
     Continue,
     /// Start claude as the account named, in a new window.
     Start(String),
-    /// Add an account.
-    Add,
+    /// Add an account with the name typed, or with the next number for none.
+    Add(String),
     /// Read every account's limits now.
     Ask,
     Cancel,
 }
 
 /// The widest a name is drawn: a longer one is cut with an ellipsis.
-pub const NAME_MAX: usize = 12;
+pub const NAME_MAX: usize = 20;
 
 /// The least cells a name is cut to for the time of a low window.
 const NAME_LEAST: usize = 4;
@@ -100,24 +122,30 @@ const NUMBER_W: usize = 2;
 /// The least columns and rows the picker works in: the header, an account, the line under it and the keys.
 pub const LEAST: (u16, u16) = (28, 5);
 
-/// The popup's rows beside its accounts and their header: the line under the list and the blank over it, the keys
-/// and the border.
+/// The popup's rows beside its accounts, their header and the lines on agents: the line under the list and the blank
+/// over it, the keys and the border.
 const AROUND: u32 = 5;
 
 /// The popup's columns beside a row: the border, and the two at each side.
 const SIDES: usize = 6;
 
-/// The gap before the age of a reading and its cells, `6d23h ago` at most.
-const AGE_W: usize = 2 + 9;
-
-/// The gap before the limit of one model and its cells: its name, its share, the time to its reset and its age.
-const MODEL_W: usize = 2 + MODEL_NAME + 5 + 7 + 11;
+/// The gap before the limit of one model and its cells: its name, its share and the time to its reset.
+const MODEL_W: usize = 2 + MODEL_NAME + 5 + 7;
 
 /// The widest a model's name is drawn in its column.
-const MODEL_NAME: usize = 8;
+const MODEL_NAME: usize = 6;
 
 /// The cells of a time behind a share: a blank, and `1h59m` at most.
 const TIME_W: usize = 6;
+
+/// The gap before the number of an account's agents and its column, as wide as its header.
+const AGENTS_W: usize = 2 + AGENTS.len();
+
+/// The header over the number of agents.
+const AGENTS: &str = "agents";
+
+/// The room for the two times where there are no bars.
+const TIMES_BARE: [usize; 2] = [7, 7];
 
 /// What a row calls its two windows.
 const LABELS: [&str; 2] = ["5h", "7d"];
@@ -141,9 +169,10 @@ pub struct Fit {
     pub times: [usize; 2],
     /// Whether a header names the columns. Else each window has its label in the row.
     pub header: bool,
-    /// Whether the age of the reading has a column, and the limit of one model.
-    pub age: bool,
+    /// Whether the limit of one model has a column.
     pub model: bool,
+    /// Whether the number of agents has a column, at the row's right end.
+    pub agents: bool,
 }
 
 impl Fit {
@@ -161,46 +190,43 @@ impl Fit {
 
     /// The cells a row with names `name_w` wide has.
     fn cells(self, name_w: usize) -> usize {
-        let beside = if self.age { AGE_W } else { 0 } + if self.model { MODEL_W } else { 0 };
+        let beside = [(self.model, MODEL_W), (self.agents, AGENTS_W)];
+        let beside: usize = beside.into_iter().filter(|(has, _)| *has).map(|(_, w)| w).sum();
         self.lead(name_w) + 2 * MARK_W + self.window(0) + self.window(1) + beside
     }
 }
 
-/// The layout with every column, and the emails whole.
-fn whole(email: usize) -> Fit {
+/// The layout with every column, and the emails whole. `agents`: there is more than one account.
+fn whole(email: usize, agents: bool) -> Fit {
     Fit {
         email,
         bar: 10,
         times: TIMES,
         header: true,
-        age: true,
         model: true,
+        agents,
     }
 }
 
-/// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email `email_w`: every
-/// column. Then with no column for the model, the email's cut at its end to fit but [`EMAIL_MIN`] wide at least,
-/// beside bars of 10 cells or of 5. Then the email in the title. Then no header and no times: bars of 10, of 5, and
-/// none, the floor, whatever `w` is. It never asks what a reading says, so no column moves when one comes.
-pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
-    let all = whole(email_w);
-    if all.cells(name_w) <= w {
-        return all;
-    }
-    let timed = |bar| Fit {
-        bar,
-        model: false,
-        ..whole(0)
+/// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email `email_w`: every column.
+/// Then none for the model, beside bars of 10 cells, of 5 or none: the line under the list has it. Then the email's is cut at its end, but [`EMAIL_MIN`] wide at least, or the email is in the title. Then no
+/// header, no agents' column and no times, the floor, whatever `w` is. It never asks what a reading says, so no column moves
+/// when one comes.
+pub fn fit(w: usize, name_w: usize, email_w: usize, agents: bool) -> Fit {
+    let all = whole(email_w, agents);
+    let no_model = Fit { model: false, ..all };
+    let bare = Fit {
+        bar: 0,
+        times: TIMES_BARE,
+        ..no_model
     };
-    for f in [timed(10), timed(5)] {
-        let email = email_w.min(w.saturating_sub(f.cells(name_w) + GAP.len()));
-        if email > 0 && email >= email_w.min(EMAIL_MIN) {
-            return Fit { email, ..f };
-        }
-    }
-    let bare = |bar| Fit { bar, ..Fit::default() };
-    let rest = [timed(10), timed(5), bare(10), bare(5)];
-    rest.into_iter().find(|f| f.cells(name_w) <= w).unwrap_or_default()
+    let room = w.saturating_sub(Fit { email: 0, ..bare }.cells(name_w) + GAP.len());
+    let cut = Fit {
+        email: if room >= EMAIL_MIN { room.min(email_w) } else { 0 },
+        ..bare
+    };
+    let wide = [all, no_model, Fit { bar: 5, ..no_model }, bare, cut];
+    wide.into_iter().find(|f| f.cells(name_w) <= w).unwrap_or_default()
 }
 
 /// The widest of `names` as the rows show them.
@@ -208,17 +234,52 @@ fn name_w<'a>(names: impl Iterator<Item = &'a str>) -> usize {
     names.map(|n| shown(n).width()).max().unwrap_or(0).min(NAME_MAX)
 }
 
-/// The columns and rows of the popup that shows `accounts`, each a name and an email, whole, on a terminal of `w`
-/// columns: one too narrow for the header has no row for it.
-pub fn wants(accounts: &[(String, Option<String>)], w: u32) -> (u32, u32) {
+/// The columns and rows of the popup that shows `accounts`, each a name and an email, on a terminal of `w` columns:
+/// no wider than the columns it has room for, and one too narrow for the header has no row for it.
+pub fn wants(accounts: &[(String, Option<String>)], agents: &Agents, w: u32) -> (u32, u32) {
     let email = accounts.iter().filter_map(|(_, e)| Some(e.as_ref()?.width())).max().unwrap_or(0);
     let names = name_w(accounts.iter().map(|(n, _)| n.as_str()));
-    let cells = whole(email).cells(names);
-    let header = fit((w as usize).saturating_sub(SIDES), names, email).header;
+    let many = accounts.len() > 1;
+    let f = fit((w as usize).saturating_sub(SIDES), names, email, many);
     (
-        u32::try_from(cells + SIDES).unwrap_or(u32::MAX),
-        accounts.len() as u32 + AROUND + u32::from(header),
+        u32::try_from(f.cells(names) + SIDES).unwrap_or(u32::MAX),
+        accounts.len() as u32 + AROUND + u32::from(f.header) + u32::from(agent_lines(accounts.len(), agents)),
     )
+}
+
+/// The lines on agents under the list of `n` accounts: none for a single one, which has them all. Else the chosen
+/// account's, and one for those of no known account when there are any.
+fn agent_lines(n: usize, agents: &Agents) -> u16 {
+    match agents {
+        _ if n < 2 => 0,
+        Ok(all) => 1 + u16::from(!of(all, None).is_empty()),
+        Err(_) => 1,
+    }
+}
+
+/// The names of the agents that `account` pays for, or of those of no known account.
+fn of<'a>(all: &'a [(String, Option<String>)], account: Option<&str>) -> Vec<&'a str> {
+    all.iter()
+        .filter(|(_, a)| a.as_deref() == account)
+        .map(|(n, _)| n.as_str())
+        .collect()
+}
+
+/// "2 agents".
+fn counted(n: usize) -> String {
+    format!("{n} agent{}", if n == 1 { "" } else { "s" })
+}
+
+/// `start` and as many of `names` as fit `w` cells, then how many more there are: "Cleanup, Helper, 4 more".
+fn listed(start: &str, names: &[&str], w: usize, g: &Glyphs) -> String {
+    let line = |n: usize| {
+        let more = names.len() - n;
+        let more = (more > 0).then(|| format!("{more} more"));
+        let all: Vec<String> = names[..n].iter().map(|s| s.to_string()).chain(more).collect();
+        format!("{start}{}", all.join(", "))
+    };
+    let whole = (1..=names.len()).rev().map(line).find(|l| l.width() <= w);
+    whole.unwrap_or_else(|| g.trunc(&line(names.len().min(1)), w))
 }
 
 /// When each window of `open` that runs ahead of its pace is used up, with the share used of the first one:
@@ -236,15 +297,10 @@ fn resets(w: Window) -> String {
     w.left.map_or(String::new(), fmt_dur)
 }
 
-/// The limit of one model in its column: `Fable 42%  4d`, and how old it is once it is not new.
+/// The limit of one model in its column: `Fable 42%  4d`.
 fn model_cell(m: &Model, g: &Glyphs) -> String {
     let left = m.left.map_or(String::new(), |l| format!("  {}", fmt_dur(l)));
-    let age = if m.age > FRESH {
-        format!("  {} ago", fmt_dur(m.age))
-    } else {
-        String::new()
-    };
-    format!("{} {}%{left}{age}", g.trunc(&m.name, MODEL_NAME), m.used)
+    format!("{} {}%{left}", g.trunc(&m.name, MODEL_NAME), m.used)
 }
 
 /// The same as a sentence, for the line under the list.
@@ -264,11 +320,13 @@ pub struct View {
     now: u64,
     lines: Lines,
     g: Glyphs,
+    agents: Agents,
+    naming: Option<Naming>,
 }
 
 impl View {
-    /// `accounts` in their order, each reading read at `now` and held against `lines`.
-    pub fn new(accounts: Vec<Account>, now: u64, lines: Lines, g: Glyphs) -> Self {
+    /// `accounts` in their order, each reading read at `now` and held against `lines`, and the `agents` on them.
+    pub fn new(accounts: Vec<Account>, agents: Agents, now: u64, lines: Lines, g: Glyphs) -> Self {
         // the email is the file's text: no character that breaks a line or reorders it
         let accounts: Vec<Account> = accounts
             .into_iter()
@@ -304,23 +362,28 @@ impl View {
             now,
             lines,
             g,
+            agents,
+            naming: None,
         };
-        // the header's row decides where the list starts, and this one where it ends
+        // the header's row decides where the list starts
         v.pick.header = v.header(0);
-        v.pick.below = 1;
         v
+    }
+
+    fn many(&self) -> bool {
+        self.accounts.len() > 1
     }
 
     fn name_w(&self) -> usize {
         name_w(self.accounts.iter().map(|a| a.name.as_str()))
     }
 
-    /// The names' cells and what else a row of `w` cells has room for. Names that leave no room are cut. Without bars
+    /// The names' cells and what else a row of `w` cells has room for. Names that leave no room are cut. Without a header
     /// the room that is left goes to the times of the low windows, the 5-hour one's first.
     fn layout(&self, w: usize) -> (usize, Fit) {
         let nw = self.name_w();
-        let mut f = fit(w, nw, self.email_w());
-        if f.bar > 0 {
+        let mut f = fit(w, nw, self.email_w(), self.many());
+        if f.header {
             return (nw, f);
         }
         let nw = nw.min(w.saturating_sub(f.cells(0)).max(NAME_LEAST));
@@ -422,13 +485,29 @@ impl View {
             };
         }
         let plain = k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        let ctrl = |c| k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char(c);
+        if let Some(n) = self.naming.as_mut().filter(|_| !ctrl('c')) {
+            n.why = None;
+            match k.code {
+                KeyCode::Enter => return Step::Add(n.text.clone()),
+                KeyCode::Esc => self.naming = None,
+                KeyCode::Backspace => drop(n.text.pop()),
+                _ if ctrl('u') => n.text.clear(),
+                KeyCode::Char(c) if plain => n.text.push(c),
+                _ => {}
+            }
+            return Step::Continue;
+        }
         let k = match k.code {
             KeyCode::Enter => return self.selected().map_or(Step::Continue, Self::start),
             KeyCode::Char(c @ '1'..='9') if plain => {
                 let i = usize::from(c as u8 - b'1');
                 return self.accounts.get(i).map_or(Step::Continue, Self::start);
             }
-            KeyCode::Char('a') if plain => return Step::Add,
+            KeyCode::Char('a') if plain => {
+                self.naming = Some(Naming::default());
+                return Step::Continue;
+            }
             KeyCode::Char('r') if plain => return Step::Ask,
             KeyCode::Char('q') if plain => return Step::Cancel,
             KeyCode::Char('?') if plain => KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
@@ -444,7 +523,7 @@ impl View {
 
     /// A tap on a row ([`Pick::tap`]).
     pub fn tap(&mut self, row: usize) -> Step {
-        match self.pick.tap(row) {
+        match self.naming.is_none() && self.pick.tap(row) {
             true => self.selected().map_or(Step::Continue, Self::start),
             false => Step::Continue,
         }
@@ -463,15 +542,27 @@ impl View {
         }
         for (i, label) in LABELS.into_iter().enumerate() {
             let share = f.window(i) - f.times[i];
-            line += &format!("{}{label:<share$}{:<w$}", " ".repeat(MARK_W), " resets", w = f.times[i]);
+            // without a bar the label stands over the share's end
+            let label = if f.bar > 0 {
+                format!("{label:<share$}")
+            } else {
+                format!("{label:>share$}")
+            };
+            line += &format!("{}{label}{:<w$}", " ".repeat(MARK_W), " resets", w = f.times[i]);
         }
-        (line + if f.model { "  model" } else { "" }).trim_end().to_string()
+        if f.model {
+            line += "  model";
+        }
+        if f.agents {
+            line = padded(line, w - AGENTS.len()) + AGENTS;
+        }
+        line.trim_end().to_string()
     }
 
     /// The title's fact in `w` cells of rows: the email of the account chosen, where it has no column.
     pub fn fact(&self, w: usize) -> String {
         match self.selected() {
-            Some(a) if self.email_w() > 0 && fit(w, self.name_w(), self.email_w()).email == 0 => match &a.email {
+            Some(a) if self.email_w() > 0 && fit(w, self.name_w(), self.email_w(), self.many()).email == 0 => match &a.email {
                 Ok(Some(e)) => e.clone(),
                 Ok(None) => "no email".into(),
                 Err(_) => EMAIL_UNKNOWN.into(),
@@ -480,12 +571,28 @@ impl View {
         }
     }
 
-    /// Account `i`'s row in `w` cells, selected or not.
+    /// Account `i`'s row in `w` cells, selected or not: with the number of its agents at its right end.
     pub fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let Some(a) = self.accounts.get(i) else {
             return Line::default();
         };
         let (nw, f) = self.layout(w);
+        if !f.agents {
+            return self.limits(a, i, sel, w, (nw, f), th);
+        }
+        let left = w - AGENTS_W;
+        let mut line = self.limits(a, i, sel, w, (nw, f), th);
+        let gap = " ".repeat(left.saturating_sub(line.width()));
+        if let Ok(all) = &self.agents {
+            let n = of(all, Some(&a.name)).len();
+            let c = if n > 0 { th.value } else { th.faint };
+            line.spans.push(Span::styled(format!("{gap}{n:>AGENTS_W$}"), Style::new().fg(c)));
+        }
+        line
+    }
+
+    /// Account `a`'s row of `w` cells without its agents, in the layout `(nw, f)`.
+    fn limits(&self, a: &Account, i: usize, sel: bool, w: usize, (nw, f): (usize, Fit), th: &Theme) -> Line<'static> {
         // #1846: faint until its claude says whether the folder is logged in
         let name = match a.login {
             None if !sel => Style::new().fg(th.faint),
@@ -513,10 +620,8 @@ impl View {
         };
         // the words stand where the bars do
         let mark = " ".repeat(MARK_W);
-        let instead = |words: &str, c: Color| {
-            let room = w.saturating_sub(f.lead(nw) + MARK_W);
-            [Span::raw(mark.clone()), Span::styled(self.g.trunc(words, room), Style::new().fg(c))]
-        };
+        let room = self.reason_w(w);
+        let instead = |words: &str, c: Color| [Span::raw(mark.clone()), Span::styled(self.g.trunc(words, room), Style::new().fg(c))];
         if let Some((words, c)) = login {
             spans.extend(instead(words, c));
             return Line::from(spans);
@@ -535,14 +640,6 @@ impl View {
                     let aged = a.model.as_ref().is_some_and(|m| m.age > FRESH);
                     spans.push(Span::styled(padded(format!("{GAP}{model}"), MODEL_W), faded(meta, aged)));
                 }
-                if f.age {
-                    let age = match a.asking {
-                        true => format!("{GAP}{reading}"),
-                        false if open.age > FRESH => format!("{GAP}{} ago", fmt_dur(open.age)),
-                        false => String::new(),
-                    };
-                    spans.push(Span::styled(age, meta));
-                }
             }
             s @ Said::Open(None, Some(_)) => spans.extend(instead(&s.words().unwrap_or_default(), th.needs)),
             _ if a.asking => spans.extend(instead(&reading, th.meta)),
@@ -552,6 +649,12 @@ impl View {
             }
         }
         Line::from(spans)
+    }
+
+    /// The cells that a row of `w` has for the reason it shows no limits.
+    fn reason_w(&self, w: usize) -> usize {
+        let (nw, f) = self.layout(w);
+        w.saturating_sub(f.lead(nw) + MARK_W + if f.agents { AGENTS_W } else { 0 })
     }
 
     /// The line under the list for the chosen account in `w` cells: what to do when its limits could not be read.
@@ -566,20 +669,24 @@ impl View {
         match (&a.login, a.why) {
             (Some(Ok(false)), _) => return self.cut("Press Enter: Claude starts and asks you to log in.".into(), meta, w),
             (Some(Err(_)), _) => return Line::default(),
-            // the row has the reading, so the reason is said here
-            (_, Some(why)) if open.is_some() => return self.cut(format!("{}. {}", why.words(), why.todo()), meta, w),
+            // the row has the reading or no room for the reason, so it is said here
+            (_, Some(why)) if open.is_some() || why.words().width() > self.reason_w(w) => {
+                return self.cut(format!("{}. {}", why.words(), why.todo()), meta, w);
+            }
             (_, Some(why)) => return self.cut(why.todo().into(), meta, w),
             _ => {}
         }
         let (_, f) = self.layout(w);
         let mut rest = vec![];
-        if a.asking && open.is_some() && !f.age {
+        if a.asking && open.is_some() {
             rest.push("reading…".into());
         }
-        if let Some(m) = a.model.as_ref().filter(|_| !f.model) {
-            rest.push(model_said(m));
+        match &a.model {
+            Some(m) if !f.model => rest.push(model_said(m)),
+            Some(m) if m.age > FRESH => rest.push(format!("{} read {} ago", m.name, fmt_dur(m.age))),
+            _ => {}
         }
-        if let Some(open) = open.filter(|o| !f.age && o.age > FRESH) {
+        if let Some(open) = open.filter(|o| o.age > FRESH) {
             rest.push(format!("read {} ago", fmt_dur(open.age)));
         }
         if let Some(open) = open.filter(|_| !f.header) {
@@ -599,6 +706,55 @@ impl View {
                 .push(Span::styled(self.g.trunc(&self.g.words(&format!(" · {rest}")), room), meta));
         }
         line
+    }
+
+    /// The lines under the list in `w` cells while a name is typed: the name, then why it was refused or what Enter does.
+    fn naming(&self, n: &Naming, next: Option<u32>, w: usize, th: &Theme) -> Vec<Line<'static>> {
+        // the longest name and the cursor stay whole in the narrowest window
+        let asks = if w < 38 { "Name: " } else { "Name of the new account: " };
+        let meta = Style::new().fg(th.meta);
+        let name = self.g.trunc_left(&pick::clean(&n.text), w.saturating_sub(asks.len() + 1));
+        let typed = Line::from(vec![
+            Span::styled(asks, meta),
+            Span::styled(name, Style::new().fg(th.value)),
+            Span::styled(self.g.cursor, Style::new().fg(th.accent)),
+        ]);
+        let said = match (&n.why, next) {
+            (Some(why), _) => format!("{} {why}", self.g.error),
+            (None, Some(next)) if n.text.is_empty() => format!("Enter alone takes the next number, {next}."),
+            _ => String::new(),
+        };
+        vec![typed, self.cut(said.clone(), chrome::said(th, &said, th.meta), w)]
+    }
+
+    /// The lines on agents under [`note`](View::note), in `w` cells: the names of the chosen account's, with their
+    /// number where no column has it, then those of no known account.
+    fn agents_said(&self, w: usize, th: &Theme) -> Vec<Line<'static>> {
+        if !self.many() {
+            return vec![];
+        }
+        let meta = Style::new().fg(th.meta);
+        let all = match &self.agents {
+            Ok(all) => all,
+            Err(why) => return vec![self.cut(format!("The agents could not be read: {why}"), meta, w)],
+        };
+        let mut lines = vec![];
+        if let Some(a) = self.selected() {
+            let names = of(all, Some(&a.name));
+            let said = match (self.layout(w).1.agents, names.is_empty()) {
+                (true, true) => String::new(),
+                (true, false) => listed(&format!("On {}: ", shown(&a.name)), &names, w, &self.g),
+                (false, true) => counted(0),
+                (false, false) => listed(&format!("{}: ", counted(names.len())), &names, w, &self.g),
+            };
+            lines.push(self.cut(said, meta, w));
+        }
+        let unknown = of(all, None);
+        if !unknown.is_empty() {
+            let start = format!("{}, account unknown: ", counted(unknown.len()));
+            lines.push(self.cut(listed(&start, &unknown, w, &self.g), meta, w));
+        }
+        lines
     }
 
     fn cut(&self, text: String, st: Style, w: usize) -> Line<'static> {
@@ -690,8 +846,8 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
         r("", "act"),
         r("Enter", "start Claude as this account, in a new window"),
         r("1-9", "start Claude as the account with that number"),
-        r("a", "add an account: log in to Claude with it"),
-        r("r", "read every account's limits again"),
+        r("a", "add an account: type its name, then log in to Claude with it"),
+        r("r", "read every account's limits and agents again"),
         r("", "leave"),
         r("esc  q  ^C", "close"),
         r("?  F1", "this help"),
@@ -699,13 +855,23 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
 }
 
 /// Sets the header and the title for the width drawn, then draws.
-pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, next: Option<u32>, th: &Theme) -> chrome::Drawn {
     let w = row_width(area, &v.pick);
     (v.pick.header, v.pick.fact) = (v.header(w), v.fact(w));
+    // in a low window the accounts come before the lines on agents, so the chosen row stays in sight
+    let rows = usize::from(v.pick.frame(area).body.height).saturating_sub(v.pick.header.lines().count() + 1);
+    let free = rows.saturating_sub(v.accounts.len()) as u16;
+    v.pick.below = 1 + agent_lines(v.accounts.len(), &v.agents).min(free);
+    if v.naming.is_some() {
+        v.pick.below = v.pick.below.max(2);
+    }
     let v: &View = v;
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
-        hints: Some(hints(w)),
+        hints: Some(match v.naming {
+            Some(_) => chrome::pairs(&[("Enter", "add"), ("esc", "back")]),
+            None => hints(w),
+        }),
         row: Some(&row),
         empty: None,
         ..Default::default()
@@ -715,7 +881,14 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     if v.pick.help.is_none() && !chrome::too_small(area, LEAST) {
         let g = pick::geo(area, &v.pick);
         let y = (g.list.y + v.pick.shown.len() as u16 + 1).min(g.part.y);
-        f.render_widget(v.note(usize::from(g.part.width), th), Rect { y, height: 1, ..g.part });
+        let w = usize::from(g.part.width);
+        let lines = match &v.naming {
+            Some(n) => v.naming(n, next, w, th),
+            None => std::iter::once(v.note(w, th)).chain(v.agents_said(w, th)).collect(),
+        };
+        for (line, y) in lines.into_iter().zip(y..g.part.bottom()) {
+            f.render_widget(line, Rect { y, height: 1, ..g.part });
+        }
     }
     drawn
 }
@@ -726,20 +899,23 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
 /// ([`pick::open_screen`]) before anything else. `ask` starts a [`Round`] of questions once it is open,
 /// so a picker that cannot draw asks no claude (#1846): each account's login, then its limits, where an
 /// account says [`asking`](Account::asking). r asks for all of them. `read` reads an account's kept limits
-/// again. The flag given to `ask` turns as the picker ends, and its threads are waited for, so no claude stays.
+/// again, and `agents` the agents, before the screen opens and with r. The flag given to `ask` turns as the picker ends, and its threads are waited for, so no claude stays.
 pub fn run(
     accounts: Vec<Account>,
     open: impl FnOnce() -> Result<Terminal<WideCellBackend<std::fs::File>>, i32>,
     ask: impl Fn(Vec<bool>, Arc<AtomicBool>) -> Round,
     read: impl Fn(&mut Account),
+    agents: impl Fn() -> Agents,
+    new: &New,
 ) -> i32 {
+    let first = agents();
     let mut term = match open() {
         Ok(t) => t,
         Err(c) => return c,
     };
     let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
     let th = Theme::load();
-    let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
+    let mut v = View::new(accounts, first, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
     let ended = Arc::new(AtomicBool::new(false));
     let due = |v: &View| v.accounts.iter().map(|a| a.asking).collect();
     let mut round = ask(due(&v), ended.clone());
@@ -749,7 +925,7 @@ pub fn run(
         v.take_answers(&round.answers, &read);
         let area = pick::screen(&term);
         v.pick.clamp(area);
-        if taps.draw(&mut term, |f| draw(f, f.area(), &mut v, &th)).is_err() {
+        if taps.draw(&mut term, |f| draw(f, f.area(), &mut v, new.next, &th)).is_err() {
             break Step::Cancel;
         }
         // while an answer is due, wake to draw it; else wait for a key as before
@@ -768,8 +944,18 @@ pub fn run(
             Step::Ask if v.checking() => {}
             Step::Ask => {
                 v.ask_all();
+                v.agents = agents();
                 round = ask(due(&v), ended.clone());
             }
+            Step::Add(name) => match (new.refused)(&name).filter(|_| !name.is_empty()) {
+                Some(why) => {
+                    v.naming = Some(Naming {
+                        text: name,
+                        why: Some(why),
+                    })
+                }
+                None => break Step::Add(name),
+            },
             s => break s,
         }
     };
@@ -781,7 +967,7 @@ pub fn run(
     }
     let line = match step {
         Step::Start(name) => format!("start {name}"),
-        Step::Add => "add".to_string(),
+        Step::Add(name) => format!("add {name}").trim_end().to_string(),
         Step::Continue | Step::Ask | Step::Cancel => return 1,
     };
     match emit(

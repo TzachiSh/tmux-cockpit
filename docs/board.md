@@ -63,7 +63,8 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    │ lower one.                                                                            │  │
 │    │ 60 a minute · 100 a minute                                                            │  │
 │    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
-│    Folder   ~/src/api                                                                         │
+│    Session  2  limits                                                                         │
+│    Folder   ~/api                                                                             │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
 │▎ ! Server                    Adds a rate limit to the API                                 4m  │
 │                                                                                               │
@@ -102,6 +103,11 @@ writes why to its log
 It is cut to fit beside `not updated for 12s`. A failed read keeps the message of the last good one, and
 only `not updated` then says that it may be old.
 
+**Accounts.** With two accounts or more, each row names the account that pays for the agent after its name, and the part over the list
+names it before the branch: `main`, or `account 2` for the folder `~/.claude-2`. In a list of less than 72 columns, as on a phone, only
+the part over the list names it. Where nobody can tell, it says `account ?`, never another name, and `i` says why. It also shows the
+account's email. [accounts.md](accounts.md) says what cockpit goes by.
+
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web`,
 `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Asks` for a question, `Allow?` for a permission and `Failed` after
@@ -109,14 +115,34 @@ an error. At the right stands for how long: `now, 4s` for an action that still r
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
 question with its choices. The question comes first: choices that don't fit under it are counted in the frame's
-bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
-words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
+bottom border, as `2 choices, i`, and `i` shows them all. While subagents work, the frame says how many and on what. A
+password, key or token shows as `[hidden]`.
 
-Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
+**The commands an agent runs.** Under the description stands the command itself, in grey after a `$`, on one row that is cut at its
+end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the
+one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
+of its own under the folder, `Runs`, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
+the frame. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
+second later. Claude Code leaves out the end of about 1 in 100 commands of subagents, and such a row stays until the turn ends.
+
+The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
+from the transcript and kept in memory only. One that began hours ago is looked for in the background, and until it is
+found its description stands there. A monitor keeps its description. A subagent's command stands in another transcript,
+so it reads `a command` until the turn ends, and then its description.
+
+The folder is its path, as `~/shop`. In a worktree, a second folder of the project, it is the project's name, `wk/` and that
+folder's name, as in `shop  wk/work-4`, and a long project is cut before the rest. `i` has the same, and the path of a worktree
+under it.
+
+Under the frame stand the agent's tmux session, with the number that `prefix 0` and that digit go to, the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
-The part has one line of text in the frame and three rows under it, whichever agent you are on, so the list never moves.
+While messages of other agents wait for an agent that isn't working (#3406), the first row under the frame is `Unread`, with
+how many and what brings them: `2, tell it to read them`, `2, run /reload-plugins there` when its cockpit mod is older or
+missing, or `2, resume that conversation` when its Claude has ended.
+
+The part has one line of text in the frame and four rows under it, whichever agent you are on, so the list never moves.
 A longer text takes the rows under the frame, from the last one up, and they come back when the text is short again. `i`
 always shows them. An agent with no changes or no commit shows its task there, and then the last thing it said. A row with
 nothing true to show stands empty over the name. In a low window the rows under the frame go first, from the last one up.
@@ -126,7 +152,7 @@ Only after that does the list scroll. The popup is as high as what it lists.
 name gives way first. Its row always shows. When that agent is done or idle, the row stands right over the done line, which
 does not count it. A board opened from a pane with no agent has no `←`.
 
-**A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
+**A row** has the agent's sign, its name, its account where there are two or more, its task, its last action and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
@@ -148,8 +174,10 @@ seconds, and from 3 hours on it blinks like the `!`, as the work may be stuck. T
 open the agent's pane in any terminal. If you opened it before the 3 hours, it blinks again when they pass. Nothing else
 blinks. With 16 colors or `NO_COLOR` the dim shade is the terminal's own.
 
-**How a pane is named.** A row has the name alone. Only where two agents have the same name does the project stand after
-it, as in `Builder · shop`, or its first words where they are enough to tell the two apart. A pane with no name shows its description there, else its title, else its folder.
+**How a pane is named.** In a window of 120 columns or more a row has the agent's tmux session after its name, dim, as in
+`Builder · shop`. In a narrower one it has the name alone, and the session only where two agents have the same name. Two of one
+name in one session have their project there, or its first words where they are enough to tell the two apart. Where the room is
+short, the session is cut before the name. A pane with no name shows its description there, else its title, else its folder.
 
 **Order.** The list has four parts with an empty row between them: the agents that wait for you and then the ones that
 failed, the ones that work, the ones that finished but left something running, and the ones under the done line. Each part is sorted by session name, then by
@@ -174,7 +202,7 @@ place is selected.
 **Digits.** `1`-`9` go to the agent on that row, counted from the first one in sight. The rows don't show them.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
-`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
+`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. The done line counts those with waiting messages too, as `1 with messages`. Who waits comes first:
 `↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
 `↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
 on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
@@ -269,7 +297,7 @@ columns leaves it out ([accounts.md](accounts.md#auto-mode)).
 
 `i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back. The arrows, the page keys
 and the wheel scroll it, and the key line says so where it is longer than its room. It stays on its agent: when that one leaves the list, the
-page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
+page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full, the commands it runs, one row for each of its
 subagents with what it does and for how long, its branch, its folder, its changes with the files that changed most, its
 newest commits, and the last text it wrote, up to 2000 characters. A subagent that failed says `failed:`, one that you stopped `stopped:`, and a teammate
 between turns `waits:`. The ones that are done are counted in one row.
@@ -355,7 +383,7 @@ While you write, the key line has the box's keys alone, and every letter is text
 | key | does |
 |-----|------|
 | `Enter` | sends. One that came along with a paste does not |
-| `^J`, `Shift+Enter` | a new line |
+| `^J` | a new line |
 | `esc` | back to the board. Your words stay in the box |
 | `F1` | the help |
 
@@ -793,6 +821,9 @@ signs
 –         ended
 ◆         changes for you to review
 ←         where you are, the pane you opened the board from
+· shop    behind a name: the agent's tmux session
+account ?  cockpit can't tell which account pays. i says why
+wk/       a worktree, a second folder of the project
 5m        for how long, such as waiting or working
 ▎         the row you are on
 not updated  tmux does not answer, so what you see is old
@@ -1059,11 +1090,9 @@ argument, with the usage on stderr only. The shell's one way to a label is `labe
 past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
-**`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
-**`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
-session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
-receive one, by name (#3064). A send runs only as `scripts/cockpit-msg send`, which names
-cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
+**`cockpit-tui msg`** (#1575) holds the messages between agents: `who` lists the sessions that can
+receive one, by name (#3064), and `send`, `list` and `read` store, list and print them. It is run as
+`scripts/cockpit-msg`, which sets the store's folder first (#1751), by the mod's `message` tool and by hand.
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
 

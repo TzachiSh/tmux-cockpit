@@ -187,7 +187,7 @@ pub static ALL: [Setting; 91] = [
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
     key("@cockpit_branch_key", "Branches", "Opens the branches of the pane's repo, where you switch to one.", "b"),
-    key("@cockpit_start_key", "Accounts", "Opens the accounts, where you start Claude on one of them.", "y"),
+    key("@cockpit_start_key", "Accounts", "Opens the accounts, where you start Claude on one of them.", "q"),
     key("@cockpit_move_key", "Move the window", "Moves the window to another session, or to a new one.", "M"),
     key("@cockpit_fullscreen_key", "Full screen", "Hides the bar and the borders of the session, and shows them again.", "e"),
     key("@cockpit_reload_key", "Reload", "Loads the tmux config and cockpit again.", "R"),
@@ -1174,7 +1174,7 @@ mod tests {
     const OWN: &str = "agentview attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
         cfg_any cfg_unseen cwd desc_auto desc_at desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
         layout_last made poll_dir poll_err poll_pid quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
-        sandboxed session spent started subs transcript turn";
+        mail sandboxed session socket spent started subs transcript turn unread";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
     const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
     /// How the names begin that cockpit makes while it runs.

@@ -117,9 +117,6 @@ pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_
 /// (`hook::session::calls`), and the end of the one before does not match it.
 pub(crate) const KEPT: &str = "kept";
 
-/// 1 for a pane whose name or description was set by the claude its hooks named, as a tmux format, else 0.
-pub(crate) const ITS: &str = "#{||:#{?#{@cockpit_role_by},#{==:#{@cockpit_role_by},#{@cockpit_claude_pid}},0},#{?#{@cockpit_desc_by},#{==:#{@cockpit_desc_by},#{@cockpit_claude_pid}},0}}";
-
 /// The longest name a user can type, and the longest an agent can give.
 pub(crate) const MAX: usize = 32;
 pub(crate) const OWN_MAX: usize = 16;
@@ -801,7 +798,7 @@ pub enum Named {
 
 impl Named {
     /// The start note's words on the pane's name. They ask for no command, as a start does not say whether
-    /// Claude Code would stop and ask the user for it (#3404). The note's words on the mail still name one.
+    /// Claude Code would stop and ask the user for it (#3404).
     /// The user's name is data: it goes in with no backtick and no quote. `desc` is the pane's description, by
     /// [`described`], and `beside` what [`beside_words`] says. None while the claude gave no name: the
     /// pane has cockpit's, from the session's title, and no claude is asked for one (#3230).

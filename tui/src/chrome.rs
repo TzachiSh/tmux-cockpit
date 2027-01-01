@@ -397,10 +397,16 @@ pub fn ends(text: &str) -> (&str, &str) {
     text.split_at(at.unwrap_or(text.len()))
 }
 
-/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
-pub fn title(g: &Glyphs, w: usize, name: &str, fact: Fact<'_>) -> String {
+/// `name` and `fact` as a border of `w` cells has room for them, each as text.
+pub fn title_parts(g: &Glyphs, w: usize, name: &str, fact: Fact<'_>) -> (String, String) {
     let name = g.trunc(&crate::pick::clean(name), w);
     let fact = fact.cut(g, w.saturating_sub(name.width() + FACT_GAP.len()));
+    (name, fact)
+}
+
+/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
+pub fn title(g: &Glyphs, w: usize, name: &str, fact: Fact<'_>) -> String {
+    let (name, fact) = title_parts(g, w, name, fact);
     let mut t = format!(" #{{E:@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
     if !fact.is_empty() {
         t += &format!("{FACT_GAP}#{{E:@cockpit_popup_fact}}{}", fact.replace('#', "##"));

@@ -173,7 +173,7 @@ pub struct Effects {
 /// ([`super::env::Env::tmux_pane`]), Claude Code's config dir, tmux's answer to the plugin's
 /// pane read ([`Plugin::reads`]), and the tmux-review a Stop's ◆ runs
 /// ([`super::env::Env::tmux_review`]), and the `CLAUDE_PID` the hook runs under
-/// ([`super::env::Env::claude_pid`], #2290). That answer is none when the plugin names no read,
+/// ([`super::env::Env::claude_pid`], #2290), and its messages' socket ([`super::env::Env::socket`], #3406). That answer is none when the plugin names no read,
 /// there is no pane, or tmux did not answer. For review-gate's concession and rewake cap (#52,
 /// #2112) it also reads the hook's root ([`super::env::Env::root`]), none with no state folder,
 /// TMUX's value, which keys the pane's files ([`super::review::key`]), and `@cockpit_rewake_cap`'s
@@ -195,6 +195,7 @@ pub struct Ctx<'a> {
     pub sets: bool,
     pub faulted: bool,
     pub claude_pid: Option<&'a str>,
+    pub socket: Option<&'a str>,
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans

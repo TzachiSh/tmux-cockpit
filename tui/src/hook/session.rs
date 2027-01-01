@@ -40,6 +40,9 @@ pub struct Seen {
     /// #3009: the command tmux names the pane by, which [`calls`] writes as `@cockpit_agent_cmd`,
     /// when this claude is the one in front (crate::hook::plugins::session).
     pub cmd: Option<String>,
+    /// #3406: what [`SOCKET`](crate::msg::SOCKET) has to hold, the claude and where it takes messages, on a SessionStart
+    /// and a prompt
+    pub socket: Option<String>,
     /// #3064: a SessionStart of `resume`, whose claude takes over a name a restart or a restore kept
     pub resumed: bool,
 }
@@ -86,6 +89,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         claude: None,
         trace: None,
         cmd: None,
+        socket: None,
         resumed,
     }
 }
@@ -102,7 +106,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_at}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_at}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_socket}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -143,17 +147,20 @@ pub struct Had {
     pub title: String,
     /// #3151: the session and its title as cockpit left it ([`TITLED`](crate::name::TITLED)).
     pub titled: String,
+    /// #3406: [`SOCKET`](crate::msg::SOCKET) as it is.
+    pub socket: String,
 }
 
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
-/// hand-set folder may hold any byte. The last ten are the pane's name and its mark, its
+/// hand-set folder may hold any byte. The last is the address of its claude. Before it, the ten are the pane's name and its mark, its
 /// description, that one's mark, its branch and its time, whether cockpit gave each of the two, the session's title and
 /// the one cockpit gave it. Before them comes
 /// [`SANDBOXED`], the one before it 1 when the record is, and the one before that 1 when [`RESTARTED`] names the pane's process,
 /// 2 when it names another, and 0 when it is unset.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
+    let (rest, socket) = rest.rsplit_once('\u{1f}')?;
     let (rest, titled) = rest.rsplit_once('\u{1f}')?;
     let (rest, title) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc_auto) = rest.rsplit_once('\u{1f}')?;
@@ -204,6 +211,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         desc_auto: desc_auto == "1",
         title: title.into(),
         titled: titled.into(),
+        socket: socket.into(),
     })
 }
 
@@ -348,7 +356,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// - @cockpit_dir_before (#323), the folder as this session found it, which the pane-state plugin
 ///   puts back at SessionEnd ([`record`]): written once, by the first hook with none. "=" and the
 ///   value, so an empty folder is a record too.
-/// - A new id (#315, #1691): the old transcript and start folder dropped, which are not its own
+/// - A new id (#315, #1691): the old transcript, start folder and count of messages dropped, which are not its own
 ///   (/clear, --resume), then the id, then the folder as @cockpit_resume_dir, so the pane never
 ///   has one session's folder with another's id. Last, @cockpit_layout_bump, so the new session
 ///   is in a layout save a second later.
@@ -372,6 +380,8 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
+/// - [`SOCKET`](crate::msg::SOCKET) (#3406) at a SessionStart and a prompt, when it is not the pane's already: a restart changes it, and
+///   a claude that ran before cockpit kept it has none until its next prompt.
 /// - [`SANDBOXED`] (#3043) as `seen.trace` has it, unset for an empty one, when that changes it.
 /// - An agent's name of the pane goes with its mark ([`BY`](crate::name::BY)), or its mark becomes this claude,
 ///   by [`stays`]' rule, and so do its description and that one's mark ([`DESC_BY`](crate::name::DESC_BY), #3064).
@@ -426,7 +436,12 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     if let Some(sid) = new {
         c.push(unset("@cockpit_transcript"));
         c.push(unset("@cockpit_resume_dir"));
+        c.push(unset(crate::msg::UNREAD));
         c.push(set("@cockpit_session", sid.clone()));
+    }
+    // ahead of the claude: once the pane names that, it has the address too, which crate::msg's `own_as` goes by
+    if let Some(socket) = seen.socket.as_ref().filter(|s| **s != had.socket) {
+        c.push(set(crate::msg::SOCKET, crate::branch::semi_esc(socket.clone())));
     }
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
         let own = claude.is_some() && crate::data::loaded_claude(&had.mark) == claude.as_deref();
@@ -567,6 +582,7 @@ mod tests {
             desc_auto: false,
             title: String::new(),
             titled: String::new(),
+            socket: String::new(),
         };
         let with = |claude| Seen {
             sid: Some(ID.into()),

@@ -275,19 +275,21 @@ that is at its line or ahead in the warning colour, one that is used up in `@thm
 The toolbar under Claude Code's text box and the accounts picker say when a window runs out at that speed, from the same `runs_out` (#3238). Only the board's fetch sets
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 
-**`account`:** the name of the account, a config folder, whose dir the pane's
-claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' `Field::Cfg`), or `~/.claude` when they
+**`account`:** the name of the account that pays for the pane's claude, and in `account_more` its email, or why nobody can
+tell it (`named_account`). The account is a config folder, whose dir the claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' `Field::Cfg`), or `~/.claude` when they
 recorded none, and both sides are resolved, symlinks followed, before they are compared. `?` when
 the hooks marked the pane `@cockpit_cfg_unseen` (`Field::CfgUnseen`): they could not record its dir,
-as Claude Code's env scrub hid it or it holds a control character, so the default is not assumed.
-`None` with fewer than two accounts or none with that dir, and for a pane with no `@panestate`
+as Claude Code's env scrub hid it or it holds a control character, so the default is not assumed. The mark `key` says that
+the claude has a key or token of its own (`accounts::own_login`): its dir is recorded and is not the account that pays.
+`?` also for a dir that is no account, and for a pane with no `@panestate`
 unless it runs Claude Code and holds a session id in `@cockpit_session` (`Field::Sess`):
 `agent-state` unsets `@panestate` for `off`, `interrupted` and `input-ended` while the claude runs
-on, and a pane whose claude ended keeps the id while it runs another agent. Only the fetch sets
-it. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
+on, and a pane whose claude ended keeps the id while it runs another agent. `None` with fewer than two accounts, and for
+an ended claude with no known account. Only the fetch sets
+it. The list, its top part and `i` draw it by `accounts::shown`, as the toolbar and the accounts window do. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
 do not carry it. A pane billed to another account through the account mod (#1817), its
 `@cockpit_bill` (`Field::Bill`), names the bill. A bill that names no listed account gives the
-pane no account. The switch and auto mode read a pane's account by the same rule. The status line
+pane a `?`. The switch and auto mode read a pane's account by the same rule. The status line
 files no reading for a pane whose `@cockpit_bill` is set, so such a pane makes no closing edge.
 
 **`poll_err`:** why the agent view cannot poll, `@cockpit_poll_err` (FIELDS' `Field::PollErr`,
@@ -299,8 +301,8 @@ beside `not updated for 12s`, the one part that outlasts it, and the redraw gate
 to it alone redraws a settled board (#1738).
 
 **`turn`, `behind`, `quiet_at`:** `@cockpit_turn`, `@cockpit_behind` and `@cockpit_quiet`, read by `tui/src/behind.rs`
-([What still runs](../reference/states.md#what-still-runs)). A row has `behind` only in `State::Behind` and `quiet_at` only in
-`State::Running`. `Pane::sign` gives the sign and colour, and `Pane::works` whether a turn of its own runs.
+([What still runs](../reference/states.md#what-still-runs)). A row in `State::Behind` has all of `behind`. While a turn runs or waits it has
+only the commands, monitors and workflows, as the agents count for the turn. `quiet_at` is there only in `State::Running`. `Pane::sign` gives the sign and colour, and `Pane::works` whether a turn of its own runs.
 
 ### Signatures and the transcript reader
 
@@ -360,7 +362,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `highlight` | the code lexer and `split`, the one fence rule the panel's view and its reply parsing share |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state, which `ask::answer` calls. The file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder. `replace_file` and `create_file`. The private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason, with `euid` and `shown`. `hold`, a bounded `flock`. For files kept by a count, `stamped`, the time at the front of a name, `keep_count`, the option that sets the count, and `remove_names` |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/contributing/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it; `ask::popup` is the board's question window (#1506) and `ask::give` the answer given in it (#1507); `ask::answer` is the PermissionRequest hook's wait for the board's answer (#1507) |
-| `msg` | `cockpit-tui msg send`, `msg read`, `msg list`, `msg who` and `msg to` (epic #1573): one agent session's message to another, in a private store under XDG state, a session's unread messages (#2670), the start note that counts them for a resumed or cleared session (#2672), and the sessions that can receive one ([Messages between sessions](../reference/states.md#messages-between-sessions)) |
+| `msg` | `cockpit-tui msg` (#1575, #2670, #3406): one agent session's message to another, in a private store under XDG state, every rule of the mod's `message` tool, the sessions that can receive one, the sweep of old messages, and the start note (#2672) ([Messages between sessions](../reference/states.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last`, `layout pinned` and `layout every`: the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](../layouts.md#layout-saves)). `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](../layouts.md#the-plan-of-a-restore), [The restore](../layouts.md#the-restore)) |
 | `settings` | the one table of cockpit's settings (#3119): option, name, group, what it does, allowed values, default, when a change counts, and whether a screen may change it; `cockpit-tui settings`, which prints it, and below it what a screen only shows: environment variables, files by their existence, and fixed limits (`SHOWN`). The board takes its colour defaults from it. The defaults of `cockpit.tmux` and `statusbar.conf` stay in those files, and the module's test compares them |
 | `resume` | `cockpit-tui resume running` and `resume command`: whether a session runs already, and the line that resumes one in a folder under its account ([Resume rules](../layouts.md#resume-rules)); `resume restart`, which restarts a pane's claude in that pane and resumes its session there, and waits for the new claude (#2671); `resume::in_folder`, what a pane runs to enter its folder before its program starts, and `resume::resume_line`, a layout restore's line that resumes a session with its flags under its account in its folder |
@@ -461,8 +463,8 @@ window, session and fleet sums and the boards' wake in one guarded tmux call, wh
 state, and writes nothing of the pane's own, which the hook verbs write. It exits 0 when tmux took
 the call, also for a pane that is gone, as the sweep of what closed it writes the sums, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
 stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
-(`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
-`@cockpit_claude_pid`, a pane whose mark names a pid that is gone or another start time, or for a `sandbox:`
+(`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a
+`@cockpit_claude_pid`, a pane that cockpit isn't restarting and whose mark names a pid that is gone or another start time, or for a `sandbox:`
 mark whose pane runs its `@cockpit_agent_cmd` no more, or with none saved no other agent of
 `scripts/lib/agent-names`, gets off's call,
 the mark unset and its queued review's buffer deleted, under a guard that tmux tests again and
