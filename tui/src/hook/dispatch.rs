@@ -217,8 +217,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// pane's options and not observed says is the verb's error, once the writes are made (#2112). Before that, the one line such a plugin planned for
 /// stdout is written to `out`, once the writes, the states and the poke are done, whatever they
 /// returned. A start note such a plugin planned is made then, after the heal, as its line
-/// ([`crate::msg::start_note`], #2672), and mail it cannot list is the verb's error, though the note's
-/// process sentences still print. A write
+/// ([`crate::msg::start_note`], #2672). A write
 /// that fails, or lines from two plugins, is the verb's error, and then nothing is printed. `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. `faulted` is whether the walk to the claude above the hook faulted, which the plugins'
@@ -283,6 +282,7 @@ pub fn sub(
         sets: false,
         faulted,
         claude_pid: env.claude_pid(),
+        socket: env.socket(),
     };
     let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
@@ -370,11 +370,10 @@ pub fn sub(
         _ => Vec::new(),
     };
     let healed = if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) };
-    // #2672: a start note lists the mail once the writes, a /clear's link among them, and the
-    // pane's new id are in, and is its plugin's line
+    // #2672: a start note compares the pane's name once the writes are in, and is its plugin's line
     let mut noted = Ok(());
     for (name, note) in &r.notes {
-        let (line, listed) = crate::msg::start_note(note, now, env.msg());
+        let (line, listed) = crate::msg::start_note(note, now);
         r.out.extend(line.map(|o| (*name, o)));
         if let Err(why) = listed {
             noted = Err(why);
