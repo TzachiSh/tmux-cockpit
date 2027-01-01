@@ -757,7 +757,8 @@ pub(crate) fn typed_text(v: &Value) -> Option<String> {
     }
     let typed = unpasted(text);
     if typed.trim().is_empty() {
-        return pasted(text).then(|| "[pasted text]".to_string());
+        // only a paste can leave nothing of a text that is not blank
+        return (!text.trim().is_empty()).then(|| "[pasted text]".to_string());
     }
     Some(typed)
 }
@@ -782,13 +783,7 @@ fn paste_led(t: &str) -> bool {
     t.trim_start().starts_with(PASTE)
 }
 
-/// Whether `t` holds a paste block anywhere, for the `[pasted text]` fallback.
-fn pasted(t: &str) -> bool {
-    paste_at(t, 0).is_some()
-}
-
 const PASTE: &str = "<pasted_content";
-const PASTE_END: &str = "</pasted_content>";
 
 /// The next paste block's start at or after `from`: an opening tag that begins its
 /// line, blanks aside, as Claude Code writes one. A tag typed inside a sentence is
@@ -805,15 +800,9 @@ fn paste_at(t: &str, from: usize) -> Option<usize> {
     None
 }
 
-/// `t` without its paste blocks, each from its opening tag to its closing one; an
-/// unclosed one runs to the end.
+/// `t` without its paste blocks ([`pieces`]).
 fn unpasted(t: &str) -> String {
-    let (mut out, mut from) = (String::new(), 0);
-    while let Some(i) = paste_at(t, from) {
-        out += &t[from..i];
-        from = t[i..].find(PASTE_END).map_or(t.len(), |j| i + j + PASTE_END.len());
-    }
-    out + &t[from..]
+    pieces(t).iter().filter(|p| !p.0).map(|p| p.1).collect()
 }
 
 /// [`typed_text`]'s first line, as the board shows it.

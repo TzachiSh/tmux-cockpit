@@ -381,7 +381,7 @@ While you write, the key line has the box's keys alone, and every letter is text
 | key | does |
 |-----|------|
 | `Enter` | sends. One that came along with a paste does not |
-| `^J`, `Shift+Enter` | a new line |
+| `^J` | a new line |
 | `esc` | back to the board. Your words stay in the box |
 | `F1` | the help |
 
