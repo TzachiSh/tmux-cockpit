@@ -28,7 +28,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Words put in a pane run nothing, also with a line end after them | `#3215: words with a line end after them go into a shell that brackets no paste, and are not run` | tests/run.sh, the cockpit-panel block |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
 | 1 | Another agent in front of a stopped claude gets its own review, and the claude's stays queued | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
-| 1 | The notice of a message to a name goes to the session that name means, looked up once | `a name is asked for its session once, and the count, the send and the wake take that id` | mods/cockpit-events/tests/send.test.ts |
 | 1 | A bare name means the sender's own project, `project/Name` another one, and an unclear name reaches nobody | `each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices` | tests/run.sh |
 | 1 | A queued review is handed over once, at the next Stop | `review-gate plugin: a queued review is the Stop's whole additionalContext` | tests/run.sh |
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
@@ -273,14 +272,27 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | calculation | A diff git cannot read is said, never shown as no changes, in the popup and to --request | `a diff that cannot be read is said, not shown as a clean tree (#944)` | tests/run.sh |
 | calculation | `fmt_dur` (beyond the countdown above), `ctx_text` and `fold::context` | none yet |  |
 | calculation | A template's text with its values cut out | `a_template_holds_the_text_with_its_values_cut_out` | tui/src/panel/reuse.rs |
-| mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
 
 | Flow | Check | Where |
 |---|---|---|
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | board | `the_live_screen_leaves_the_list_and_gives_its_rows_back` | tui/tests/board.rs |
 | board | `the_list_never_moves_by_itself` | tui/tests/board.rs |
-| messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
+| messages between claudes | `a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
+| messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |
+| messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once` | tests/run.sh |
+| messages between claudes | `the_sweep_takes_a_message_a_week_after_it_was_read_or_a_month_after_it_was_sent` | tui/src/msg.rs |
+| messages between claudes | `a body of 16384 bytes arrives whole, and one byte more stores nothing` | tests/run.sh |
+| messages between claudes | `message: a send hands the board its text on stdin and wakes the agent at its address` | mods/cockpit-events/tests/message.test.ts |
+| messages between claudes | `three wakes pass and the fourth is taken, with the limit in its words` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a wake that does not get there says that the message is stored` | mods/cockpit-events/tests/message.test.ts |
+| messages between claudes | `message: the third wake in a row tells the board that the agent takes no more` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: two wakes for one message wake the agent once and count once` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: an agent that comes back gets one line for all that waited, and it counts as one wake` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a line dropped after Esc comes after the next prompt the person sends` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: an agent that is closed wakes its writers, and notices that wait together wake their writer once` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody` | tests/run.sh |
+| messages between claudes | `message: a claude that is gone with no SessionEnd leaves the notice too, for the board` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | a claude keeps its description current | `a prompt reminds a claude once of a description that is 30 minutes old or has no time, only in a mode that runs the command without asking, and a new one has up to 45 columns` | tests/run.sh |
 | a `/rename` names the pane | `a /rename in Claude Code names the pane as one typed in tmux does, no agent replaces it, the later of the two typed names wins, and a title that can't be a name or is taken leaves the pane's and says so once, and a session resumed in its pane gets its agent's name back` | tests/run.sh |

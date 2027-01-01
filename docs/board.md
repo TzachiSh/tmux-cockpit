@@ -138,6 +138,10 @@ Under the frame stand the agent's tmux session, with the number that `prefix 0` 
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
+While messages of other agents wait for an agent that isn't working (#3406), the first row under the frame is `Unread`, with
+how many and what brings them: `2, tell it to read them`, `2, run /reload-plugins there` when its cockpit mod is older or
+missing, or `2, resume that conversation` when its Claude has ended.
+
 The part has one line of text in the frame and four rows under it, whichever agent you are on, so the list never moves.
 A longer text takes the rows under the frame, from the last one up, and they come back when the text is short again. `i`
 always shows them. An agent with no changes or no commit shows its task there, and then the last thing it said. A row with
@@ -202,7 +206,7 @@ place is selected.
 **Digits.** `1`-`9` go to the agent on that row, counted from the first one in sight. The rows don't show them.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
-`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
+`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. The done line counts those with waiting messages too, as `1 with messages`. Who waits comes first:
 `↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
 `↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
 on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
@@ -1064,11 +1068,9 @@ argument, with the usage on stderr only. The shell's one way to a label is `labe
 past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
-**`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
-**`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
-session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
-receive one, by name (#3064). A send runs only as `scripts/cockpit-msg send`, which names
-cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
+**`cockpit-tui msg`** (#1575) holds the messages between agents: `who` lists the sessions that can
+receive one, by name (#3064), and `send`, `list` and `read` store, list and print them. It is run as
+`scripts/cockpit-msg`, which sets the store's folder first (#1751), by the mod's `message` tool and by hand.
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
 

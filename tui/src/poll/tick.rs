@@ -364,6 +364,8 @@ impl Tick {
             if !(r.pstate.is_empty() && named != "1")
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
+                // tried once: after a failure no writer hears of this end, and the messages stay stored
+                let _ = crate::msg::crashed(id);
                 panestate::end_gone(&c);
                 crate::name::window_looks(id);
                 r.pstate.clear();
