@@ -54,6 +54,13 @@ test-env = { path = "test-env" }
 [lints.clippy]
 disallowed_methods = "forbid"
 
+# Smaller dev builds: a panic still names file and line, in a library's inner steps only the function.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # No debug info in test builds (#1498). A panic still names its file and line.
 [profile.test]
 debug = 0

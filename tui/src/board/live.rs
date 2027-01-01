@@ -96,6 +96,10 @@ const AROUND: u16 = 6;
 /// The rows of the screen that a box under it leaves.
 const SCREEN: u16 = 3;
 
+/// The least rows over the list in which a person writes: the agent and an empty row, [`SCREEN`], the box at its highest and
+/// the line over the list.
+const WRITES: u16 = 2 + SCREEN + 6 + 1;
+
 /// The row the agent has in `at`, the text of its screen under it, and under that the box, which asks for `rows`. A box
 /// that nobody writes in goes where it leaves no room for the screen.
 fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
@@ -103,10 +107,11 @@ fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
     let under = at.height - over;
     let rows = match under.saturating_sub(SCREEN) {
         room if room < 3 && !writes => 0,
-        room => rows.min(room.max(3)).min(under),
+        // one row of words, and one for what the box says
+        room => rows.min(room.max(4)).min(under),
     };
     // an empty row over the box, where the screen has rows to give
-    let air = u16::from(rows > 0 && under - rows >= GAP_FROM);
+    let air = u16::from(rows > 0 && under - rows > 2 * SCREEN);
     let text = Rect {
         y: at.y + over,
         height: under - rows - air,
@@ -157,14 +162,11 @@ impl Nav {
         let area = screen(area);
         let at = chrome::room(area).body;
         let air = !chrome::roomy(area);
-        let commit = !commits_in_rows(at.width);
-        let low = self.low(area.height);
-        let mut plan = Plan::of(at.height, self.asks(ps), air, commit);
-        let rows = plan.rows();
         let (left, side) = split(area, self.live);
-        // where the screen at the right takes the commits from the rows of the list, the agent's own takes a row that the
-        // frame leaves free
-        plan.commit |= !commit && plan.whole() && !commits_in_rows(chrome::room(left).body.width);
+        let commit = !commits_in_rows(chrome::room(left).body.width);
+        let low = self.low(area.height);
+        let plan = Plan::of(at.height, self.asks(ps), air, commit);
+        let rows = plan.rows();
         if side.is_some() || !self.live {
             return (plan, rows);
         }
@@ -217,7 +219,7 @@ impl Nav {
         let at = chrome::room(side.unwrap_or(area)).body;
         let (plan, _) = self.head(ps, area);
         let air = u16::from(plan.air).min(at.height);
-        let height = if side.is_some() || self.covers(area) {
+        let height = if side.is_some() || self.covers(ps, area) {
             at.height
         } else {
             self.over(ps, area).min(at.height).saturating_sub(1)
@@ -234,10 +236,12 @@ impl Nav {
         self.msg.writes().is_some() || self.ask.as_ref().is_some_and(|a| a.on)
     }
 
-    /// Whether the screen and its box have the whole board of `area`, as they do in a low window while a person writes.
-    pub(super) fn covers(&self, area: Rect) -> bool {
+    /// Whether the screen and its box have the whole board of `area`, as they do while a person writes in a low window, or
+    /// on a board that is low as it has few agents.
+    pub(super) fn covers(&self, ps: &[Pane], area: Rect) -> bool {
         let area = screen(area);
-        self.live && self.busy() && self.low(area.height) && split(area, true).1.is_none()
+        let few = self.low(area.height) || self.head(ps, area).1 < WRITES;
+        self.live && self.busy() && few && split(area, true).1.is_none()
     }
 
     /// The agent whose screen shows: the one a person writes to, else the selected one.

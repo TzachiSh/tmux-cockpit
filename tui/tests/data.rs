@@ -412,7 +412,7 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
         th: &th,
         sel: 0,
         top: 0,
-        active: "",
+        clock: 0,
         note: None,
         help: None,
         go: None,

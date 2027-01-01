@@ -45,8 +45,8 @@ pub struct View<'a> {
     pub sel: usize,
     /// first visible grid row
     pub top: usize,
-    /// tmux's active pane, or the one an open panel in front is for (#3062)
-    pub active: &'a str,
+    /// the epoch second that the signs blink by
+    pub clock: u64,
     pub note: Option<&'a Note>,
     /// the help's scroll offset while it is open
     pub help: Option<usize>,
@@ -126,13 +126,9 @@ impl Reads {
     }
 }
 
-/// tmux's active pane, at the tile's top-right end: `▎` is the selection (D14).
-/// Open question 1 of the board-panel design; one place to change it.
-/// `@` in ascii: every other ascii glyph, `<` (review sent, enter) included, is taken.
-const PANE_MARK: (&str, &str) = ("◂", "@");
-
-fn pane_mark(th: &Theme) -> Span<'static> {
-    Span::styled(if th.g.ascii { PANE_MARK.1 } else { PANE_MARK.0 }, Style::new().fg(th.accent))
+/// The mark of the agent whose pane the board was opened from ([`Pane::here`]), behind its name.
+fn here_mark(th: &Theme) -> Span<'static> {
+    Span::styled(th.g.here, Style::new().fg(th.accent))
 }
 
 fn pane_num(id: &str) -> u64 {
@@ -145,6 +141,7 @@ fn part_of(p: &Pane) -> Part {
         _ if urgent(p) => Part::Needs,
         _ if p.works() => Part::Running,
         State::Behind if !p.ended => Part::Behind,
+        _ if p.here => Part::Here,
         _ => Part::Done,
     }
 }
@@ -257,34 +254,38 @@ pub fn grid(area: Rect, n: usize) -> Grid {
 /// a tile with its border, its header and one row, between the first row and the key line.
 pub const LEAST: (u16, u16) = (40, 8);
 
-/// The rows of a popup `w` wide that shows a list of `list` rows, with four lines of text in the frame over it: its
-/// border, the empty row over the key line, and the key line are counted.
-pub fn height(list: u32, w: u32) -> u32 {
-    // the border and the two empty columns at each side
-    let body = u16::try_from(w.saturating_sub(6)).unwrap_or(u16::MAX);
-    u32::from(top::MOST - u16::from(commits_in_rows(body))) + list + 4
+/// The rows of a popup that shows a list of `list` rows: its border, the empty row over the key line, and the key line are
+/// counted.
+pub fn height(list: u32) -> u32 {
+    u32::from(top::MOST) + list + 4
 }
 
-/// The fields of a pane that [`listed`] reads.
-pub(crate) const LISTED: &str = "#{pane_id} #{@panestate}";
+/// The fields of a pane that [`listed`] reads: its id, whether it is an agent, and its state.
+pub(crate) fn listed_fields() -> String {
+    format!("#{{pane_id}} {} #{{@panestate}}", crate::data::GLOB_FIELD)
+}
 
-/// How many rows the list of a board that opens now has, of the panes in `said`, each its [`LISTED`]. One that is as high
-/// leaves its done agents as the last board had them.
-pub(crate) fn listed(said: &[String]) -> u32 {
+/// How many rows the list of a board that opens now has, of the panes in `said`, each its [`listed_fields`], opened from the pane
+/// `from`. One that is as high leaves its done agents as the last board had them.
+pub(crate) fn listed(said: &[String], from: &str) -> u32 {
     let done = state_path().and_then(|p| read_state(&p).ok().flatten()).is_some_and(|s| s.done);
     let ps: Vec<Pane> = said
         .iter()
-        .filter_map(|l| l.split_once(' '))
-        .map(|(id, state)| Pane {
-            id: id.into(),
-            state: state.into(),
-            ..Default::default()
+        .filter_map(|l| {
+            let [id, agent, state] = l.splitn(3, ' ').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            let (state, here) = (State::from(state), id == from);
+            // a pane with no state is an idle agent, or no agent
+            (state != State::Unknown || agent == "1").then(|| Pane {
+                id: id.into(),
+                state,
+                here,
+                ..Default::default()
+            })
         })
-        .filter(|p| p.state != State::Unknown)
         .collect();
-    // the line that counts the done ones has its place while there are none
-    let rest = if ps.iter().any(|p| part_of(p) == Part::Done) { 0 } else { 2 };
-    (rows(&sorted(ps), "", done).len() + rest) as u32
+    rows(&sorted(ps), "", done).len() as u32
 }
 
 /// Under the floor the card hides the board, so only its way out does anything.
@@ -765,7 +766,7 @@ fn tiles(f: &mut Frame, area: Rect, v: &View, g: &Grid, drawn: &mut Drawn) {
             // a short pvs is "not fetched yet" and draws nothing; a stored
             // None is a failed capture and says so
             let pv = v.pvs.get(k).map(|o| o.as_deref());
-            tile(f, *cell, p, pv, k == v.sel, p.id == v.active, g.full, v.th);
+            tile(f, *cell, p, pv, k == v.sel, v.clock, g.full, v.th);
         }
     }
 }
@@ -788,31 +789,56 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
     }
 }
 
-/// [`glyph`] in the list: a done agent with changes for you to review has their mark in its place, and the sign of one that
-/// works blinks. At the read of each odd second it is faint, so only its color changes and nothing moves.
-fn row_sign(th: &Theme, p: &Pane, now: u64) -> (&'static str, ratatui::style::Color) {
+/// [`glyph`] in the list: a done agent with changes for you to review has their mark in its place. One that [`calls`]
+/// is dim in some seconds.
+fn row_sign(th: &Theme, p: &Pane, now: u64) -> (&'static str, Style) {
     let (sign, color) = match p.state {
         State::Done if !p.ended && p.review == "pending" => th.review_mark("pending"),
         _ => glyph(th, p),
     };
-    (sign, if blinks(p) && now % 2 == 1 { th.faint } else { color })
+    (sign, if calls(p, now) { th.dim(color) } else { Style::new().fg(color) })
 }
 
-/// Whether the sign of `p` blinks: a turn runs, and it is not quiet.
-fn blinks(p: &Pane) -> bool {
-    p.state == State::Running && !p.ended && p.quiet_at.is_none()
+/// Whether the sign of `p`, which blinks to call you, is dim at the second `now`: every other second for one that waits
+/// for you, and for what still runs since 3 hours. From 1 hour on that is one second of six. It stops once someone has opened
+/// the pane since it began to blink so. `@cockpit_calls_tab` in statusbar.conf has the same for the tabs.
+fn calls(p: &Pane, now: u64) -> bool {
+    use crate::theme::SINCE;
+    if needs(p) {
+        return now % 2 == 1;
+    }
+    let Some((began, _)) = p.began().filter(|_| !p.ended) else {
+        return false;
+    };
+    let age = now.saturating_sub(began);
+    let (from, every) = match age {
+        _ if age >= SINCE[2] => (SINCE[2], 2),
+        _ if age >= SINCE[1] => (SINCE[1], 6),
+        _ => return false,
+    };
+    now % every == 1 && p.opened.is_none_or(|o| o < began + from)
 }
 
 /// For how long agent `p` has been as it is, at `now`: since its turn began, since the oldest of what still runs began, or
-/// since its last words. None where nobody saw the start.
+/// since its last words. None where nobody saw a turn's start.
 fn lasts(p: &Pane, now: u64) -> Option<u64> {
     match p.state {
         State::Running if !p.ended => p.turn.map(|(start, _)| now.saturating_sub(start)),
-        State::Behind if !p.ended => p.behind.first()?.start.map(|t| now.saturating_sub(t)),
+        State::Behind if !p.ended => p.began().map(|(t, _)| now.saturating_sub(t)),
         // idle has no age worth reading
         State::Unknown => None,
         _ => p.since,
     }
+}
+
+/// [`lasts`] as text, with a `+` where cockpit counts only from when it first saw what runs.
+fn time_of(p: &Pane, now: u64) -> String {
+    let more = p.began().is_some_and(|(_, seen)| seen && !p.ended);
+    lasts(p, now).map_or(String::new(), |s| age_text(s, more))
+}
+
+fn age_text(s: u64, more: bool) -> String {
+    format!("{}{}", fmt_age(s), if more { "+" } else { "" })
 }
 
 /// What `b`, which still runs behind an ended turn, is: in the agent's words, else its kind.
@@ -843,11 +869,8 @@ pub(crate) fn still_runs(p: &Pane, now: u64) -> String {
     let Some((what, more)) = left_running(p) else {
         return String::new();
     };
-    let since = p.behind[0]
-        .start
-        .map_or(String::new(), |t| format!(" {}", fmt_age(now.saturating_sub(t))));
     let more = if more > 0 { format!(", {more} more") } else { String::new() };
-    format!("{what}{since}{more}")
+    format!("{what} {}{more}", time_of(p, now))
 }
 
 /// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
@@ -889,7 +912,7 @@ const WRAP_MIN: u16 = 5;
 const ENDED: &str = "ended";
 
 #[allow(clippy::too_many_arguments)]
-fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: bool, active: bool, full: bool, th: &Theme) {
+fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: bool, now: u64, full: bool, th: &Theme) {
     // ratatui caches layouts, so the grid is re-split every frame; a tile too
     // small for a border and one content row is skipped rather than drawn torn.
     if cell.width < 8 || cell.height < 3 {
@@ -912,13 +935,13 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
         th.meta
     };
 
-    // the pane mark takes the title's right end, so the left one budgets for it
-    let inner_w = (cell.width.saturating_sub(2) as usize).saturating_sub(if active { 3 } else { 0 });
+    let inner_w = cell.width.saturating_sub(2) as usize;
     let n = digit(p);
     let panel = panel_mark(p, th);
     let panel_w = panel.as_ref().map_or(0, |m| m.content.width() + 1);
     let fixed = 1 + n.width() + 1 + gl.width() + rv.width() + 1 + panel_w;
-    let title_w = inner_w.saturating_sub(fixed + 1);
+    let here = if p.here { vec![here_mark(th), Span::raw(" ")] } else { vec![] };
+    let title_w = inner_w.saturating_sub(fixed + 1 + here.iter().map(Span::width).sum::<usize>());
 
     let title_c = if dimmed(p) { th.meta } else { th.value };
     let mut top = vec![
@@ -928,9 +951,11 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
         Span::raw(" "),
         Span::styled(
             gl,
-            Style::new()
-                .fg(gl_c)
-                .add_modifier(if urgent(p) { Modifier::BOLD } else { Modifier::empty() }),
+            (if calls(p, now) { th.dim(gl_c) } else { Style::new().fg(gl_c) }).add_modifier(if urgent(p) {
+                Modifier::BOLD
+            } else {
+                Modifier::empty()
+            }),
         ),
         Span::styled(rv, Style::new().fg(rv_c)),
         Span::raw(" "),
@@ -940,15 +965,13 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
         top.extend(label_spans(tile_label(p, g, title_w), focused, Style::new().fg(title_c), th));
         top.push(Span::raw(" "));
     }
+    top.extend(here);
 
     // no key hints on the frame: the footer is the board's one key bar (D19)
     let mut block = Block::bordered()
         .border_set(if focused { g.thick } else { g.plain })
         .border_style(Style::new().fg(border_c))
         .title(Line::from(top));
-    if active {
-        block = block.title(Line::from(vec![Span::raw(" "), pane_mark(th), Span::raw(" ")]).right_aligned());
-    }
     // #1330 A2, #1600: the bottom border holds nothing else, so nothing above moves for it
     if let Some(foot) = tile_foot(p, th, (cell.width as usize).saturating_sub(4)) {
         block = block.title_bottom(foot.right_aligned());
@@ -1329,10 +1352,9 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         state(State::NeedsInput),
         state(State::Error),
         state(State::Running),
-        (mark(th.sign(State::Running, true, None)), "works, but nothing new for 12 minutes"),
         (
             mark(th.glyph(State::Behind)),
-            "the turn ended and something still runs. It fills after 30m, 1h, 3h and 5h",
+            "the turn ended and something still runs. It empties at 30m, 1h, 3h and 5h, and blinks from 1h until you open it",
         ),
         state(State::Done),
         state(State::Unknown),
@@ -1354,8 +1376,8 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
             "it has your review. If it's still in its box, press Enter",
         ));
         all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
-        all.push((pane_mark(th), "the pane you came from"));
     }
+    all.push((here_mark(th), "where you are, the pane you opened the board from"));
     all.push((age(300, th), "for how long, such as waiting or working"));
     all.extend([
         (
@@ -1953,17 +1975,19 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
 /// The longest filter the field takes; a `filter` line holds it whole.
 const FILTER_MAX: usize = 200;
 
-/// The rows on the list (#3281): the agents of `ps` that `filter` keeps, in their order, with a gap between two parts. Those
+/// The rows on the list (#3281): the agents of `ps` that `filter` keeps, in their order, with a gap between two parts. The one
+/// you came from has its own row over the done line, also when it is done. Those
 /// that are done have one line that counts them, and show below it with `done`, or where a filter finds them.
 pub fn rows(ps: &[Pane], filter: &str, done: bool) -> Vec<Row> {
     let mut out = vec![];
-    for part in [Part::Needs, Part::Running, Part::Behind, Part::Done] {
+    for part in [Part::Needs, Part::Running, Part::Behind, Part::Here, Part::Done] {
         let its = |&i: &usize| ps[i].part == part && find_match(&ps[i], filter);
         let mut agents = (0..ps.len()).filter(its).map(Row::Agent).peekable();
         if agents.peek().is_none() {
             continue;
         }
-        if !out.is_empty() {
+        let under = part == Part::Done && ps.iter().any(|p| p.part == Part::Here && find_match(p, filter));
+        if !out.is_empty() && !under {
             out.push(Row::Gap);
         }
         if part == Part::Done {
@@ -2730,47 +2754,55 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (sign, sign_c) = row_sign(th, p, look.now);
     let wide = w >= ACTION_FROM;
     let name_w = if wide { NAME_W } else { (w * 2 / 5).min(NAME_W) };
-    let end_w = if wide { ACTION_W } else { 0 } + TIME_W;
-    let left = w.saturating_sub(SIGN_W + name_w + end_w);
-    let commit_w = if commits_in_rows(w.try_into().unwrap_or(u16::MAX)) {
-        left.saturating_sub(TASK_W)
-    } else {
-        0
-    };
+    let commits = commits_in_rows(w.try_into().unwrap_or(u16::MAX));
     let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(2)), w), Style::new().fg(color));
     // #301: an ended agent is dim besides its colour (D17)
     let dim = if p.ended { Modifier::DIM } else { Modifier::empty() };
     let rests = p.ended || p.state >= State::Behind;
     let mut spans = vec![chrome::lit(th, sel)];
     spans.push(Span::raw(" ".repeat(look.lead.saturating_sub(1))));
-    spans.push(Span::styled(pad(sign.into(), SIGN_W), Style::new().fg(sign_c).add_modifier(dim)));
-    let label = pad(g.trunc(&row_label(p, look.ps, g), name_w.saturating_sub(1)), name_w);
+    spans.push(Span::styled(pad(sign.into(), SIGN_W), sign_c.add_modifier(dim)));
+    let here = if p.here { vec![Span::raw(" "), here_mark(th)] } else { vec![] };
+    let here_w: usize = here.iter().map(Span::width).sum();
+    let label = g.trunc(&row_label(p, look.ps, g), name_w.saturating_sub(1 + here_w));
+    let rest = name_w.saturating_sub(label.width() + here_w);
     let name_c = if p.ended { th.quote } else { th.value };
     spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));
+    spans.extend(here);
+    spans.push(Span::raw(" ".repeat(rest)));
     let text_c = if rests { th.meta } else { th.value };
+    let (action, action_c) = match () {
+        _ if !wide => ("", th.meta),
+        _ if spent_shown(p) => (SPENT_WORD, th.needs),
+        _ if rests || urgent(p) => ("", th.meta),
+        _ => (p.kind, th.meta),
+    };
+    let time = time_of(p, look.now);
+    // a row that names no action has the room up to its time for the text
+    let (action_w, time_w) = if action.is_empty() { (0, time.width()) } else { (ACTION_W, TIME_W) };
+    let left = w.saturating_sub(SIGN_W + name_w + action_w + time_w);
     // how long nothing came from the agent takes its cells off the end of this one row, so no column keeps room for it
     let quiet = p.quiet_at.filter(|_| p.state == State::Running && !p.ended);
     let quiet = quiet
-        .map(|t| format!("{} {}  ", g.quiet, fmt_age(look.now.saturating_sub(t))))
+        .map(|t| format!("quiet {}  ", fmt_age(look.now.saturating_sub(t))))
         .unwrap_or_default();
-    let task_w = left - commit_w;
-    if commit_w > 0 {
-        let subject = top::commit(p, look.ps, look.now).map(|(_, s)| s).unwrap_or_default();
-        spans.push(col(&task(p, sel), task_w, text_c));
-        spans.push(col(&subject, commit_w.saturating_sub(quiet.width()), th.meta));
-    } else {
-        spans.push(col(&task(p, sel), task_w.saturating_sub(quiet.width()), text_c));
+    let left = left.saturating_sub(quiet.width());
+    match top::commit(p, look.ps, look.now).filter(|_| commits) {
+        Some((_, subject)) => {
+            spans.push(col(&task(p, sel), TASK_W, text_c));
+            spans.push(col(&subject, left.saturating_sub(TASK_W), th.meta));
+        }
+        None => spans.push(col(&task(p, sel), left, text_c)),
     }
     spans.push(Span::styled(quiet, Style::new().fg(th.behind)));
-    if wide {
-        spans.push(match spent_shown(p) {
-            true => col(SPENT_WORD, ACTION_W, th.needs),
-            false => col(if rests || urgent(p) { "" } else { p.kind }, ACTION_W, th.meta),
-        });
-    }
-    let time = lasts(p, look.now).map(fmt_age).unwrap_or_default();
-    let time_c = if urgent(p) { sign_c } else { th.meta };
-    spans.push(Span::styled(format!("{time:>TIME_W$}"), Style::new().fg(time_c)));
+    spans.push(col(action, action_w, action_c));
+    let old = p.began().is_some_and(|(t, _)| look.now.saturating_sub(t) >= crate::theme::SINCE[2]);
+    let time_c = match () {
+        _ if urgent(p) => th.needs,
+        _ if old && !p.ended => th.behind,
+        _ => th.meta,
+    };
+    spans.push(Span::styled(format!("{time:>time_w$}"), Style::new().fg(time_c)));
     Line::from(spans)
 }
 
@@ -2781,8 +2813,8 @@ fn task(p: &Pane, sel: bool) -> String {
         _ if needs(p) && !sel => p.question.as_ref().map_or_else(|| p.msg.clone(), |q| q.text.clone()),
         State::Error if !p.ended && !sel => p.msg.clone(),
         State::Behind if !p.ended => match left_running(p) {
-            Some((what, 0)) => format!("Finished, still running: {what}"),
-            Some((what, more)) => format!("Finished, still running: {what} and {more} more"),
+            Some((what, 0)) => format!("Runs: {what}"),
+            Some((what, more)) => format!("Runs: {what} and {more} more"),
             // what ran has ended, and the turn that takes its result has not begun
             None => "Finished".into(),
         },
@@ -2890,7 +2922,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let (area, side) = live::split(area, nav.live);
     let mut drawn = frame(f, area, v, hints, count);
     live::draw(f, whole, v, nav, &mut drawn);
-    if nav.covers(whole) {
+    if nav.covers(v.panes, whole) {
         return drawn;
     }
     let mut body = chrome::with_margin(area, chrome::room(area).body);
@@ -5206,10 +5238,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // the lookup runs behind the fetch here; dropped at quit, it kills a call still running
     let _agents = crate::data::agents::Background::start();
     let th = Theme::load();
-    let active = crate::data::tmux(&["display-message", "-p", "#{E:@cockpit_at}"])
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    // the pane that the key was pressed in, from its launcher: with two clients tmux can't tell it from here
+    let active = std::env::var("COCKPIT_BOARD_FROM").unwrap_or_default();
     let go = by_number();
     // read before the terminal is taken, so a refusal can still reach stderr
     let t0 = Instant::now();
@@ -5271,6 +5301,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // D16: when the last good read was, and how many have failed since
     let (mut reads, mut stale_shown) = (Reads::new(Instant::now()), None::<u64>);
     let mut last_hash = 0u64;
+    // which signs are dim in this second ([`calls`])
+    let mut dim: Vec<bool> = vec![];
     // #291: the read's last outcome, so a tick is logged when it changes
     let mut last_ok = None::<bool>;
     let (mut dirty, mut draw_fails) = (true, 0u8);
@@ -5360,11 +5392,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if !checking_drawn && confirm.as_ref().is_some_and(|c| c.reading.is_some() && c.shown(Instant::now())) {
             (checking_drawn, dirty) = (true, true);
         }
+        nav.clock = crate::data::sessions::now();
         match snap_rx.try_recv() {
             Ok(s) => {
                 let t0 = Instant::now();
                 let d = drain(s, snap_rx.try_iter(), &mut reads, Instant::now());
-                let (s, fetched) = (d.snap, d.fetched);
+                let (mut s, fetched) = (d.snap, d.fetched);
                 let ok = s.fail.is_none();
                 // #2876: the fetch's unread panes, for the subagent thread's order once the
                 // selection is placed; none before the first rows are drawn
@@ -5379,6 +5412,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let on = panes.get(sel).map(|p| p.id.clone());
                 let was_named = nav.page.and_then(|_| nav.pane(&panes)).map(|p| p.full_label().name(&th.g));
                 let was = std::mem::take(&mut panes);
+                s.panes.iter_mut().for_each(|p| p.here = p.id == active);
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &was, &s.panes)) {
                     None => panes = arrange(&was, s.panes, &mut last_num),
@@ -5426,7 +5460,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     subs.order(ps, under(list, &nav, &panes, sel).as_deref());
                 }
                 subs.fill(&mut panes);
-                nav.clock = crate::data::sessions::now();
                 let read = nav.page.map(|_| nav.sel.clone());
                 nav.settle(&panes, here);
                 // the page of `i` never turns to another agent by itself
@@ -5446,10 +5479,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 extra.push_str("\u{2}poll");
                 extra.push_str(&poll_err);
                 if list {
-                    // a sign that blinks draws each second
-                    if panes.iter().any(blinks) {
-                        extra.push_str(&nav.clock.to_string());
-                    }
                     extra.push_str(read_gate(pick.as_ref().map(|s| s.id.as_str()), &seen));
                 }
                 let h = hash_rows(&panes, &extra);
@@ -5492,6 +5521,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if loaded {
             dirty |= nav.follow_ask(&panes, list);
         }
+        // a sign that blinks draws only at a second in which one of them changes
+        let now_dim: Vec<bool> = panes.iter().map(|p| calls(p, nav.clock)).collect();
+        dirty |= now_dim != dim;
+        dim = now_dim;
         // #284: a new selection needs its screen now, not at the next second
         if dirty {
             let here = here!();
@@ -5532,7 +5565,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 th: &th,
                 sel,
                 top,
-                active: &active,
+                clock: nav.clock,
                 note: note.as_ref(),
                 help,
                 go: go.as_ref(),

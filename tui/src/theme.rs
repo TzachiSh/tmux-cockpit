@@ -16,7 +16,7 @@ pub struct Theme {
     pub needs: Color,
     pub error: Color,
     pub running: Color,
-    /// A turn that is quiet, and what still runs behind one.
+    /// How long a turn is quiet, and what still runs behind one.
     pub behind: Color,
     pub done: Color,
     /// the review mark: ◆ must not share "working" yellow with ●
@@ -65,7 +65,7 @@ const ROLES: [&str; 18] = [
     "@thm_behind", // behind
 ];
 
-/// The seconds after which the circle of what still runs fills a step: 30 minutes, 1, 3 and 5 hours.
+/// The seconds after which the circle of what still runs empties a step: 30 minutes, 1, 3 and 5 hours.
 /// scripts/lib/statusbar.conf has the same for the tabs and borders.
 pub const SINCE: [u64; 4] = [30 * 60, 3600, 3 * 3600, 5 * 3600];
 
@@ -246,14 +246,13 @@ impl Theme {
 
     /// [`Theme::sign`] where nothing but the state is known.
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
-        self.sign(state, false, None)
+        self.sign(state, None)
     }
 
-    /// The sign of an agent's state and its color, the same in every list. A running turn may be `quiet`, and what
-    /// still runs behind one fills its circle with `since`, the seconds since the oldest known start: empty for none.
-    pub fn sign(&self, state: State, quiet: bool, since: Option<u64>) -> (&'static str, Color) {
+    /// The sign of an agent's state and its color, the same in every list. What still runs behind a
+    /// turn empties its circle with `since`, the seconds since the oldest known start: empty for none.
+    pub fn sign(&self, state: State, since: Option<u64>) -> (&'static str, Color) {
         match state {
-            State::Running if quiet => (self.g.quiet, self.behind),
             State::Behind => (
                 self.g.since[SINCE.iter().filter(|s| since.is_some_and(|n| n >= **s)).count()],
                 self.behind,
@@ -263,6 +262,17 @@ impl Theme {
             State::Running => (self.g.running, self.running),
             State::Done => (self.g.done, self.done),
             State::Unknown => (self.g.idle, self.meta),
+        }
+    }
+
+    /// The dim shade of `c`, for a sign that blinks: halfway to the faintest colour of the set, so it is never gone.
+    pub fn dim(&self, c: Color) -> Style {
+        match (c, self.faint) {
+            (Color::Rgb(r, g, b), Color::Rgb(x, y, z)) => {
+                let half = |a: u8, b: u8| a.midpoint(b);
+                Style::new().fg(Color::Rgb(half(r, x), half(g, y), half(b, z)))
+            }
+            _ => Style::new().fg(c).add_modifier(Modifier::DIM),
         }
     }
 
@@ -284,7 +294,6 @@ pub struct Glyphs {
     pub needs: &'static str,
     pub error: &'static str,
     pub running: &'static str,
-    pub quiet: &'static str,
     /// What still runs behind a turn, by its age ([`SINCE`]).
     pub since: [&'static str; 5],
     pub done: &'static str,
@@ -295,6 +304,8 @@ pub struct Glyphs {
     /// an open panel
     pub panel: &'static str,
     pub review_sent: &'static str,
+    /// The agent whose pane the list was opened from.
+    pub here: &'static str,
     pub active: &'static str,
     /// The lit button's mark.
     pub lit: &'static str,
@@ -407,15 +418,15 @@ impl Glyphs {
             ascii: false,
             needs: "!",
             error: "✕",
-            running: "▶",
-            quiet: "‖",
-            since: ["○", "◔", "◑", "◕", "●"],
+            running: "●",
+            since: ["●", "◕", "◑", "◔", "○"],
             done: "✓",
             idle: "·",
             ended: "–",
             review_pending: "◆",
             review_sent: "↵",
             panel: "▣",
+            here: "←",
             active: "▎",
             lit: "▸",
             place: ["‹", "›"],
@@ -468,15 +479,15 @@ impl Glyphs {
             ascii: true,
             needs: "!",
             error: "x",
-            running: ">",
-            quiet: "=",
-            since: [".", ":", "o", "O", "@"],
+            running: "@",
+            since: ["@", "O", "o", ":", "."],
             done: "+",
             idle: "-",
             ended: "~",
             review_pending: "*",
             review_sent: "<",
             panel: "P",
+            here: "<-",
             active: ">",
             lit: ">",
             place: ["<", ">"],
