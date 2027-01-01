@@ -71,7 +71,7 @@ const SHOWN: &str = "#{?%O%,#{@panestate},} ";
 // the window's state. [`summed`] leaves the oldest one.
 const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
 // The same of the panes that nobody opened since their work passed 3 hours: a tab's circle blinks once its start here is 3
-// hours ago. `@cockpit_opened_mark` in cockpit.tmux writes it too, when a pane is opened.
+// hours ago. `@cockpit_opened_mark` in cockpit.tmux has the pane recounted when it is opened.
 const CALLS: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{&&:#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}},#{e|<:#{e|-:#{@cockpit_opened},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind}},10800}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in every session.
