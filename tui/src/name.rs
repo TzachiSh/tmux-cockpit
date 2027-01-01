@@ -117,9 +117,6 @@ pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_
 /// (`hook::session::calls`), and the end of the one before does not match it.
 pub(crate) const KEPT: &str = "kept";
 
-/// 1 for a pane whose name or description was set by the claude its hooks named, as a tmux format, else 0.
-pub(crate) const ITS: &str = "#{||:#{?#{@cockpit_role_by},#{==:#{@cockpit_role_by},#{@cockpit_claude_pid}},0},#{?#{@cockpit_desc_by},#{==:#{@cockpit_desc_by},#{@cockpit_claude_pid}},0}}";
-
 /// The longest name a user can type, and the longest an agent can give.
 pub(crate) const MAX: usize = 32;
 pub(crate) const OWN_MAX: usize = 16;

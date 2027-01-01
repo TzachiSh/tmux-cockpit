@@ -825,7 +825,7 @@ pub(crate) fn crashed(pane: &str) -> Result<(), String> {
 
 /// Stores a notice for each session that wrote to `me` and was not read, and gives the address and the text of each
 /// wake. A notice's id comes from the newest message it is about, so whoever finds the end a second time stores none, and
-/// a notice that nobody read makes none itself. None while `me` goes on: cockpit restarts it in `pane`, which is not dead, or another pane runs it.
+/// a notice that nobody read makes none itself. None while `me` goes on: cockpit restarts it in `pane`, or another pane runs it.
 fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<Vec<(String, String)>, String> {
     if unread_in(w, root, &[], me)?.iter().all(|r| r.notice.is_some()) {
         return Ok(Vec::new());
@@ -834,9 +834,9 @@ fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<V
     if receivers(&panes).any(|(s, p)| s == me && !p.ended) {
         return Ok(Vec::new());
     }
-    let again = format!("#{{?pane_dead,0,#{{==:#{{{}}},#{{pane_pid}}}}}}", crate::data::RESTARTED);
+    let again = concat!("#{?", crate::data::restarting!(), ",1,0}");
     if let Some(p) = pane
-        && crate::layout::pane_read("mail read", p, &again)?.as_deref() == Some("1")
+        && crate::layout::pane_read("mail read", p, again)?.as_deref() == Some("1")
     {
         return Ok(Vec::new());
     }
