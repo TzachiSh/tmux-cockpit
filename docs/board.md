@@ -64,7 +64,7 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    │ 60 a minute · 100 a minute                                                            │  │
 │    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
 │    Session  2  limits                                                                         │
-│    Folder   api                                                                               │
+│    Folder   ~/api                                                                           │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
 │▎ ! Server                    Adds a rate limit to the API                                 4m  │
 │                                                                                               │
@@ -130,9 +130,9 @@ from the transcript and kept in memory only. One that began hours ago is looked 
 found its description stands there. A monitor keeps its description. A subagent's command stands in another transcript,
 so it reads `a command` until the turn ends, and then its description.
 
-The folder is the project's name. In a worktree, a second folder of the project, `wk/` and that folder's name stand after
-it, as in `shop  wk/work-4`, and a long project is cut before they are. Outside a repo it is the path, and `i` always
-shows the path.
+The folder is its path, as `~/shop`. In a worktree, a second folder of the project, it is the project's name, `wk/` and that
+folder's name, as in `shop  wk/work-4`, and a long project is cut before the rest. `i` has the same, and the path of a worktree
+under it.
 
 Under the frame stand the agent's tmux session, with the number that `prefix 0` and that digit go to, the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
