@@ -329,7 +329,7 @@ test('a main turn the model answered tells the account mod held, and a subagent 
 
 // register.js's session.start hook, called by hand: register() with an on of the test's own keeps
 // that hook, as account.test.ts keeps account()'s. Its $ holds only what the start's four parts
-// read (wakes.js countAtStart, send.js sendTool, account.js accountStart, draft.js draftStart,
+// read (wakes.js countAtStart, message.js messageTool, account.js accountStart, draft.js draftStart,
 // whose write fails on the same read and says so through $.ui.log). A failure of the
 // account mod's start is not caught there, so the hook rejects and Claude Code reports it by name
 // (API types, "the failure is reported by name").
@@ -354,7 +354,7 @@ test('a session start whose TMUX_PANE read rejects makes the start hook reject, 
       get: async (key: string) => store[key],
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
-    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__message' }) },
     prompt: { read: async () => ({ text: '', cursor: 0 }) },
     ui: { log: () => {} },
   }
@@ -366,7 +366,7 @@ test('a session start whose TMUX_PANE read rejects makes the start hook reject, 
 // #2673: register.js's two draft lines, through register() with an on of the test's own: its one
 // session.start hook writes the draft mark for the box as it stands, and draft(on) registers the
 // edit hook, whose edit then marks the box it leaves. The start's $ holds what its four parts
-// read (wakes.js countAtStart, send.js sendTool, account.js accountStart, draft.js draftStart).
+// read (wakes.js countAtStart, message.js messageTool, account.js accountStart, draft.js draftStart).
 test('register() starts the draft mark at the session start and hooks the edits', async () => {
   type Hook = (...args: unknown[]) => Promise<unknown>
   const hooks: Record<string, Hook> = {}
@@ -384,7 +384,7 @@ test('register() starts the draft mark at the session start and hooks the edits'
       get: async (key: string) => store[key],
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
-    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__message' }) },
     prompt: { read: async () => ({ text: 'half', cursor: 4 }) },
     // the edit below empties the box over the 1, which starts the retry's wait (#2673)
     clock: { after: () => ({ cancel: () => {} }) },
@@ -435,7 +435,7 @@ test('a main turn start ends the 1 of a prompt sent over the turn, and a subagen
         get: async (key: string) => store[key],
         set: async (key: string, value: unknown) => void (store[key] = value),
       },
-      tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+      tool: { register: async () => ({ tool: 'mcp__cockpit-events__message' }) },
       prompt: { read: async () => ({ text: '', cursor: 0 }) },
       clock: {
         after: (ms: number) => {
@@ -497,7 +497,7 @@ test("a main turn's end asks for its wait only once the hooks beneath it ran", a
       get: async (key: string) => store[key],
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
-    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__message' }) },
     prompt: { read: async () => ({ text: '', cursor: 0 }) },
     clock: {
       after: (ms: number) => {
@@ -555,7 +555,7 @@ test("a main turn start's 0 waits for its turn.start line's run", async () => {
       get: async (key: string) => store[key],
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
-    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__message' }) },
     prompt: { read: async () => ({ text: '', cursor: 0 }) },
     clock: { after: () => ({ cancel: () => {} }) },
     ui: { log: () => {} },
@@ -613,7 +613,7 @@ test("a prompt sent at idle writes its 0 only once its turn.start line's run end
       get: async (key: string) => store[key],
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
-    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__message' }) },
     prompt: { read: async () => ({ text: '', cursor: 0 }) },
     clock: { after: () => ({ cancel: () => {} }) },
     ui: { log: () => {} },
@@ -671,7 +671,7 @@ test("a counted start whose turn.start run is refused twice writes no 0 and says
       get: async (key: string) => store[key],
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
-    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__message' }) },
     prompt: { read: async () => ({ text: '', cursor: 0 }) },
     clock: { after: () => ({ cancel: () => {} }) },
     ui: { log: (text: string) => void logs.push(text) },

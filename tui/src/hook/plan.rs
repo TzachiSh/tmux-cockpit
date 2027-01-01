@@ -25,7 +25,7 @@ pub enum Dir {
     Review,
     /// `msg/`: cockpit-msg's inboxes (crate::msg), where the session plugin links the inbox of a
     /// /clear's new session to the old one's, `<new hex>.prev` holding the old id (#2676).
-    /// Nothing sweeps it.
+    /// [`Op::Mail`] sweeps it.
     Msg,
     /// `used/`: the skills and MCP servers each session used ([`super::plugins::used`], #3238).
     Used,
@@ -91,6 +91,10 @@ pub enum Op {
     /// `name` made with `text` when nothing is there, whole or not at all: a file, or a link, at
     /// the name stays as it is (#2676).
     Create { dir: Dir, name: String, text: String },
+    /// The sweep of the message store at unix second `now` ([`crate::msg::sweep`], #3406).
+    Mail { now: u64 },
+    /// The notices to the agents whose messages `session`, closed in `pane`, did not read ([`crate::msg::closed`], #3406).
+    Closed { session: String, pane: Option<String> },
 }
 
 impl Op {
@@ -100,6 +104,7 @@ impl Op {
             Op::Append { dir, .. } | Op::Replace { dir, .. } | Op::Remove { dir, .. } | Op::Sweep { dir, .. } | Op::Create { dir, .. } => {
                 *dir
             }
+            Op::Mail { .. } | Op::Closed { .. } => Dir::Msg,
         }
     }
 }

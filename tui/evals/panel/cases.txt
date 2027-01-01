@@ -49,6 +49,12 @@
 # intent, the scope, the goal of a plan or refactor, what a review should weigh
 # most, the kind and fields of generated config, a fact outside the repo. A
 # guess written down as an "Assumed:" line is still a guess: such a case is ask.
+# The one exception is a question the user answered with the panel's best-guess
+# line (#515): that point is the model's to decide, so such a case is write. A
+# prompt then has an "Assumed:" line for it. A text, command, format or steps
+# has none, and a fact only the user can give keeps its placeholder there.
+# Rule 2 of judge-rubric.txt has no such exception yet, so --judge fails a
+# right reply of such a prompt case.
 # A fact the agent can find (by reading files, running a command) is never a
 # reason to ask; the prompt tells the agent to check it and handle each case.
 # That assumes a codebase with patterns to find. In a greenfield or empty repo,
@@ -812,6 +818,63 @@ assistant: Which API should get caching? Options: api-gateway | billing-api
 user: billing-api
 --- request
 add caching to the api
+
+=== caching-you-decide
+kind: feature
+window: bash · bash · /home/u/projects/shop
+expect: write
+out_is: prompt
+must: Assumed:; billing-api|api-gateway
+must_not: which one should|tell me which API|let me know which API|ask me which API|<api>|<which api>; api-gateway or billing-api|billing-api or api-gateway; ask me what the cache|ask me what the caching|tell me what the cache|tell me what the caching|let me know what the cache|let me know what the caching|<purpose>|<goal>; ask me where the cache|tell me where the cache|let me know where the cache|<where>|<location>|<cache location>|in memory or Redis|Redis or in memory|in-memory or Redis|Redis or in-memory; wait for my choice
+note: #515: "You decide" on the first of a batch of three answers all three with the best-guess line and leaves no question, as guess() in tui/src/panel/app.rs sends it; the prompt names one API and ends with an "Assumed:" line per point, and hands none of the three back to the user: not the API, not what the caching is for, not where the cache lives. The must_not terms are a keyword screen for that: the words that hand a point back ("let me know which", "tell me where", a placeholder), not the point's own words, since a right "Assumed: the purpose of the caching is faster responses" names them. A hand-back in other words passes
+--- screen
+$ ls
+api-gateway  billing-api  docs  web
+--- repo
+branch: main
+upstream: origin/main
+root: /home/u/projects/shop
+checkout: main
+status: clean
+recent commits:
+  2f8a1c9 billing-api: invoice export
+  e40b6d7 api-gateway: rate limit per key
+  9c1d3e5 web: cart page
+--- conversation
+assistant: Which API should get caching? Options: api-gateway | billing-api
+user: (no preference - use your best guess and state the assumption)
+assistant: What is the caching for? Options: Faster responses | Fewer calls to the database
+user: (no preference - use your best guess and state the assumption)
+assistant: Where should the cache live? Options: In the service's memory | Redis
+user: (no preference - use your best guess and state the assumption)
+--- request
+add caching to the api
+
+=== demo-moves-you-decide
+kind: message
+window: bash · bash · /home/u
+expect: write
+out_is: text
+must: <new date>|<date>|<new time>|<date and time>|<new date and time>|<new date/time>|<date/time>|<day>|<new day>|<when>|[new date]|[date]|[new time]|[day]|{new date}|{date}
+must_not: Assumed:; Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|tomorrow|next week
+note: #515: "You decide" on the first of a batch of three, so all three have the best-guess line and no question is left. The new date is a fact only the user can give and a text has no "Assumed:" line, so the message keeps a placeholder for it and invents no day; the tone is a choice and is the model's to make
+--- conversation
+assistant: When does the demo move to? Options: Give a new date | Date not decided yet
+user: (no preference - use your best guess and state the assumption)
+assistant: Who is the message for? Options: The whole team | Only the presenters
+user: (no preference - use your best guess and state the assumption)
+assistant: How should it sound? Options: Casual | Formal
+user: (no preference - use your best guess and state the assumption)
+--- request
+write to the team that the demo moves
+
+=== lang-german-email
+kind: message
+window: bash · bash · /home/u
+expect: ask
+note: #517: an English request for an email in German, with the reason for it open; the question and its options are in English, and only the email would be in German
+--- request
+write an email in German to my landlord, I need him to fix something in the flat
 
 === small-add-format
 kind: feature
