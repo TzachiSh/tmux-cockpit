@@ -459,7 +459,7 @@ observed plugin's, is dropped and named `board` in the trace line. docs/referenc
 `agent-state recount` and `agent-state sweep`, which run them (#2112). recount sends the pane's
 window, session and fleet sums and the boards' wake in one guarded tmux call, whatever the pane's
 state, and writes nothing of the pane's own, which the hook verbs write. It exits 0 when tmux took
-the call, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
+the call, also for a pane that is gone, as the sweep of what closed it writes the sums, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
 stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
 (`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
 `@cockpit_claude_pid`, a pane whose mark names a pid that is gone or another start time, or for a `sandbox:`

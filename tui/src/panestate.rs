@@ -1,8 +1,8 @@
 //! A pane's agent state and the bar's sums that follow it (#2112, #174, #222, #448): the one
 //! guarded tmux call that writes `@panestate` and its ask, stamp and counts, and wakes every
 //! board in the same call. The poller ([`crate::poll`]) writes each pane it owns through [`poll()`].
-//! `cockpit-tui state recount %N` writes a pane's sums after its review mark changes
-//! ([`recount()`]), and `cockpit-tui state sweep [SEQ]` writes every window's, session's and the
+//! `cockpit-tui state recount %N` writes a pane's sums after its review mark changes or
+//! someone opens it ([`recount()`]), and `cockpit-tui state sweep [SEQ]` writes every window's, session's and the
 //! fleet's ([`sweep()`]), each for scripts/agent-state's verb of the same name ([`main`]).
 //! `cockpit-tui state <verb> %N` is a request ([`request()`]), cockpit-event's through
 //! `agent-state request`. The hook's pane-state plugin writes TeammateIdle's wake through
@@ -460,20 +460,17 @@ pub fn write(pane: &str, st: State) {
 
 /// The recount of `pane`: the guarded call with a test that always reads 1 and as its body the
 /// mark ([`mark_clause`]) and the tail, so its window's, session's and the fleet's sums are written
-/// and every board woken, whatever the pane's state, and a pane that is gone is told (#810). It
-/// writes nothing of the pane's own.
+/// and every board woken, whatever the pane's state. The mark tells a hook of a pane that is
+/// gone (#810). It writes nothing of the pane's own.
 pub fn recount_call(pane: &str) -> Vec<String> {
     let mark = mark_clause(pane, Some(Mark { at: 0, held: None }));
     guard(pane, "1", &format!("{}{}", &mark[" ; ".len()..], tail(pane)))
 }
 
-/// [`recount_call`] sent, with why it failed: tmux refused it or did not answer, or its mark says
-/// the pane is gone ([`pane_gone`]).
+/// [`recount_call`] sent, with why it failed: tmux refused it or did not answer. A pane that is gone meanwhile is no
+/// failure: what closed it has every window's sums written ([`sweep`]).
 pub fn recount(pane: &str) -> Result<(), String> {
-    let said = summed(&recount_call(pane), false).map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))?;
-    if pane_gone(&mark_of(&said, 0, pane)) {
-        return Err(crate::data::no_pane(pane));
-    }
+    summed(&recount_call(pane), false).map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))?;
     Ok(())
 }
 
