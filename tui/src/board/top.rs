@@ -7,6 +7,7 @@ use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign
 use crate::behind::{Behind, Kind};
 use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::Changes;
+use crate::data::pull::{self, Place, Pull};
 use crate::data::subagents::{Sub, SubState};
 use crate::data::words::Command;
 use crate::data::{Pane, State, fleet, fmt_age};
@@ -462,12 +463,19 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
             ..inner
         },
     );
-    f.render_widget(first(p, now, usize::from(at.width), None, th), row(who, 1));
+    f.render_widget(first(p, ps, now, usize::from(at.width), None, th), row(who, 1));
 }
 
-/// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch,
-/// which is cut first.
-pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
+/// The open pull request of the branch agent `p` is on, as `#12`, by what the agents of `ps` in its folder know. Theirs is its
+/// own too: it is the branch's.
+pub(super) fn pull(p: &Pane, ps: &[Pane]) -> Option<String> {
+    let place = Place::new(&p.root, fleet::branch(&p.loc))?;
+    pull::of(&place, ps.iter().filter_map(|o| o.pr.as_ref())).map(Pull::name)
+}
+
+/// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch with
+/// its pull request. The branch is cut first, then the pull request goes.
+pub(super) fn first(p: &Pane, ps: &[Pane], now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let (sign, sign_c) = row_sign(th, p, now);
     let waits = if needs(p) {
@@ -483,7 +491,11 @@ pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme
     let branch = if left < super::BRANCH_MIN {
         String::new()
     } else {
-        g.trunc_middle(word.unwrap_or(fleet::branch(&p.loc)), left)
+        let name = word.unwrap_or(fleet::branch(&p.loc));
+        let least = name.width().min(super::BRANCH_MIN);
+        let pull = pull(p, ps).filter(|_| word.is_none()).map(|n| format!(" {n}")).unwrap_or_default();
+        let pull = if least + pull.width() > left { "" } else { &pull };
+        g.trunc_middle(name, left - pull.width()) + pull
     };
     let branch = match (account.as_str(), branch.as_str()) {
         ("", _) | (_, "") => account + &branch,
@@ -626,7 +638,8 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     out.push(Line::default());
     let branch = crate::pick::clean(fleet::branch(&p.loc));
     if !branch.is_empty() {
-        part(&mut out, head("Branch", meta), text(&branch, value));
+        let pull = pull(p, ps).map_or(String::new(), |n| format!(" {n}"));
+        part(&mut out, head("Branch", meta), text(&(branch + &pull), value));
     }
     part(&mut out, head("Session", meta), vec![Line::from(session(p, room, th))]);
     if !dir(p).is_empty() {

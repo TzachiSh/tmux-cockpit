@@ -258,6 +258,8 @@ it), `@cockpit_desc_branch` (a sum of the branch's name then, #3064) and `@cockp
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
 `@cockpit_titled` (the session, and its title inside Claude Code as cockpit left it last, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
+`@cockpit_pr` (the open pull request its status line named last, #3439: `pr` or `mr`, the number, the repo on github.com or `-`, or `none - -`,
+then a sum of the folder and one of the branch, and the second it first said so),
 `@cockpit_rl_from` (whether an answer came on the pane's login since its bill last changed, #3254, and the last one it showed),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),

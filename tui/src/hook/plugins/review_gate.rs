@@ -253,8 +253,8 @@ enum Drain {
     Guarded(String),
     /// tmux did not answer the take: why. tmux never ran it, which leaves the option and the buffer
     /// as they were, or ran it late, which leaves both named the drain's copy: either way the next
-    /// Stop takes the review (#2817). Or tmux cut each try of the take or the release, and the two
-    /// stay as they were (#3446).
+    /// Stop takes the review (#2817). Or tmux cut each try of the take, which leaves the two as they
+    /// were, or of the release, which leaves both named the drain's copy (#3446).
     Waits(String),
     /// tmux answered the take and not the release: why. The text is not handed over, as tmux may
     /// never run the release, which leaves the copy for the next Stop, or run it late, which
@@ -301,7 +301,8 @@ enum Drain {
 /// A take that fails in tmux's words says the source's buffer is gone, and the option may name the
 /// copy by then, so the drain sends [`unsets`] alone, and the review is lost. A take tmux did not
 /// answer waits for the next Stop, and so does a take or a release whose every try tmux cut
-/// ([`TmuxError::Cut`]), which leaves the option and its buffer as they were. A call that cannot reach tmux or finds no server is unreachable.
+/// ([`TmuxError::Cut`]): a cut take leaves the option and its buffer as they were, and a cut release
+/// leaves both named the copy. A call that cannot reach tmux or finds no server is unreachable.
 fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxError>) -> (Drain, u32) {
     if value.is_empty() {
         return (Drain::Nothing, 0);

@@ -96,7 +96,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 
 /// The one read of the pane's options: the pane's own id, the claude process a SessionStart
 /// named (#2290) and the account mod's mark (#2646), each \x1f in them a space so the fields
-/// stay apart. \x1f alone, not `data::clean_option!`'s whole class: this is one display-message
+/// stay apart, and 1 when the pane has a bill (#3238). \x1f alone, not `data::clean_option!`'s whole class: this is one display-message
 /// record, which `data::options_and_reads` cuts only at a newline followed by the next read's key,
 /// so a newline or a tab in a value stays in its field. Then the id saved before, the folder
 /// the hooks saw last, the folder, whether [`RESTARTED`] names the pane's process, its
@@ -106,7 +106,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_at}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_socket}}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{?#{@cockpit_bill}#{@cockpit_bill_file},1,}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_at}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_socket}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -121,6 +121,8 @@ pub struct Had {
     pub pid: String,
     /// #2646: `@cockpit_bill_mod`, the account mod's mark.
     pub mark: String,
+    /// The pane has a bill: the option, or its file.
+    pub billed: bool,
     pub cur: String,
     pub seen: String,
     pub was: String,
@@ -186,6 +188,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
     let (stored, rest) = rest.split_once('\u{1f}')?;
     let (pid, rest) = rest.split_once('\u{1f}')?;
     let (mark, rest) = rest.split_once('\u{1f}')?;
+    let (billed, rest) = rest.split_once('\u{1f}')?;
     let (cur, rest) = rest.split_once('\u{1f}')?;
     let (seen, was) = rest.split_once('\u{1f}')?;
     Some(Had {
@@ -195,6 +198,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         stored: stored.into(),
         pid: pid.into(),
         mark: mark.into(),
+        billed: billed == "1",
         cur: cur.into(),
         seen: seen.into(),
         was: was.into(),
@@ -375,7 +379,9 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   one that `fg` brought back in front of another, whose id is new to the pane (#2969): the
 ///   account mod's bill, its file, its mark and what it said ([`crate::data::BILL`]) dropped, as they were written for the
 ///   claude before, but for a loaded mark that names this claude (#2646): its mod may
-///   write that mark before this SessionStart runs, and it is that claude's own. A mark dropped at
+///   write that mark before this SessionStart runs, and it is that claude's own. A new session in a pane with no bill gets
+///   the mark of one with no answer yet ([`crate::data::unanswered`], #3238) in place of the last unset, so its first answer
+///   counts. A mark dropped at
 ///   a prompt is written again by this claude's mod at its next model request. Then
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
@@ -445,11 +451,16 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     }
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
         let own = claude.is_some() && crate::data::loaded_claude(&had.mark) == claude.as_deref();
+        // a bill, or the mark `held`, is the claude's before or this one's, which nobody can tell apart. A loaded mark
+        // with no bill is the login's, also one that a crashed claude left
+        let clean = !had.billed && had.mark != "held" && had.restarted.is_none();
+        let fresh = new.filter(|_| clean && seen.launch && !seen.resumed);
         for o in crate::data::BILL {
-            if own && o == crate::data::BILL_MOD {
-                continue;
+            match fresh {
+                _ if own && o == crate::data::BILL_MOD => {}
+                Some(sid) if o == crate::data::RL_FROM => c.push(set(o, crate::data::unanswered(sid))),
+                _ => c.push(unset(o)),
             }
-            c.push(unset(o));
         }
         c.push(match claude {
             Some(p) => set("@cockpit_claude_pid", p.clone()),
@@ -566,6 +577,7 @@ mod tests {
             stored: String::new(),
             pid: pid.into(),
             mark: String::new(),
+            billed: false,
             cur: ID.into(),
             seen: "/w".into(),
             was: "/w".into(),
@@ -617,6 +629,30 @@ mod tests {
             "the same claude"
         );
         assert!(calls("%1", &with(None), &h("4343:1"), true, &name).is_empty(), "no SessionStart");
+        // #3238: a new session in a pane with no bill starts with no answer, and its first one counts
+        let start = |had: Had, resumed| {
+            let seen = Seen {
+                launch: true,
+                resumed,
+                ..with(me.clone())
+            };
+            let all = argv(&calls("%1", &seen, &Had { cur: String::new(), ..had }, true, &name));
+            all.into_iter().find(|c| c.contains("@cockpit_rl_from")).unwrap()
+        };
+        let unset = "set-option -pu -t %1 @cockpit_rl_from";
+        assert_eq!(start(h(""), false), format!("set-option -p -t %1 @cockpit_rl_from {ID}_0_-_-_-_-"));
+        assert_eq!(start(h(""), true), unset, "resumed");
+        assert_eq!(start(Had { billed: true, ..h("") }, false), unset, "a bill");
+        let marked = |mark: &str| Had {
+            mark: mark.into(),
+            ..h("4343:1")
+        };
+        assert_eq!(
+            start(marked("loaded 4343:1"), false),
+            start(h(""), false),
+            "the mod of a crashed claude"
+        );
+        assert_eq!(start(marked("held"), false), unset, "the mod was held");
         // #2671: the restart mark goes at a SessionStart whatever process it names
         for named in [true, false] {
             let marked = Had {
