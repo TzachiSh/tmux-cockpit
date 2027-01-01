@@ -375,8 +375,12 @@ pub fn github_repo(url: &str) -> Option<String> {
         .iter()
         .find_map(|p| url.trim().strip_prefix(p))?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    let (owner, repo) = rest.split_once('/')?;
+    owner_repo(rest.strip_suffix(".git").unwrap_or(rest))
+}
+
+/// `text` when it is an `owner/repo` of github.com and nothing else.
+pub(crate) fn owner_repo(text: &str) -> Option<String> {
+    let (owner, repo) = text.split_once('/')?;
     let byte = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
     let part = |s: &str| !s.is_empty() && !s.starts_with(['.', '-']) && s.bytes().all(byte);
     (part(owner) && part(repo)).then(|| format!("{owner}/{repo}"))

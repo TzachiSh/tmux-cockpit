@@ -2899,10 +2899,16 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     // and where it stands there whole it is said once
     let about = Some(p.label()).filter(|a| label != *a && !label.starts_with(&format!("{a} {} ", g.dot)));
     let about = about.unwrap_or_default();
+    // a number that agents share tells none of them apart
+    let pull = top::pull(p, look.ps).filter(|_| sessions && !top::shares(p, look.ps));
+    let pull = pull.map(|n| n + " ").filter(|n| n.width() + TEXT_MIN <= left).unwrap_or_default();
+    let left = left - pull.width();
+    let task_w = TASK_W - pull.width();
+    spans.push(Span::styled(pull, Style::new().fg(th.meta)));
     match top::commit(p, look.ps, look.now).filter(|_| commits) {
         Some((_, subject)) => {
-            spans.push(col(about, TASK_W, text_c));
-            spans.push(col(&subject, left.saturating_sub(TASK_W), th.meta));
+            spans.push(col(about, task_w, text_c));
+            spans.push(col(&subject, left.saturating_sub(task_w), th.meta));
         }
         None => spans.push(col(about, left, text_c)),
     }

@@ -281,6 +281,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | board | `the_live_screen_leaves_the_list_and_gives_its_rows_back` | tui/tests/board.rs |
 | board | `the_list_never_moves_by_itself` | tui/tests/board.rs |
+| board shows the branch's pull request | `a_branch_has_the_open_pull_request_that_the_newest_status_line_names` | tui/src/data/pull.rs |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
 | messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |
 | messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once` | tests/run.sh |

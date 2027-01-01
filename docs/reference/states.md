@@ -298,6 +298,12 @@ verb's one tmux call, with a context figure or without one: a run whose name the
 that one call, and a new name or a name gone adds one more, its set or its unset. A payload with
 no context figure yet, as early in a session, still writes the name.
 
+The payload's `pr` goes to `@cockpit_pr` in the same way: read with the name, and written in a call of its own only when it changed
+(#3439). The page says that the field is "Absent when not in a git repository, until a pull request or merge request is found, or
+once it merges or closes". So no `pr` means two things, and the pane writes `none` only for a folder and branch it named one for
+before. After a switch of the branch a line can still have the one of the branch before. So a number that the pane holds for
+one branch is not taken for another. `tui/src/data/pull.rs` has the rules, and [board.md](../board.md) says what the board shows.
+
 The name is one the user gave with `--name` or `/rename`, the pane's name, which cockpit gives the session
 (#3151, "A session has its pane's name" below), or a title Claude Code generates from the first prompt
 (https://code.claude.com/docs/en/sessions, "Name your sessions"). Claude Code generates none for a session that

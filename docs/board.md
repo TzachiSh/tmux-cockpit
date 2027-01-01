@@ -108,6 +108,14 @@ names it before the branch: `main`, or `account 2` for the folder `~/.claude-2`.
 the part over the list names it. Where nobody can tell, it says `account ?`, never another name, and `i` says why. It also shows the
 account's email. [accounts.md](accounts.md) says what cockpit goes by.
 
+**The branch's pull request.** Behind the branch stands its open pull request, as `pay #12`, or `pay !12` for a merge request of
+GitLab. Claude Code names it in its status line, so this needs [cockpit's status line](install.md), and cockpit asks nobody and
+tells no agent. Each pane keeps what its own line said last, and the newest one in a folder and on its branch counts for all agents
+there. That a branch has none counts only from a pane that named one before, as a Claude that just started has not looked yet. So
+when only an idle agent named it, a merged one stays until that agent's status line is drawn again. In a narrow window the branch is cut to
+6 columns, and then the number goes, and `i` has both. In a window of 120 columns or more the number stands in the
+list too, before the description, for an agent that shares neither its folder nor its branch.
+
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
 `Page` for a web page, `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question and for a permission whose tool the hooks could not name, and `Failed` after
