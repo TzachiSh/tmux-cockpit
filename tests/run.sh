@@ -6810,6 +6810,12 @@ HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
     "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
 until_file "$alsd/out.up" up
 until_cap "$ALS" t:1 '*Enter to skip:*'
+# a token pasted at the offer by mistake goes too
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+until_cap "$ALS" t:1 "*$alstv*"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*once more.*Enter to skip:*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in *"$alstv"*) alsoff=kept ;; *) alsoff=gone ;; esac
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
 until_cap "$ALS" t:1 "*$alstv*"
 alsts=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
@@ -6826,7 +6832,7 @@ case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
     *) alstc="$alstc|gone" ;;
 esac
 is "after the setup-token step the window's screen and history hold neither the token nor its screen (#1817)" \
-    "seen|gone" "$alstc"
+    "gone|seen|gone" "$alsoff|$alstc"
 case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null) in
     *"removed 1 tmux buffers that held the token"*) alstc=said ;;
     *) alstc=unsaid ;;
@@ -6835,7 +6841,7 @@ is "a tmux buffer that is exactly the kept token goes and is counted, one that h
     "said|zzpart" \
     "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
 end_block "$alsd" -L "$ALS"
-unset alsd alsh alsp alstv alsts alstc
+unset alsd alsh alsp alstv alsts alstc alsoff
 fi
 
 echo "== a partial clone's lazy fetch cannot run the repo's planted remote config through git.sh's git (#217) =="
