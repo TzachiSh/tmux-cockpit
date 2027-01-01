@@ -800,8 +800,9 @@ pub enum Named {
 }
 
 impl Named {
-    /// The start note's words. They ask for no command, as a start does not say whether Claude Code would
-    /// stop and ask the user for it (#3404). The user's name is data: it goes in with no backtick and no quote. `desc` is the pane's description, by
+    /// The start note's words on the pane's name. They ask for no command, as a start does not say whether
+    /// Claude Code would stop and ask the user for it (#3404). The note's words on the mail still name one.
+    /// The user's name is data: it goes in with no backtick and no quote. `desc` is the pane's description, by
     /// [`described`], and `beside` what [`beside_words`] says. None while the claude gave no name: the
     /// pane has cockpit's, from the session's title, and no claude is asked for one (#3230).
     pub(crate) fn words(&self, desc: Option<&str>, beside: &str) -> Option<String> {

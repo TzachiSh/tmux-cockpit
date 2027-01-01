@@ -874,8 +874,8 @@ const SENDERS_MAX: usize = 3;
 /// pane's name ([`Named::words`](crate::name::Named::words), #3064). A note with
 /// none of these is not made. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
 /// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
-/// refusal of the mail's, the second part is the refusal, and the note says the process sentences
-/// alone, when it has them, as they need no mail.
+/// refusal of the mail's, the second part is the refusal, and the note says the process sentences,
+/// when it has them, and the pane's name, as they need no mail.
 pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Option<Value>, Result<(), String>) {
     let launcher = launcher.ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string());
     let mail = match &launcher {

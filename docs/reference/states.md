@@ -1311,8 +1311,9 @@ In some permission modes the command asks you first. An allow rule ends the ques
 
 The start note says the name an agent or the user set, at a start, a resume, a `/clear`, a fork and after a
 compaction, and the description, but not one of cockpit's, which can hold a branch's name. It also says when
-another pane of the project has the same name (#3110). It asks for no command, as the input of `SessionStart` has no
-`permission_mode` in the hooks page's example (#3404). A `claude -p` and a claude another agent started get
+another pane of the project has the same name (#3110). These words on the name ask for no command, as the input of
+`SessionStart` has no `permission_mode` in the hooks page's example (#3404). After a resume or a `/clear` the note can still
+name `cockpit-msg list` for unread mail (#2672). A `claude -p` and a claude another agent started get
 no such words and no name, and the command refuses them. A subagent runs its commands in the same claude with
 the same environment, so the command cannot tell it apart.
 
@@ -1743,7 +1744,7 @@ publishes it or its label is unread. The dispatcher makes the note once the writ
 `/clear`'s note counts through the link the same call made, while the pane publishes the new id.
 `<launcher>` is `COCKPIT_MSG`, the `cockpit-msg` beside `agent-state`, which agent-state exports. With it
 unset, or when the list behind the note is refused, the session verb fails with why. The note then
-holds the process sentences alone, when it has them, and is not printed otherwise.
+holds the process sentences, when it has them, and the words on the pane's name, and is not printed with neither.
 A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` with its usage and
 exit 2, until a release that carries list moves `TUI_MIN` (#2670).
 

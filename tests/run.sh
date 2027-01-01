@@ -6381,7 +6381,7 @@ ow_fill="$(ow_note 4)|$(ow_note 5)|$(ow_note 6)"
 HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TMUX="$TMUX_REAL -L $OWN" "$COCKPIT_TUI_BIN" layout save >/dev/null 2>&1
 ow_fill="$ow_fill|$(cat "$OWD"/state/tmux-cockpit/layouts/*.json | grep -o '"role":"[A-Za-z]*"\|"desc":"[A-Za-z][^"]*"' | LC_ALL=C sort | tr '\n' ' ')"
 ow_say 5 Builder2 w >/dev/null
-is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and no start note asks for a command" \
+is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a start note's words on the name ask for no command" \
    "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" " "$ow_fill"
 # #3151: 7 has a name from cockpit. What a prompt or a start gives Claude Code as the session's title, - for nothing
 ow_t() { ow_say "$1" "title${ow_v:-$1}" "${2:-UserPromptSubmit} ,\"prompt\":\"x\"${3:-}"; }

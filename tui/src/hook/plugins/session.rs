@@ -6,7 +6,7 @@
 //! new session's inbox to the old one's (#2676). A SessionStart plans the start
 //! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
 //! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064) or once the description is 30
-//! minutes old (#3281). A Stop plans cockpit's own
+//! minutes old (#3281), and only where Claude Code runs the command without asking the user (#3404). A Stop plans cockpit's own
 //! name and description for what the claude and the user did not give (#3112, #3230)
 //! ([`crate::name::Fill`]). It names one
 //! pane read,
