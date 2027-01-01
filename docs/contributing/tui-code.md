@@ -275,19 +275,21 @@ that is at its line or ahead in the warning colour, one that is used up in `@thm
 The toolbar under Claude Code's text box and the accounts picker say when a window runs out at that speed, from the same `runs_out` (#3238). Only the board's fetch sets
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 
-**`account`:** the name of the account, a config folder, whose dir the pane's
-claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' `Field::Cfg`), or `~/.claude` when they
+**`account`:** the name of the account that pays for the pane's claude, and in `account_more` its email, or why nobody can
+tell it (`named_account`). The account is a config folder, whose dir the claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' `Field::Cfg`), or `~/.claude` when they
 recorded none, and both sides are resolved, symlinks followed, before they are compared. `?` when
 the hooks marked the pane `@cockpit_cfg_unseen` (`Field::CfgUnseen`): they could not record its dir,
-as Claude Code's env scrub hid it or it holds a control character, so the default is not assumed.
-`None` with fewer than two accounts or none with that dir, and for a pane with no `@panestate`
+as Claude Code's env scrub hid it or it holds a control character, so the default is not assumed. The mark `key` says that
+the claude has a key or token of its own (`accounts::own_login`): its dir is recorded and is not the account that pays.
+`?` also for a dir that is no account, and for a pane with no `@panestate`
 unless it runs Claude Code and holds a session id in `@cockpit_session` (`Field::Sess`):
 `agent-state` unsets `@panestate` for `off`, `interrupted` and `input-ended` while the claude runs
-on, and a pane whose claude ended keeps the id while it runs another agent. Only the fetch sets
-it. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
+on, and a pane whose claude ended keeps the id while it runs another agent. `None` with fewer than two accounts, and for
+an ended claude with no known account. Only the fetch sets
+it. The list, its top part and `i` draw it by `accounts::shown`, as the toolbar and the accounts window do. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
 do not carry it. A pane billed to another account through the account mod (#1817), its
 `@cockpit_bill` (`Field::Bill`), names the bill. A bill that names no listed account gives the
-pane no account. The switch and auto mode read a pane's account by the same rule. The status line
+pane a `?`. The switch and auto mode read a pane's account by the same rule. The status line
 files no reading for a pane whose `@cockpit_bill` is set, so such a pane makes no closing edge.
 
 **`poll_err`:** why the agent view cannot poll, `@cockpit_poll_err` (FIELDS' `Field::PollErr`,

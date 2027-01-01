@@ -79,8 +79,10 @@ pub(crate) use review::queued;
 /// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254), and 20 until the state verbs wrote `behind`, `@cockpit_turn` and
 /// `@cockpit_behind`, and no count of held tasks (#3238). It was 21 until `session` kept `@cockpit_desc_at` and asked
 /// after a description 30 minutes old too (#3281). It was 22 until `session`'s words on the pane's name asked for no
-/// command, and its prompt asked only where Claude Code runs the command without a question (#3404).
-pub const ABI: u32 = 24;
+/// command, and its prompt asked only where Claude Code runs the command without a question (#3404). It was 23
+/// until `session` kept where its claude takes messages (#3406), and 24 until the state verbs marked a claude with a key or
+/// token of its own (#3408).
+pub const ABI: u32 = 25;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

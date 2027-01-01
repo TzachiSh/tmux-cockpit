@@ -55,7 +55,8 @@ first quote, cleaned and capped as an ask's text is, and an empty one unsets the
 agent view's mark unset, `@cockpit_fg` set when unset (after the job marks' unsets, and only
 once they read empty) and refreshed with each state change under the same test, the config dir
 from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with `@cockpit_cfg_any`, the scrub's note in
-`@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
+`@cockpit_poll_err`, and `@cockpit_cfg_unseen`, which is also `key` while the claude has a key or token of its own
+([accounts.md](../accounts.md), #3408). For a
 dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset and
 `@cockpit_poll_err` says `a config dir with a control character is not used: its pane is polled
 on the default dir`. A SessionEnd's own part unsets `@cockpit_fg` instead.
@@ -1029,7 +1030,7 @@ holds nothing else, so it replaces no other message.
 Since that option is global, a later hook in any pane that sees the scrub off, or sees a dir,
 takes the message back. It takes back only that message (#1429). A hook that sees the scrub on
 and no dir also marks its pane, `@cockpit_cfg_unseen 1`, in the same call, and a hook in that
-pane that sees the scrub off or a dir takes the mark back: the board then shows `?` for the
+pane that sees the scrub off or a dir takes the mark back: the board then says `account ?` for the
 pane's account, since its dir is not known to be the default (#1601). Claude Code also turns
 the scrub on under GitHub Actions unless it is `0`, `false`, `no` or `off`, and the hook
 says nothing there. To keep a custom dir, set

@@ -3851,6 +3851,7 @@ $([ -e "$KA/act" ] && echo yes || echo no)"
 KBO="cockpit-kbo-$$"; SOCKS="$SOCKS $KBO"; mkdir "$KBD/p=q 'r'"
 ln -s "$COCKPIT_TUI_BIN" "$KBD/p=q 'r'/cockpit-tui"
 "$TMUX_REAL" -L "$KB" set -g @cockpit_tui_cmd "$(tq "$KBD/p=q 'r'/cockpit-tui")"
+"$TMUX_REAL" -L "$KB" set-environment -g TMUX_COCKPIT_DIR "$DIR"   # where the menu finds scripts/popup-ask
 KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec sleep 3600')
 attach_client "$KBO" 100 30 "$KB" two
 "$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
@@ -4867,7 +4868,7 @@ $aswp changed meanwhile, so nothing was done. Look, then try again" \
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
 # SessionEnd ran. 0:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first|$aswp wasn't restarted, cockpit doesn't know it yet. Send it a prompt first" \
+    "kept|rc=1|cockpit-tui: accounts: the board names no account for $aswp, so the switch cannot tell which one it leaves|account not changed, the account of $aswp isn't known. Send it a prompt first" \
     "$(asw_hand '0 0:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
