@@ -43,7 +43,7 @@ put_on() {
         say "the branch $2 here lacks commits that GitHub has"
         if git -C "$1" merge-base --is-ancestor "refs/heads/$2" "$from"; then
             printf -v at %q "$2:$2"
-            say "it has none of its own, so this brings it up to date: git fetch --no-write-fetch-head origin $at"
+            say "it has none of its own, so if no folder has it open, this brings it up to date: git fetch --no-write-fetch-head origin $at"
         else
             say "it has commits of its own too, so the branch's owner has to merge the two"
         fi
