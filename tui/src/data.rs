@@ -1406,8 +1406,8 @@ pub struct Pane {
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
-    /// Whether it said that in its newest turn
-    pub said_now: bool,
+    /// What it said last in its newest turn: empty when nothing, `None` when its transcript can't tell
+    pub said_now: Option<String>,
     pub asked: String,
     pub loc: String,
     pub pm: String,
@@ -2144,8 +2144,8 @@ struct Facts {
     text: String,
     /// all of the text that `text` is the first line of
     said: String,
-    /// whether the newest turn said it
-    said_now: bool,
+    /// what the newest turn said last, however long ago: empty when nothing, `None` when that isn't known
+    said_now: Option<String>,
     user: String,
     /// the newest assistant row; `newest` is the newest row of any type
     at: Option<SystemTime>,

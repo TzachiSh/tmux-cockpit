@@ -165,14 +165,18 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
 }
 
 /// What the frame says of `p` where the last action has no words: in grey, what it said last in this turn, else why there is
-/// nothing.
+/// nothing. Empty when nobody can tell.
 fn unsaid(p: &Pane) -> &str {
     // a claude that was just started has no state yet either
     let claude = claude_cmd(&p.cmd) || !p.claude.is_empty();
     match () {
         _ if p.other || p.state == State::Unknown && !claude => "Cockpit can't see what it does.",
-        _ if p.said_now => &p.said_all,
-        _ => "It has said nothing yet.",
+        _ => match &p.said_now {
+            Some(said) if !said.is_empty() => said,
+            // one that never got a prompt may have no transcript
+            None if p.state == State::Running || p.turn.is_some() || !p.asked.is_empty() => "",
+            _ => "It has said nothing yet.",
+        },
     }
 }
 

@@ -242,6 +242,14 @@ impl Fold {
         }
     }
 
+    /// What the agent said last in its newest turn, which no window hides: empty when it said nothing, `None` when the rows
+    /// folded here hold neither its words nor the turn's start.
+    fn said_now(&self) -> Option<String> {
+        // a turn with no start here began before the text too
+        let text = self.text.as_ref().filter(|(at, _)| Some(*at) > self.turn);
+        text.map(|(_, (_, all))| all.shown().clone()).or(self.turn.map(|_| String::new()))
+    }
+
     /// The facts of the rows that start at or after `ws`.
     pub(super) fn view(&self, ws: u64) -> Facts {
         let open: Vec<&Open> = self.open.iter().filter(|o| o.off >= ws).collect();
@@ -265,8 +273,7 @@ impl Fold {
             open: open.iter().map(|o| o.call.shown().clone()).collect(),
             text,
             said,
-            // a turn that began before the rows read here began before the text too
-            said_now: self.text.as_ref().is_some_and(|(at, _)| Some(*at) > self.turn),
+            said_now: self.said_now(),
             failed: since(&self.failed, ws).map(|t| t.shown().clone()).unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),
@@ -439,7 +446,9 @@ impl Track {
 }
 
 /// What `parse(tail(f, len, first))` says, widened to `max` when that window holds
-/// no assistant row, from the bytes appended since the last call (#492). The fold
+/// no assistant row, from the bytes appended since the last call (#492). The fold is
+/// widened to `max` too when it can't tell what the newest turn said, which takes one
+/// more read for each file, and the window stays. The fold
 /// starts over when another file stands at the path, the file shrank, it was
 /// rewritten at the same length, or the window reaches back past the fold.
 pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max: u64) -> Facts {
@@ -462,13 +471,14 @@ pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max:
         }
     };
     let mut fa = t.view(ws(first), &partial);
-    if fa.call.is_none() && fa.text.is_empty() && len > first && first < max {
+    let wide = fa.call.is_none() && fa.text.is_empty() && len > first && first < max;
+    if wide || fa.said_now.is_none() {
         if t.base > ws(max) {
             t = fresh(max);
             let Some(p) = t.advance(f) else { return Facts::default() };
             partial = p;
         }
-        fa = t.view(ws(max), &partial);
+        fa = t.view(ws(if wide { max } else { first }), &partial);
     }
     // No window starts before `len - max`: an ask older than that is never seen again.
     t.fold.open.retain(|o| o.off >= ws(max));
