@@ -28,6 +28,8 @@ pub struct Given {
     pub(super) own: Vec<String>,
     /// what Enter took
     pub(super) chosen: Vec<Option<Reply>>,
+    /// the transcript, which says what the agent has
+    at: Option<PathBuf>,
 }
 
 /// How the send went.
@@ -43,7 +45,7 @@ pub(super) enum Went {
 }
 
 impl Given {
-    pub(super) fn of(ask: &Ask, who: &str) -> Self {
+    pub(super) fn of(ask: &Ask, who: &str, at: Option<&Path>) -> Self {
         let n = ask.questions.len();
         Self {
             use_id: ask.use_id.clone(),
@@ -51,13 +53,36 @@ impl Given {
             picked: vec![vec![]; n],
             own: vec![String::new(); n],
             chosen: vec![None; n],
+            at: at.map(Path::to_path_buf),
         }
+    }
+
+    /// Takes out the own words that the agent has in its answer `took`. What was typed behind them since stays.
+    fn taken(&mut self, took: Option<&Map<String, Value>>) {
+        for (own, chosen) in self.own.iter_mut().zip(&self.chosen) {
+            let Some(c) = chosen.as_ref().map(|c| c.own.as_str()).filter(|c| !c.is_empty()) else {
+                continue;
+            };
+            let has = |v: &str| v.strip_suffix(c).is_some_and(|picks| picks.is_empty() || picks.ends_with(", "));
+            if took.is_some_and(|t| t.values().any(|v| v.as_str().is_some_and(has)))
+                && let Some(rest) = own.trim_start().strip_prefix(c)
+            {
+                *own = rest.trim_start().to_string();
+            }
+        }
+    }
+
+    /// [`Given::taken`] for a question that is not on screen any more, by its transcript.
+    fn left(mut self) -> Self {
+        let took = self.at.as_deref().and_then(|f| crate::data::transcript::answers(f, &self.use_id));
+        self.taken(took.as_ref());
+        self
     }
 
     /// What `file` holds for another question than `ask`.
     fn other(file: &Path, ask: &Ask) -> Option<Given> {
         let given: Given = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-        (given.use_id != ask.use_id).then_some(given)
+        (given.use_id != ask.use_id).then(|| given.left())
     }
 
     fn words(&self) -> String {
@@ -113,10 +138,15 @@ impl Popup {
         self.open == Open::Yes && self.ended.is_none()
     }
 
-    /// Whether own words can be typed: an answer begun goes on as text also once nobody takes it, as a person who types does
-    /// not see that at once.
+    /// Whether own words can be typed: an answer begun goes on as text also once nobody takes it, and so does what comes
+    /// after a send or the end, as a person who types does not see those at once.
     pub(super) fn writes(&self) -> bool {
-        self.takes() || !self.given.own[self.step].is_empty()
+        self.takes() || self.past() || !self.given.own[self.step].is_empty()
+    }
+
+    /// Whether the answer is on its way, or the question ended. Every letter is text then.
+    fn past(&self) -> bool {
+        self.sending() || self.ended.is_some()
     }
 
     /// Whether the row for own words has the cursor.
@@ -143,9 +173,9 @@ impl Popup {
     }
 
     /// The board read the agent again, and it asks `now`; `there`: it is in the list. None while this question stays: it is
-    /// the same, or it ended with a person at it who had not sent, and who leaves it with a key ([`Popup::leave`]). Until
-    /// then it has the keys, or the rest of a word would be keys of the board. Else what to say of its end, which is empty
-    /// where nobody was at it.
+    /// the same, or it ended with a person at it who typed, or had not sent, and who leaves it with a key
+    /// ([`Popup::leave`]). Until then it has the keys, or the rest of a word would be keys of the board. Else what to say of
+    /// its end, which is empty where nobody was at it.
     pub fn over(&mut self, now: Option<&Ask>, there: bool) -> Option<String> {
         if self.ended.is_some() {
             return None;
@@ -174,13 +204,11 @@ impl Popup {
         if let (Some(_), Some(at), Some(store)) = (&self.sent, &self.at, LocalStore::at_default_root()) {
             answer::clear(&store, at, &self.ask.use_id);
         }
-        if ours {
-            for (own, chosen) in self.given.own.iter_mut().zip(&self.given.chosen) {
-                if chosen.as_ref().is_some_and(|c| !c.own.is_empty()) {
-                    own.clear();
-                }
-            }
-        }
+        // typed: an Enter in the middle of it may have been meant for a new line
+        let typed = self.given.own.iter().any(|o| !o.is_empty());
+        let (long, s) = (self.given.own[self.step].len(), self.step);
+        self.given.taken(took.as_ref());
+        self.caret = self.caret.saturating_sub(long - self.given.own[s].len());
         let words = self.given.words();
         if !self.on && self.sent.is_none() && words.is_empty() {
             return Some(String::new());
@@ -194,13 +222,9 @@ impl Popup {
             _ if now.is_some() => format!("{who} has moved on to another question"),
             _ => format!("{who} has moved on: the question is no longer open"),
         };
-        // one who pressed Enter to send types no more
-        if self.on && !self.sending() {
-            let stay = if words.is_empty() {
-                ""
-            } else {
-                ". Your words stay here until you go back"
-            };
+        // an answer by number alone closes by itself
+        if self.on && (typed || !self.sending()) {
+            let stay = if words.is_empty() { "" } else { ". Your words stay" };
             (self.ended, self.went, self.risks) = (Some(says + stay), Went::None, None);
             return None;
         }
@@ -243,7 +267,7 @@ impl Popup {
 
     /// The agent's name and the words of a file whose pane is closed.
     pub fn kept(text: &str) -> Option<(String, String)> {
-        let given: Given = serde_json::from_str(text).ok()?;
+        let given = serde_json::from_str::<Given>(text).ok()?.left();
         Some((given.who.clone(), given.words()))
     }
 
@@ -251,6 +275,10 @@ impl Popup {
         let change = |p: &mut Self| {
             let s = p.step;
             let left = f(&mut p.given.own[s], &mut p.caret);
+            // what went out stays known until the agent has it
+            if p.sending() {
+                return;
+            }
             p.given.chosen[s] = None;
             p.went = match left {
                 0 => Went::None,
@@ -263,7 +291,7 @@ impl Popup {
 
     /// The cursor goes to row `i` of the question, the one for own words being the last.
     pub(super) fn point(&mut self, i: usize) {
-        if std::mem::replace(&mut self.cur[self.step], i) != i {
+        if std::mem::replace(&mut self.cur[self.step], i) != i && !self.sending() {
             self.given.chosen[self.step] = None;
             self.went = Went::None;
         }
@@ -290,7 +318,7 @@ impl Popup {
 
     /// `s` pasted while the question is open: it goes to the own words.
     pub fn paste(&mut self, s: &str) {
-        if !self.writes() || self.sending() {
+        if !self.writes() {
             return;
         }
         if !self.on_own() {
@@ -312,10 +340,13 @@ impl Popup {
     /// A key that gives an answer, with `w` columns for own words. None for one that is not for that.
     pub(super) fn give(&mut self, k: KeyEvent, w: usize) -> Option<Step> {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        if self.sending() {
-            return (!matches!(k.code, KeyCode::Esc | KeyCode::F(_))).then_some(Step::Stay);
-        }
-        if !self.takes() && (!self.on_own() || k.code == KeyCode::Enter && k.modifiers.is_empty()) {
+        if self.past() {
+            match k.code {
+                KeyCode::Enter if k.modifiers.is_empty() => return self.sending().then_some(Step::Stay),
+                KeyCode::Char(_) if !ctrl && !self.on_own() => self.point_own(),
+                _ => {}
+            }
+        } else if !self.takes() && (!self.on_own() || k.code == KeyCode::Enter && k.modifiers.is_empty()) {
             return None;
         }
         let options = self.ask.questions[self.step].options.len();
@@ -330,6 +361,7 @@ impl Popup {
                 }
                 self.caret = to;
             }
+            _ if self.past() && !self.on_own() => return None,
             _ if self.on_own() => {
                 self.change(|text, cur| edit(text, cur, k, ctrl, true));
                 return Some(Step::Chose);
@@ -451,12 +483,12 @@ impl Shared for Popup {
     }
 
     fn line(&self) -> Option<String> {
-        let none = self.given == Given::of(&self.ask, &self.who);
+        let none = self.given == Given::of(&self.ask, &self.who, self.at.as_deref());
         if none { None } else { serde_json::to_string(&self.given).ok() }
     }
 
     fn take(&mut self, now: Option<&str>) -> bool {
-        let none = Given::of(&self.ask, &self.who);
+        let none = Given::of(&self.ask, &self.who, self.at.as_deref());
         let given = match now.map(serde_json::from_str::<Given>) {
             None | Some(Err(_)) => none,
             Some(Ok(g)) => g,

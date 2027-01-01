@@ -404,7 +404,8 @@ pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, drawn: &mut D
 
 /// Draws the box for the answer to agent `p` in `at`, and says where its lines stand.
 fn answer_box(f: &mut Frame, at: Rect, p: Option<&Pane>, lines: Vec<Line<'static>>, th: &Theme) -> Rect {
-    let color = Style::new().fg(th.needs);
+    // a question that ended waits for nobody
+    let color = Style::new().fg(if p.is_some_and(needs) { th.needs } else { th.accent });
     let title = format!(" Answer {} ", p.map(asker).unwrap_or_default());
     let title = th.g.trunc(&title, usize::from(at.width.saturating_sub(4)));
     let block = Block::bordered()

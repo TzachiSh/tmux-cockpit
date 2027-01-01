@@ -156,5 +156,61 @@ fn a_question_that_ends_under_the_typing_keeps_the_keys_until_enter_or_esc() {
     assert!(drawn.contains("explicitlyq?ijk y"), "a letter is gone: {drawn}");
     assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Close);
     assert_eq!(window.key(&th, KeyCode::Esc.into(), area, None), Step::Close);
+
+    // an Enter that was meant for a new line sends, and the person types on, over the send and the end
+    let input = json!({"questions": [{"question": "And then?", "header": "Two", "options": [{"label": "A", "description": ""}, {"label": "B", "description": ""}]}]});
+    row(
+        "assistant",
+        json!({"type": "tool_use", "id": "toolu_two", "name": "AskUserQuestion", "input": input}),
+    );
+    let wait = Wait {
+        store: root.clone(),
+        pane: "%none".into(),
+        session: "11111111222243338444555555555555".into(),
+        transcript: file.clone(),
+        ask: model::parse("", &input).unwrap(),
+        input: input.clone(),
+    };
+    let hook = std::thread::spawn(move || wait.run());
+    let end = Instant::now() + Duration::from_secs(10);
+    while open(&store, &file, "toolu_two") != Open::Yes {
+        assert!(Instant::now() < end, "the hook never named its ask");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let asks = model::parse("toolu_two", &input).unwrap();
+    let mut window = Popup::open(asks, "%none", "Lead", Some(file.clone()), None);
+    window.on = true;
+    let types = |window: &mut Popup, word: &str| {
+        for c in word.chars() {
+            let step = window.key(&th, KeyCode::Char(c).into(), area, None);
+            assert!(matches!(step, Step::Chose | Step::Stay), "{c}: {step:?}");
+        }
+    };
+    types(&mut window, "first");
+    assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Next);
+    types(&mut window, "expl");
+    let said = hook.join().unwrap().unwrap().expect("the answer went out");
+    assert_eq!(
+        said["hookSpecificOutput"]["decision"]["updatedInput"]["answers"],
+        json!({"And then?": "first"})
+    );
+    let mut f = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+    let result = json!({"type": "tool_result", "tool_use_id": "toolu_two"});
+    writeln!(
+        f,
+        "{}",
+        json!({"type": "user", "message": {"content": [result]}, "toolUseResult": {"answers": {"And then?": "first"}}})
+    )
+    .unwrap();
+    assert_eq!(window.over(None, true), None, "it closed under the typing");
+    types(&mut window, "icitly");
+    let mut drawn = ratatui::Terminal::new(ratatui::backend::TestBackend::new(97, 48)).unwrap();
+    drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();
+    let drawn = drawn.backend().to_string();
+    assert!(
+        drawn.contains("explicitly") && !drawn.contains("first") && drawn.contains("Lead has your answer"),
+        "{drawn}"
+    );
+    assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Close);
     std::fs::remove_dir_all(&d).unwrap();
 }

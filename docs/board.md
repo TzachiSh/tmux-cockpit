@@ -858,7 +858,9 @@ the change says `Another board changed your answer`, and its cursor goes to what
 ahead of your `Enter`, nothing is sent until one more. Of two answers sent at once the first counts.
 
 An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
-send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. What you type is in
+send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. An answer in your own words stays
+open then until `Enter` or `esc`. What you type behind it stays in the field, and goes to tmux's paste list when you leave.
+An answer by number alone closes by itself. What you type is in
 `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of
 it. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
 ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
@@ -890,7 +892,7 @@ well formed, an action tag included, stays in the text.
 | `Enter` | give the answer you are on. With several questions the next one without an answer follows, and the last one sends them all |
 | `1` to `9` | go to that answer, or pick it where you can choose several |
 | `space` | pick the answer you are on, where you can choose several |
-| any letter | your own answer, in the last row. There a number is text too, and `^J` or `Shift+Enter` is a new line |
+| any letter | your own answer, in the last row. There a number is text too, and `^J` is a new line |
 | `↑` `↓` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
 | `⇥` `⇧⇥` | the next / previous question |
 | `F2` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |

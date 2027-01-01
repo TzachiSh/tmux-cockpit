@@ -315,8 +315,9 @@ its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
 version no longer ships. SessionEnd's `agent-state sub-end` has a `timeout` of 15 s, which
 raises Claude Code's SessionEnd budget from 1.5 s, so a slow tmux does not cancel the hook
-before it ends the pane's session (#2711). The run puts it on a `sub-end` line that has no
-timeout or a shorter one, and `install.sh --check` and the load's hooks hint name such a line
+before it ends the pane's session (#2711). PermissionRequest's `agent-state needs-input` has one of 3600 s, as it waits
+that long for your answer on the board (#1507). The run puts the timeout on such a line that has
+none or a shorter one, and `install.sh --check` and the load's hooks hint name such a line
 (`SessionEnd agent-state sub-end with no timeout`, or `with a timeout under 15 s`). The run
 replaces such a line whole with the example's, so a field you added to it is not kept. A longer
 timeout of yours stays. It also sets cockpit's `statusLine`, which writes the

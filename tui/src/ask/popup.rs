@@ -56,9 +56,9 @@ pub struct Popup {
     pub step: usize,
     /// the cursor in each question
     pub cur: Vec<usize>,
-    /// the first line of the question's risks while `i` shows them
+    /// the first line of the question's risks while `F2` shows them
     pub risks: Option<usize>,
-    /// the `?` help's scroll offset while it is open
+    /// the help's scroll offset, of `F1`, while it is open
     pub help: Option<usize>,
     /// each question's first line on screen; 0 at open
     pub top: Vec<usize>,
@@ -220,7 +220,7 @@ impl Popup {
     pub fn open(ask: Ask, pane: &str, who: &str, at: Option<PathBuf>, file: Option<PathBuf>) -> Self {
         let n = ask.questions.len();
         let mut p = Self {
-            given: Given::of(&ask, &clean(who)),
+            given: Given::of(&ask, &clean(who), at.as_deref()),
             ask,
             pane: pane.into(),
             who: clean(who),
@@ -535,13 +535,14 @@ impl Popup {
         let mut rows = match lit {
             true => {
                 let (mut all, at) = typed(&th.g, own, self.caret, w, text, cursor_style(th));
-                if own.is_empty() {
+                if own.is_empty() && self.ended.is_none() {
                     all[0].push_span(Span::styled(" Type your own answer", dim));
                 }
                 let most = most.unwrap_or(all.len());
                 let from = (at + 1).saturating_sub(most);
                 all.into_iter().skip(from).take(most).collect()
             }
+            false if own.trim().is_empty() && self.ended.is_some() => vec![Line::default()],
             false if own.trim().is_empty() => many("Or type your own answer", w, "", dim),
             false if most.is_some() => vec![Line::styled(th.g.trunc(own.trim().lines().next().unwrap_or(""), w), text)],
             false => many(own, w, "", text),
