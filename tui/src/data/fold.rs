@@ -39,6 +39,8 @@ enum Over {
 pub(super) struct Fold {
     /// the newest text of the agent: its first line, and all of it
     text: At<(String, words::Raw<String>)>,
+    /// where the newest turn began: at what the human typed, or at a row of the harness that starts one
+    turn: Option<u64>,
     /// what the API said when it ended the turn: the newest assistant row is that error
     failed: At<words::Raw<String>>,
     user: At<(String, Option<SystemTime>)>,
@@ -110,6 +112,7 @@ impl Fold {
                 // the human moved on from an interrupted ask
                 if let Some(p) = transcript::typed_prompt(&v) {
                     self.user = Some((off, (p, ts)));
+                    self.turn = Some(off);
                     self.turn_over = Some((off, Over::No));
                     self.open.clear();
                 } else if interrupted || c.is_array() {
@@ -117,14 +120,15 @@ impl Fold {
                     // Any other string is the harness's: not a turn and not `asked`.
                     let over = if interrupted { Over::Interrupted } else { Over::No };
                     self.turn_over = Some((off, over));
-                } else if let Some((at, Over::Interrupted)) = self.turn_over
-                    && c.as_str().is_some_and(transcript::starts_turn)
-                {
+                } else if c.as_str().is_some_and(transcript::starts_turn) {
+                    self.turn = Some(off);
                     // #1333: a harness row that starts a turn (a <task-notification>) makes the
                     // interrupt no longer the newest; a local command or shell mode does not.
                     // Still not `asked`, and the turn stays over at the interrupt's row, as for
                     // the panes no hook marks.
-                    self.turn_over = Some((at, Over::Ended));
+                    if let Some((at, Over::Interrupted)) = self.turn_over {
+                        self.turn_over = Some((at, Over::Ended));
+                    }
                 }
             }
             Some("assistant") => {
@@ -222,6 +226,8 @@ impl Fold {
             open: open.iter().map(|(_, _, c)| c.shown().clone()).collect(),
             text,
             said,
+            // a turn that began before the rows read here began before the text too
+            said_now: self.text.as_ref().is_some_and(|(at, _)| Some(*at) > self.turn),
             failed: since(&self.failed, ws).map(|t| t.shown().clone()).unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),

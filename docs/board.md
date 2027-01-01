@@ -112,6 +112,11 @@ question with its choices. The question comes first: choices that don't fit unde
 bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
 words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
 
+An action that has no words of its own, such as `Thinks`, shows in grey the last thing the agent said in this turn. With
+nothing said yet it is `It has said nothing yet.`, and for an agent other than Claude Code `Cockpit can't see what it
+does.` What the agent said in an earlier turn stays on the page of `i`. While the agent thinks, the frame always has two
+rows of text, so it stays where it is when the words change. The board doesn't show the thinking itself.
+
 Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.

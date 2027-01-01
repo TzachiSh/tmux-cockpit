@@ -1407,6 +1407,8 @@ pub struct Pane {
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
+    /// Whether it said that in its newest turn
+    pub said_now: bool,
     pub asked: String,
     pub loc: String,
     pub pm: String,
@@ -1805,6 +1807,7 @@ impl Hash for Pane {
             doing_since: _,
             said,
             said_all,
+            said_now,
             asked,
             loc,
             pm,
@@ -1846,7 +1849,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
-        (state_from_transcript, spent, other, work, doing_runs).hash(h);
+        (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (turn, behind, quiet_at, opened, here).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -2082,6 +2085,8 @@ struct Facts {
     text: String,
     /// all of the text that `text` is the first line of
     said: String,
+    /// whether the newest turn said it
+    said_now: bool,
     user: String,
     /// the newest assistant row; `newest` is the newest row of any type
     at: Option<SystemTime>,
@@ -2245,6 +2250,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     p.ctx = fa.ctx;
     p.said = fa.text;
     p.said_all = fa.said;
+    p.said_now = fa.said_now;
     p.asked = fa.user;
     p.since = fa.at.and_then(age);
     p.asked_since = fa.user_at.and_then(age);
