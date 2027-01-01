@@ -210,14 +210,14 @@ tmux set-option -g @cockpit_opened_mark "if-shell -F '#{&&:#{&&:#{pane_active},#
 for h in window-pane-changed session-window-changed client-session-changed; do
     tmux set-hook -g "${h}[14]" "run-shell -C '#{E:@cockpit_opened_mark}'"
 done
-# Moving, killing or closing changes the summaries without a state transition, so
-# these hooks recount every window and session (agent-state sweep). Debounced (#258):
+# Moving, also a pane into another window (pane-moved), killing or closing changes the summaries
+# without a state transition, so these hooks recount every window and session (agent-state sweep). Debounced (#258):
 # each event bumps @cockpit_sweep_seq in the server, no fork, and hands its sweep the
 # new value; a sweep that finds a newer one after its pause leaves the work to it. The bump's
 # set carries -q: a cut on its name (docs/troubleshooting.md) then ends only that set, and the
 # sweep runs with the seq as it was, which its test still reads as its own (#2774).
 tmux set-option -g @cockpit_state_cmd "$(shq "$DIR/scripts/agent-state")"
-for h in window-linked window-unlinked pane-exited after-kill-pane session-closed; do
+for h in window-linked window-unlinked pane-moved pane-exited after-kill-pane session-closed; do
     tmux set-hook -g "${h}[9]" 'set-option -gqF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
 done
 # The poller's wake (#2255): a title that moves, a pane or window that comes or goes, a layout
@@ -1215,8 +1215,8 @@ fi
 # The automatic saves on window and pane changes and on a new Claude session (#1691 task 6).
 # Two bumps, ls_bump's, alike but for their save's trigger. @cockpit_layout_bump_exit is for a
 # pane or window that went away: the [10] hooks on pane-exited, after-kill-pane and window-unlinked
-# run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the window-linked and
-# after-split-window hooks run it, and so does cockpit-tui's hook with a new session id or a launch
+# run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the window-linked, pane-moved
+# and after-split-window hooks run it, and so does cockpit-tui's hook with a new session id or a launch
 # of claude under the id the pane holds (tui/src/hook/session.rs, #2077). A bump is no fork:
 # it adds one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
 # `layout save --auto <trigger>` only when no later bump moved the seq since, so a burst makes
@@ -1246,7 +1246,7 @@ else
     tmux set-option -gu @cockpit_layout_bump
     tmux set-option -gu @cockpit_layout_bump_exit
 fi
-for h in window-linked after-split-window; do
+for h in window-linked pane-moved after-split-window; do
     tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump}'"
 done
 for h in pane-exited after-kill-pane window-unlinked; do

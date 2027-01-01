@@ -320,7 +320,11 @@ part that fits the pane is drawn whole from the top, as the pane itself looks
   `choose-tree` preview (`screen_write_preview` in `screen-write.c`), or lower when the used part ends
   before the rows do.
 - with the cursor hidden (Claude Code, htop): the view ends at the last row
-  with text, which keeps Claude Code's input box and the newest output in view.
+  with text, which keeps the newest output in view.
+
+Claude Code's own box and the hints under it are left out while the box is empty or has only Claude's grey suggestion, as the
+board's box stands there. A box with typed words is always shown, by the rule of
+[Send now](panel.md#while-claudes-box-has-text-in-it), and so is a menu or a question of Claude's.
 
 When the 64 KB cap takes rows off a view's top, they come back blank, so the
 newest row stays where it was.
@@ -346,6 +350,39 @@ agent it is `reading the screen …`.
 Only the selection is captured: one `capture-pane` per fetch, on the fetch
 thread, and only while the screen shows. A new selection
 asks the worker at once rather than waiting for the next second.
+
+## A message to the agent
+
+At the bottom of the agent's screen is a box, `Message to` and the agent's name (`board/message.rs`). `⇥`, a click or a tap goes in.
+While you write, the key line has the box's keys alone, and every letter is text:
+
+| key | does |
+|-----|------|
+| `Enter` | sends. One that came along with a paste does not |
+| `^J`, `Shift+Enter` | a new line |
+| `esc` | back to the board. Your words stay in the box |
+| `F1` | the help |
+
+The box takes three rows and grows to six as you write. In a low window, as with the keyboard up, and on a board that few
+agents keep low, the screen and the box have the whole board until `esc`. A tap on the list leaves the box and does nothing
+else than select.
+
+The message goes to the agent that the box names, whatever happens to the list, and only while it is the same Claude in
+the same conversation as at your first letter. When that changed, the box says so, and one more `Enter` sends it there.
+`scripts/cockpit-send` sends it, with the checks and the paste of the panel ([Panel](panel.md)), as a job of the tmux
+server: it goes on when you close the board. After 20 seconds without a paste, as when tmux stood still, it sends nothing. Nothing is sent to an agent that is gone, that asks something, or that has text
+in its own box. The box says why, and your words stay.
+
+After a send the box says what is known: `Sending`, then `Sent. Not seen by the agent yet`, and `It arrived` only once the
+message is in the agent's transcript. An agent that works gets it when it can, and the box says that too. After 10 seconds without a sign of it
+the box says so and keeps your words. A line that starts with `/` or `!`, and a message to another agent than Claude, only gets `Sent`, as no
+transcript shows those.
+
+Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.message`, one file for each agent, from the first letter until
+they arrived. The next board that opens removes those that nobody touched for a day. Two boards, as on a computer and a phone, show and
+change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
+while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the
+agent's pane closes, your words go to tmux's paste list, and the board's note says it, at the next open if no board was open.
 
 ## The tiles (`v`)
 
@@ -405,7 +442,7 @@ Inside the board, the list (the default layout):
 | key | does |
 |-----|------|
 | `j` `k` `↑` `↓` | next / previous agent |
-| `⇥` `⇧⇥` | next / previous agent, wrapping |
+| `⇥` `⇧⇥` | next / previous agent, wrapping. With the agent's screen open `⇥` goes into the [box for a message](#a-message-to-the-agent) |
 | `n` `p` | the first agent of the next / previous session in the list, wrapping |
 | `1`-`9` | the agent on that row, counted from the first one in sight. Selects, does not open it |
 | `g` `G` | first / last row |

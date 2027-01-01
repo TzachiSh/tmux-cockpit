@@ -548,30 +548,6 @@ sent_log() { log "send $target: $verb, $n chars, $how: $(esc_line "$1")"; }
 # Steps stay open across actions: the action line says stay, and the binary is run again on the view it
 # left in $f.back, in this same popup, until it exits with none.
 resume=() last='' stay=''
-# OLD FORMAT, to go in a later PR (#3332): up to 5feee0e1 the kept work was <spid>-<N>.state, version 11, with
-# .text, .claude and .wd beside it. Each becomes one file. The old ones go only once that has their words or
-# tmux does, so this can end at any point and run again. A text with no state goes to tmux.
-if [ -d "$HDIR" ]; then
-    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.text' \) -mmin +1440 \
-        -exec rm -f {} + 2>/dev/null
-    for s in "$HDIR/$spid-"*.state "$HDIR/$spid-"*.text; do
-        o=${s%.*} t=${s%.*}.text own='' cid='' wd=''
-        [ -f "$s" ] || continue
-        [ -f "$t" ] || t=/dev/null
-        [ ! -f "$o.claude" ] || IFS= read -r cid < "$o.claude"
-        [ ! -f "$o.wd" ] || { own=pane:$cid; IFS= read -r -d '' wd < "$o.wd"; }
-        [ -f "$o.state" ] && LC_ALL=C sed '1s/^\(cockpit-panel-state\) 11$/\1 12/' "$o.state" > "$d/old" &&
-            put_kept "$d/old" "$t" "$own" "$wd" "$o.kept"
-        if ! { [ -f "$o.kept" ] && read_kept "$o.kept" "$d/old" && cmp -s "$d/old" "$t"; }; then
-            [ -s "$t" ] || continue
-            n=%${o##*-}
-            name=$(unsent_load "$n" "$t") && [ -n "$name" ] || break
-            log "the old kept text of $n: now in tmux buffer $name"
-            dropped="$dropped $n=$name"
-        fi
-        rm -f "$o.state" "$o.wd" "$o.claude" "$o.text"
-    done
-fi
 # The binary reads it where it is and deletes it once it holds the words, so a panel that never comes up
 # leaves it as it was. An ask opens on its own question: a panel kept on this pane stays for later.
 kept=''; { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1

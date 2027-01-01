@@ -1124,7 +1124,15 @@ for min in 1 2; do
     done
     is "a tab's circle empties after 30 minutes, 1, 3 and 5 hours, agents in the window: $min" '●◕◑◔○' "$migot"
 done
-"$TMUX_REAL" -L "$MI" kill-window -t "${MIP[1]}" >/dev/null 2>&1; unset -f mih mileft mitab
+# The first of the two asks, and then moves into a window that stays as its own does.
+TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1
+mimove() { "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[2]}" "$1,#{@cockpit_win_state}"; "$TMUX_REAL" -L "$MI" display-message -p -t 't:^' '#{@cockpit_win_state}'; }
+until_out 'needs-input*' "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[2]}" '#{@cockpit_win_state}' >/dev/null
+miasked=$(mimove asked); "$TMUX_REAL" -L "$MI" join-pane -d -s "${MIP[1]}" -t 't:^'
+until_out $'moved,behind\nneeds-input' mimove moved >/dev/null
+is "an agent that waits for you takes its sign along into another window" \
+    $'asked,needs-input\n/moved,behind\nneeds-input' "$miasked"$'\n'"/$(mimove moved)"
+"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft mitab mimove
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
@@ -3121,16 +3129,9 @@ for s in "$TSA" "$TSB"; do
     "$TMUX_REAL" -L "$s" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
     until_out claude "$TMUX_REAL" -L "$s" display -p '#{pane_current_command}' >/dev/null 2>&1
 done
-# A folder of the old name goes to the first server that opens the review, whole, also when two
-# open it at once. One that turns up later never replaces what is there.
-tsold="$TSD/s/tmux-cockpit/review/${TSP#%}-$(printf '%s' "$TSR" | cksum | cut -d' ' -f1)"
-mkdir -p "$tsold"; printf '## a:1 (+)\n> x\nfirst\n\n' > "$tsold/comments.md"
-for i in 1 2 3 4; do ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" > "$TSD/name.$i" 2>&1 & done; wait
-mkdir "$tsold"; printf '## b:1 (+)\n> y\nsecond\n\n## b:2 (+)\n> z\nsecond\n\n' > "$tsold/comments.md"
-ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" >/dev/null 2>&1
-is "a comment kept on one server shows there alone, and a folder of the old name never replaces it" \
-    "1 not sent|none|1|first|second" "$(ts_unsent "$TSA")|$(ts_unsent "$TSB")|$(sort -u "$TSD"/name.* | wc -l)|$(
-        grep first "$(cat "$TSD/name.1")/comments.md")|$(grep -m1 second "$tsold/comments.md")"
+tsdir=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" "$TSR" 2>&1)
+mkdir -p "${tsdir:-$TSD/none}"; printf '## a:1 (+)\n> x\nfirst\n\n' > "${tsdir:-$TSD/none}/comments.md"
+is "a comment kept on one server shows there alone" "1 not sent|none" "$(ts_unsent "$TSA")|$(ts_unsent "$TSB")"
 { printf '## a:1 (+)\n> x\n'; printf '%2100s\n\n' long; } > "$TSD/store"
 ts_send() { ts "$1" "$DIR/scripts/tmux-review" --deliver '' "$TSP" "$TSD/store" >/dev/null 2>&1; }
 ts_send "$TSA"; tsf=$(ls "$TSD/rt"); ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"
@@ -3686,6 +3687,75 @@ is "prefix 0, a session's number, a window's number go there, no digit reaches a
    "$(ju_at)|$(ji capture-pane -p -t "$JC" | head -1)|$(ji list-sessions -O creation -F '#{session_name} #{@cockpit_num}' | tr '\n' ',')"
 ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
 unset -f ji ju_at ju_turns
+fi
+
+echo "== cockpit-board: a message goes from the agent's screen to the agent it names, and is never lost =="
+# The stand-in is a python named claude, as its hooks named it. It asks for brackets, shows what it got, and on an Enter
+# writes the row that Claude Code 2.1.358 writes for a message that it takes at rest. As there, the transcript starts with
+# the first message, so no hook named it on the pane, and a folded paste is wrapped, as this one always is.
+if need_tmux "a message from the board"; then :; else
+MB="cockpit-mb-$$"; SOCKS="$SOCKS $MB"; MBD=$(mktmpd); mkdir -p "$MBD/.claude/projects/p" "$MBD/state"
+ln -s "$(command -v python3)" "$MBD/claude"
+cat > "$MBD/agent.py" <<'AGENT'
+import datetime, json, os, sys, tty
+tty.setraw(0)
+text, wrap = b'', '\n\n<pasted_content id="0b21">\n%s\n</pasted_content id="0b21">\n'
+os.write(1, b'\x1b[?2004hready\r\n')
+while True:
+    text += os.read(0, 65536)
+    os.write(1, b'\x1b[2J\x1b[H' + text.replace(b'\x1b', b'^'))
+    if text.endswith(b'\r') and b'\x1b[201~' in text:
+        said = text.split(b'\x1b[200~')[1].split(b'\x1b[201~')[0].decode().replace('\r', '\n')
+        now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        with open(sys.argv[1], 'a') as f:
+            f.write(json.dumps({'type': 'user', 'timestamp': now, 'message': {'content': wrap % said}}) + '\n')
+        text = b''
+AGENT
+mb() { "$TMUX_REAL" -L "$MB" "$@"; }
+HOME=$MBD mb -f /dev/null new-session -d -s t -x 160 -y 40 -c "$MBD" 'exec sleep 3600' >/dev/null 2>&1
+mb set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$MBD/state" >/dev/null 2>&1
+MBP=() MBS=0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5
+for i in 1 2; do
+    p=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "exec $(tq "$MBD/claude") $(tq "$MBD/agent.py") $(tq "$MBD/.claude/projects/p/$MBS$i.jsonl")")
+    MBP+=("$p")
+    until_cap "$MB" "$p" 'ready*'
+    q=$(mb display -p -t "$p" '#{pane_pid}')
+    mb set -p -t "$p" @cockpit_role "agent$i" \; set -p -t "$p" @panestate running \; set -p -t "$p" @cockpit_dir "$MBD" \; \
+        set -p -t "$p" @cockpit_session "$MBS$i" \; \
+        set -p -t "$p" @cockpit_claude_pid "$q:$(cut -d' ' -f22 "/proc/$q/stat")" >/dev/null 2>&1
+done
+# As the key opens it: no COCKPIT_TUI_BIN is set then, and each part of cockpit finds the board by itself.
+mb_open() {                   # -> MBW, the board with the box of the first agent
+    MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" \
+        "env -u COCKPIT_TUI_BIN $(tq "$DIR/scripts/cockpit-board")")
+    until_cap "$MB" "$MBW" '*Board  2 working*'
+    [ -n "${1:-}" ] || mb send-keys -t "$MBW" w
+    until_cap "$MB" "$MBW" '*Message to agent1*'
+}
+mb_got() { cat "$MBD/.claude/projects/p/$MBS$1.jsonl" 2>/dev/null | grep -cF "$2"; }
+mb_open
+mb send-keys -t "$MBW" Tab
+mb send-keys -t "$MBW" -l 'qxsRdwn/?1'
+until_cap "$MB" "$MBW" '*qxsRdwn/[?]1*' || bad "the board's keys are text in the box" "qxsRdwn/?1" "$(mb capture-pane -p -t "$MBW")"
+mb send-keys -t "$MBW" Enter C-c
+until_out 1 mb_got 1 'qxsRdwn/?1'
+mb_open again
+until_cap "$MB" "$MBW" '*to write*'
+MBC="$(mb_got 1 'qxsRdwn/?1')-$(mb_got 2 'qxsRdwn/?1')"
+is "a message goes once, to the agent the box names, also when the board closes right after the Enter, and its keys are text" \
+    "1-0" "$MBC"
+mb send-keys -t "$MBW" Tab
+mb send-keys -t "$MBW" -l 'words for a closed one'
+until_cap "$MB" "$MBW" '*words for a closed one*'
+mb kill-pane -t "${MBP[0]}"
+until_cap "$MB" "$MBW" '*agent1 is gone*'
+mb send-keys -t "$MBW" Enter; sleep 0.5
+mb send-keys -t "$MBW" Escape
+until_cap "$MB" "$MBW" '*paste list*'
+is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
+    "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
+mb kill-server >/dev/null 2>&1
+unset -f mb mb_open mb_got
 fi
 
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
@@ -6219,8 +6289,8 @@ hk() { printf '{"hook_event_name":"%s","session_id":"0b5e7c1a-3f2d-4e8b-9a6c-1d2
 hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
-    [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
-    [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x","permission_mode":"auto"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = ask ] && { hk session UserPromptSubmit ",\"prompt\":\"x\",\"permission_mode\":\"\${d:-auto}\"" 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
     v=
     [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d > "$OWD/said.\$n" 2>&1
         r=\$(grep -o 'sessionTitle":"[^"]*' "$OWD/said.\$n" || echo '":"-'); grep -q '"systemMessage":"cockpit: ' "$OWD/said.\$n" && r="\$r!"
@@ -6247,12 +6317,15 @@ ow_got="$(ow_say 0 Builder 'a#[fg=red]b "#(touch ran)"') $(ow_say 1 Builder sell
 ow_got="$ow_got $(ow_say 0 prompt)"; git -C "$OWD/w" symbolic-ref HEAD refs/heads/other
 ow_got="$ow_got$(ow_say 0 prompt)$(ow_say 0 prompt)"
 # a prompt asks after a description of 30 minutes or with no time, once, and after a fresh one not
-ow_at() { "$TMUX_REAL" -L "$OWN" set-option -p -t %0 @cockpit_desc_at "$(($(date +%s) - $1))"; ow_say 0 ask; }
+ow_at() { "$TMUX_REAL" -L "$OWN" set-option -p -t %0 @cockpit_desc_at "$(($(date +%s) - $1))"; ow_say 0 ask "${@:2}"; }
 ow_old="$(ow_say 0 ask) $(ow_at 1700) $(ow_at 1800)$(ow_say 0 ask) "
+# nor in a mode where Claude Code would ask the user for the command, or refuse it, or one it does not name
+for ow_i in default acceptEdits plan dontAsk other; do ow_old="$ow_old$(ow_at 1800 "$ow_i")"; done
+ow_old="$ow_old$(ow_say 0 ask bypassPermissions) "
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_desc_at; ow_old="$ow_old$(ow_say 0 ask)$(ow_say 0 ask)"
 ow_old="$ow_old $(ow_say 0 Builder "$(printf %046d 0)")$(ow_say 1 Builder2 "$(printf %045d 0)" | tail -c 3)"; ow_say 1 Builder sells >/dev/null
-is "a prompt reminds a claude once of a description that is 30 minutes old or has no time, and a new one has up to 45 columns" \
-   "0 0 10 10 :1:0" "$ow_old"
+is "a prompt reminds a claude once of a description that is 30 minutes old or has no time, only in a mode that runs the command without asking, and a new one has up to 45 columns" \
+   "0 0 10 000001 10 :1:0" "$ow_old"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work sells) $(ow_names)"
 OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; echo hi > "$OWD/sum"; echo body > "$OWD/body"
@@ -6290,21 +6363,19 @@ ow_title 4 'Draw the cart'; ow_fill="$ow_fill|$(ow_say 4 ask)$(ow_say 4 stop) $(
 ow_fill="$ow_fill|$(ow_say 4 Painter 'Draws the cart') $(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
 is "a claude that gave no name or description is asked for none and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays" \
    "0stop:0 W=w on other|0stop:0 FixCheckoutTests=Fix the checkout tests (touch ran)|0stop:0 mine=w on other|0stop:0 W=Draw the cart|Painter+Draws the cart:0 0stop:0 Painter=Draws the cart" "$ow_fill"
-# after a compaction: what the note says of the pane, d its description, n that its number is not needed
+# after a compaction: what the note says of the pane, d its description, c that it asks for a command
 ow_note() {
     ow_say "$1" note >/dev/null
     printf '%s%s%s ' "$(grep -o 'This pane is named [A-Za-z0-9]*\|The user named this pane' "$OWD/said.$1")" \
-        "$(grep -q 'Its description now' "$OWD/said.$1" && echo ' d')" "$(grep -q 'without the number' "$OWD/said.$1" && echo ' n')"
+        "$(grep -q 'Its description now' "$OWD/said.$1" && echo ' d')" "$(grep -q 'cockpit-msg' "$OWD/said.$1" && echo ' c')"
 }
 ow_fill="$(ow_note 4)|$(ow_note 5)|$(ow_note 6)"
 "$TMUX_REAL" -L "$OWN" set-option -g @cockpit_agents_glob '|claude|'
 HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TMUX="$TMUX_REAL -L $OWN" "$COCKPIT_TUI_BIN" layout save >/dev/null 2>&1
 ow_fill="$ow_fill|$(cat "$OWD"/state/tmux-cockpit/layouts/*.json | grep -o '"role":"[A-Za-z]*"\|"desc":"[A-Za-z][^"]*"' | LC_ALL=C sort | tr '\n' ' ')"
-# another project has a Builder: the number stays while this one has a Builder1
-ow_fill="$ow_fill|$(ow_say 4 Builder1 w) $(ow_say 5 Builder2 w) $(ow_note 5)"; ow_say 4 Painter w >/dev/null
-ow_fill="$ow_fill|$(ow_note 5)"
-is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word" \
-   "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" |Builder1+w:0 Builder2+w:0 This pane is named Builder2 d |This pane is named Builder2 d n " "$ow_fill"
+ow_say 5 Builder2 w >/dev/null
+is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a start note's words on the name ask for no command" \
+   "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" " "$ow_fill"
 # #3151: 7 has a name from cockpit. What a prompt or a start gives Claude Code as the session's title, - for nothing
 ow_t() { ow_say "$1" "title${ow_v:-$1}" "${2:-UserPromptSubmit} ,\"prompt\":\"x\"${3:-}"; }
 ow_was() { printf ',"session_title":"%s"' "$1"; }
@@ -6810,6 +6881,12 @@ HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
     "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
 until_file "$alsd/out.up" up
 until_cap "$ALS" t:1 '*Enter to skip:*'
+# a token pasted at the offer by mistake goes too
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+until_cap "$ALS" t:1 "*$alstv*"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*once more.*Enter to skip:*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in *"$alstv"*) alsoff=kept ;; *) alsoff=gone ;; esac
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
 until_cap "$ALS" t:1 "*$alstv*"
 alsts=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
@@ -6826,7 +6903,7 @@ case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
     *) alstc="$alstc|gone" ;;
 esac
 is "after the setup-token step the window's screen and history hold neither the token nor its screen (#1817)" \
-    "seen|gone" "$alstc"
+    "gone|seen|gone" "$alsoff|$alstc"
 case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null) in
     *"removed 1 tmux buffers that held the token"*) alstc=said ;;
     *) alstc=unsaid ;;
@@ -6834,8 +6911,19 @@ esac
 is "a tmux buffer that is exactly the kept token goes and is counted, one that holds more stays (#1817)" \
     "said|zzpart" \
     "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
+# and when Ctrl-C ends the question with the token typed in it
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1
+HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
+    "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
+until_cap "$ALS" t:1 '*Enter to skip:*'
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+until_cap "$ALS" t:1 "*$alstv*" && alsoff=seen || alsoff=unseen
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*stopped by Ctrl-C*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in *"$alstv"*) alsoff="$alsoff|kept" ;; *) alsoff="$alsoff|gone" ;; esac
+is "a token pasted at the setup-token question goes from the window at Ctrl-C too (#1817)" "seen|gone" "$alsoff"
 end_block "$alsd" -L "$ALS"
-unset alsd alsh alsp alstv alsts alstc
+unset alsd alsh alsp alstv alsts alstc alsoff
 fi
 
 echo "== a partial clone's lazy fetch cannot run the repo's planted remote config through git.sh's git (#217) =="
