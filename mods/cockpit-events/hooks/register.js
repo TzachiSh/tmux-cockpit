@@ -2,20 +2,19 @@
 // hooks cannot: a main turn's start, a main turn that ended interrupted or on an API error,
 // and a main turn's answer, which ends an ask the person left with Esc. It hands each one
 // agent-event line to scripts/cockpit-event, one after another, and waits only for a start's.
-// It also holds the receiving half of the wake limit (wakes.js, #1583) and the send tool, which
-// wakes another session (send.js, #1583). The account mod sends the pane's model requests on the
+// It also holds the receiving half of the wake limit (wakes.js, #1583) and the message tool, with
+// which the agents write to each other (message.js, #3406). The account mod sends the pane's model requests on the
 // account the cockpit bills it to (account.js, #1817), and the draft mark tells auto mode whether
 // the pane holds text of the person's that a restart would lose, typed or queued (draft.js,
 // #2673, #2806).
 import { account, accountStart, accountTurn } from './account.js'
 import { draft, draftEnd, draftStart, draftTurn, draftWait } from './draft.js'
 import { toEvent } from './map.js'
-import { send, sendTool } from './send.js'
-import { countAtStart, wakes } from './wakes.js'
+import { message, messageTool } from './message.js'
+import { comeBack, countAtStart, wakes } from './wakes.js'
 
 // The repo's scripts, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const SCRIPTS = '/../../scripts/'
-const MSG = SCRIPTS + 'cockpit-msg'
 // What a main turn's start says when its line was never queued or its run failed twice: the pane
 // still reads done, so m or auto mode may restart this claude while it works. Through $.ui.log, a
 // line "drawn like a system line" (API types, 2.1.339), on the transcript once, then in the
@@ -28,8 +27,8 @@ const NOT_RUNNING = 'cockpit: the turn.start line did not run, so the pane may r
 // done (#2799). Its hook waits for its run, so the state is written before the turn's first model
 // call, and a start whose line did not run says so (NOT_RUNNING). The account mod's mark for a
 // main turn's end lands before the end goes on (account.js, accountTurn), which says its own
-// failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send tool's
-// tool.run hook is send.js's. A main turn's start, with its text, and end also go to the draft
+// failures. The wake limit's other hooks, and its queue, are wakes.js's, and the message tool's
+// tool.run hook is message.js's. A main turn's start, with its text, and end also go to the draft
 // mark's count of queued prompts (draft.js): draftTurn as the start's line is pushed, with that
 // line's run, so its 0 lands only once the line wrote running, draftEnd before the end's account
 // mark, and draftWait once the end's hooks beneath it ran.
@@ -59,22 +58,24 @@ export const register = on => {
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
   // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
-  // (wakes.js). The send tool is registered before the start goes on, as the API types'
-  // example does, so it is listed by turn one (send.js). The account mod forgets the pane's engine
+  // (wakes.js), nor for the messages that came meanwhile, which only a session with a person at its
+  // prompt asks for. The message tool is registered before the start goes on, as the API types'
+  // example does, so it is listed by turn one (message.js). The account mod forgets the pane's engine
   // requests and marks nothing (account.js). The draft mark starts as the box stands, and nothing
   // waits for it, as its write may take up to a run's bound; it never rejects, and says its own
   // failures (draft.js).
   on('session.start', async ($, e, next) => {
-    void countAtStart($)
+    const counted = countAtStart($)
+    if (e.isInteractive) void counted.then(() => comeBack($)).catch(() => {})
     void draftStart($)
-    await sendTool($, MSG)
+    await messageTool($)
     await accountStart($)
     return next(e)
   })
   account(on)
   draft(on)
   wakes(on)
-  send(on, MSG)
+  message(on)
 }
 
 // The core's runs, one after another: each line changes the pane's state, so a turn's end must

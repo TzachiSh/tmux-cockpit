@@ -40,6 +40,8 @@ pub struct Seen {
     /// #3009: the command tmux names the pane by, which [`calls`] writes as `@cockpit_agent_cmd`,
     /// when this claude is the one in front (crate::hook::plugins::session).
     pub cmd: Option<String>,
+    /// #3406: where that claude takes messages ([`SOCKET`](crate::msg::SOCKET)), on a SessionStart
+    pub socket: Option<String>,
     /// #3064: a SessionStart of `resume`, whose claude takes over a name a restart or a restore kept
     pub resumed: bool,
 }
@@ -86,6 +88,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         claude: None,
         trace: None,
         cmd: None,
+        socket: None,
         resumed,
     }
 }
@@ -348,7 +351,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// - @cockpit_dir_before (#323), the folder as this session found it, which the pane-state plugin
 ///   puts back at SessionEnd ([`record`]): written once, by the first hook with none. "=" and the
 ///   value, so an empty folder is a record too.
-/// - A new id (#315, #1691): the old transcript and start folder dropped, which are not its own
+/// - A new id (#315, #1691): the old transcript, start folder and count of messages dropped, which are not its own
 ///   (/clear, --resume), then the id, then the folder as @cockpit_resume_dir, so the pane never
 ///   has one session's folder with another's id. Last, @cockpit_layout_bump, so the new session
 ///   is in a layout save a second later.
@@ -372,6 +375,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
+/// - [`SOCKET`](crate::msg::SOCKET) (#3406) at each SessionStart, with the claude it is of: a restart changes it.
 /// - [`SANDBOXED`] (#3043) as `seen.trace` has it, unset for an empty one, when that changes it.
 /// - An agent's name of the pane goes with its mark ([`BY`](crate::name::BY)), or its mark becomes this claude,
 ///   by [`stays`]' rule, and so do its description and that one's mark ([`DESC_BY`](crate::name::DESC_BY), #3064).
@@ -426,6 +430,7 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     if let Some(sid) = new {
         c.push(unset("@cockpit_transcript"));
         c.push(unset("@cockpit_resume_dir"));
+        c.push(unset(crate::msg::UNREAD));
         c.push(set("@cockpit_session", sid.clone()));
     }
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
@@ -440,6 +445,9 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             Some(p) => set("@cockpit_claude_pid", p.clone()),
             None => unset("@cockpit_claude_pid"),
         });
+    }
+    if let (Some(Some(claude)), Some(socket)) = (&seen.claude, &seen.socket) {
+        c.push(set(crate::msg::SOCKET, crate::branch::semi_esc(format!("{claude} {socket}"))));
     }
     if let Some(t) = seen.trace.filter(|t| *t != had.trace) {
         c.push(if t.is_empty() { unset(SANDBOXED) } else { set(SANDBOXED, t.into()) });

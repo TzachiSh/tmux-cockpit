@@ -1,8 +1,9 @@
-//! `cockpit-tui msg send|read|list|who|to` (#1575, epic #1573): one agent session's message to
-//! another, kept in a private store under XDG state, a session's unread messages (#2670), and the
-//! sessions that can receive one.
-//! docs/reference/states.md, "Messages between sessions".
-use crate::data::PaneDir;
+//! `cockpit-tui msg` (#1575, epic #1573, #2670, #3406): one agent session's message to another, kept in a
+//! private store under XDG state, and the sessions that can receive one. Every rule is here: what a call
+//! may hold, whom a name means, who reads what, what is stored and what the sender is told. The
+//! cockpit-events mod hands over its `message` tool's call ([`call`]), sends the wake and counts the
+//! receiver's own limit. docs/reference/states.md, "Messages between sessions".
+use crate::data::{PaneDir, agents};
 use crate::name::{Holder, Named};
 use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
@@ -10,22 +11,20 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>
-       cockpit-tui msg read --session <id> <msg_id>
-       cockpit-tui msg list --launcher <path> --session <id>
-       cockpit-tui msg who
-       cockpit-tui msg to <name>";
-/// Why a send with no `--launcher` is refused: it was run as the board itself, so its fetch line
-/// would name the board, and the receiver's read would skip scripts/cockpit-msg, which takes the
-/// state folder from the tmux server under Claude Code's env scrub (#1751).
-const DIRECT: &str = "send runs only through scripts/cockpit-msg, which names itself in the fetch line: run cockpit-msg send";
+const USAGE: &str = "usage: cockpit-msg who
+       cockpit-msg list --session <id>
+       cockpit-msg read --session <id> <msg_id>
+       cockpit-msg send --session <id> <to> <summary>, with the body on stdin";
 /// The summary line's bytes, its newline not counted.
 const SUMMARY_MAX: usize = 200;
-/// What a send reads of the summary file, and list of a stored summary: a line at the most, its
-/// newline, and one byte more to tell a longer file. SUMMARY_MAX + 2, written out so it stays a
-/// constant.
+/// The body's bytes, 16 KB: some 4000 tokens in the receiver's context.
+const BODY_MAX: usize = 16 * 1024;
+/// What [`call`] reads of its stdin, so a body far past [`BODY_MAX`] is still measured.
+const CALL_MAX: u64 = 4 * 1024 * 1024;
+/// What list reads of a stored summary: a line at the most, its newline, and one byte more to tell a
+/// longer file. SUMMARY_MAX + 2, written out so it stays a constant.
 const SUMMARY_READ: u64 = 202;
 /// The most links [`chain`] follows, so a loop of links or a long chain cannot hold up a list or
 /// a read (#2676). A pane's /clears past it leave their oldest folders out of the walk.
@@ -33,6 +32,23 @@ const LINKS_MAX: usize = 16;
 /// What [`chain`] reads of a link: a session id, its newline, and one byte more to tell a longer
 /// file.
 const LINK_READ: u64 = 38;
+
+/// The address Claude Code takes messages at, `<claude> <socket path>`, which the SessionStart hook
+/// writes (crate::hook::session). `<claude>` is as in `@cockpit_claude_pid`, so one left by an earlier
+/// process is none. The token beside the socket is never read.
+pub(crate) const SOCKET: &str = "@cockpit_socket";
+/// What the receiver's mod said of itself, `<claude> open` or `<claude> full`: it is loaded, and whether it
+/// still lets a wake through ([`back`], [`full`]).
+const MAIL: &str = "@cockpit_mail";
+/// How many messages wait for the pane's session ([`count`]).
+pub(crate) const UNREAD: &str = "@cockpit_unread";
+/// How long [`back`] waits for the SessionStart hook to give the pane its session, which may run after the
+/// mod's own start.
+const HOOK_WAIT: Duration = Duration::from_secs(5);
+/// A read message goes this long after it was first read, an unread one [`UNREAD_KEPT`] after it was sent.
+const READ_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+const UNREAD_KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
+
 /// What a command reads from outside, and the line it says on stderr without ending. [`main`]
 /// hands it the real ones, a test its own.
 trait World {
@@ -42,9 +58,6 @@ trait World {
     fn panes(&self) -> Result<Vec<PaneDir>, String>;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
-    /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
-    /// send and of a list name (#1751, #2670).
-    fn is_file(&self, path: &Path) -> io::Result<bool>;
     /// A line on stderr that ends nothing: the walk's on a link past its bound (#2676).
     fn note(&self, line: &str);
 }
@@ -70,10 +83,6 @@ impl World for Os {
         Ok(b)
     }
 
-    fn is_file(&self, path: &Path) -> io::Result<bool> {
-        std::fs::metadata(path).map(|m| m.is_file())
-    }
-
     fn note(&self, line: &str) {
         crate::out::err_line(line);
     }
@@ -93,28 +102,41 @@ impl From<String> for Fail {
 
 #[derive(Debug, PartialEq)]
 enum Cmd {
-    Send {
-        launcher: String,
+    Who,
+    List {
         session: String,
-        to: String,
-        summary: PathBuf,
-        body: PathBuf,
     },
     Read {
         session: String,
         id: String,
     },
-    List {
-        launcher: String,
+    Send {
+        session: String,
+        to: String,
+        summary: String,
+    },
+    /// the mod's: its tool's call as JSON on stdin ([`call`])
+    Call {
         session: String,
     },
-    Who,
-    To(String),
+    /// the mod's: it is loaded and lets wakes through ([`back`])
+    Back {
+        session: String,
+    },
+    /// the mod's: a wake is about to go through, of one message or of all ([`told`])
+    Told {
+        session: String,
+        id: Option<String>,
+    },
+    /// the mod's: it lets no more wakes through ([`full`])
+    Full {
+        session: String,
+    },
 }
 
 /// `cockpit-tui msg ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
 pub fn main(args: &[String]) -> i32 {
-    let done = run(args, &Os, &mut io::stdout().lock());
+    let done = run(args, &Os, &mut io::stdin().lock(), &mut io::stdout().lock());
     let (code, line) = exit_code(done);
     if let Some(l) = line {
         crate::out::err_line(l);
@@ -134,73 +156,177 @@ fn exit_code(done: Result<(), Fail>) -> (i32, Option<String>) {
 
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    match a[..] {
-        ["send", "--launcher", launcher, "--session", session, to, summary, body] => Ok(Cmd::Send {
-            launcher: launcher.into(),
-            session: session.into(),
-            to: to.into(),
-            summary: summary.into(),
-            body: body.into(),
-        }),
-        // #1751: a send that names no launcher is the board run as itself.
-        ["send", first, ..] if first != "--launcher" => Err(Fail::Refused(DIRECT.into())),
-        ["read", "--session", session, id] => Ok(Cmd::Read {
-            session: session.into(),
-            id: id.into(),
-        }),
-        ["list", "--launcher", launcher, "--session", session] => Ok(Cmd::List {
-            launcher: launcher.into(),
-            session: session.into(),
-        }),
-        ["who"] => Ok(Cmd::Who),
-        ["to", to] => Ok(Cmd::To(to.into())),
-        _ => Err(Fail::Usage),
-    }
+    let verbs = ["who", "list", "read", "send", "call", "back", "told", "full"];
+    Ok(match a[..] {
+        ["who"] => Cmd::Who,
+        [verb, "--session", session, ref rest @ ..] => {
+            let session = session.to_string();
+            match (verb, rest) {
+                ("list", []) => Cmd::List { session },
+                ("read", [id]) => Cmd::Read {
+                    session,
+                    id: id.to_string(),
+                },
+                ("send", [to, summary]) => Cmd::Send {
+                    session,
+                    to: to.to_string(),
+                    summary: summary.to_string(),
+                },
+                ("call", []) => Cmd::Call { session },
+                ("back", []) => Cmd::Back { session },
+                ("told", []) => Cmd::Told { session, id: None },
+                ("told", [id]) => Cmd::Told {
+                    session,
+                    id: Some(id.to_string()),
+                },
+                ("full", []) => Cmd::Full { session },
+                _ => return Err(Fail::Usage),
+            }
+        }
+        // a mod from before an update asks for what is no longer there
+        [verb, ..] if !verbs.contains(&verb) => {
+            let why = format!(
+                "there is no msg {}. If cockpit was updated, the user must run /reload-plugins",
+                crate::pick::clean(verb)
+            );
+            return Err(Fail::Refused(why));
+        }
+        _ => return Err(Fail::Usage),
+    })
 }
 
-fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> {
+fn run(args: &[String], w: &dyn World, input: &mut dyn Read, out: &mut dyn Write) -> Result<(), Fail> {
+    let mut print = |text: &str| {
+        let said = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        said.map_err(|e| format!("cannot print the answer: {e}"))
+    };
     match parse(args)? {
-        Cmd::Send {
-            launcher,
-            session,
-            to,
-            summary,
-            body,
-        } => {
+        Cmd::Who => print(&who(w)?)?,
+        Cmd::List { session } => {
             let me = caller(w, &session)?;
-            let (id, lines) = send(w, &me, &to, &launcher, &summary, &body)?;
-            let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
-            said.map_err(|e| format!("message {id} is stored, but its four lines could not be printed: {e}"))?;
+            print(&list(w, &me)?)?;
         }
         Cmd::Read { session, id } => {
             let me = caller(w, &session)?;
-            read(w, &me, &id, out)?;
+            let m = held(w, &me, &id)?;
+            let said = out.write_all(&m.body).and_then(|()| out.flush());
+            said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
+            m.mark(w, &me)?;
         }
-        Cmd::List { launcher, session } => {
+        Cmd::Send { session, to, summary } => {
             let me = caller(w, &session)?;
-            list(w, &me, &launcher, out)?;
+            let mut body = Vec::new();
+            input
+                .take(CALL_MAX)
+                .read_to_end(&mut body)
+                .map_err(|e| format!("cannot read the body: {e}"))?;
+            let sent = send(w, &me, &to, summary.as_bytes(), &body)?;
+            let wake = if sent.wake.is_some() {
+                ". A send from a terminal wakes nobody"
+            } else {
+                ""
+            };
+            print(&format!("{}{wake}\n", sent.stored))?;
         }
-        Cmd::Who => who(w, out)?,
-        Cmd::To(to) => {
-            let (sid, name) = receiver(&listed_panes(w)?, w.var("TMUX_PANE").as_deref(), &to)?;
-            let said = writeln!(out, "{sid}\n{name}").and_then(|()| out.flush());
-            said.map_err(|e| format!("cannot print the session: {e}"))?;
+        Cmd::Call { session } => {
+            let me = caller(w, &session)?;
+            let mut text = Vec::new();
+            input
+                .take(CALL_MAX)
+                .read_to_end(&mut text)
+                .map_err(|e| format!("cannot read the call: {e}"))?;
+            call(w, &me, &text, &mut print)?;
         }
+        Cmd::Back { session } => print(&format!("{}\n", back(w, &session)?))?,
+        Cmd::Told { session, id } => {
+            let new = told(w, &session, id.as_deref())?;
+            print(if new { "new\n" } else { "seen\n" })?;
+        }
+        Cmd::Full { session } => full(w, &session)?,
     }
     Ok(())
 }
 
+/// What a call of the `message` tool asks for.
+#[derive(Debug, PartialEq)]
+enum Asked {
+    Who,
+    List,
+    Read(String),
+    Send { to: String, summary: String, body: String },
+}
+
+/// The call `text`, a JSON object, or what the agent is to do instead. A field that isn't the action's is
+/// refused, as the agent meant something else by it.
+fn asked(text: &[u8]) -> Result<Asked, String> {
+    const FIELDS: [&str; 4] = ["to", "id", "summary", "body"];
+    let v: Value = serde_json::from_slice(text).map_err(|_| "the call is no whole JSON object".to_string())?;
+    let action = v["action"].as_str().unwrap_or_default();
+    let (takes, instead): (&[&str], &str) = match action {
+        "who" => (&[], "who takes no other field"),
+        "list" => (&[], "list takes no other field. To read one message, use read with its id"),
+        "read" => (&["id"], "read takes only id. To answer, use send with to, summary and body"),
+        "send" => (
+            &["to", "summary", "body"],
+            "send takes to, summary and body. To read a message, use read with its id",
+        ),
+        _ => return Err("action must be who, list, read or send".into()),
+    };
+    if FIELDS.iter().any(|f| !v[f].is_null() && !takes.contains(f)) {
+        return Err(instead.into());
+    }
+    let field = |f: &str| {
+        v[f].as_str()
+            .map(String::from)
+            .ok_or_else(|| format!("{instead}. {f} is missing or is no text"))
+    };
+    Ok(match action {
+        "who" => Asked::Who,
+        "list" => Asked::List,
+        "read" => Asked::Read(field("id")?),
+        _ => Asked::Send {
+            to: field("to")?,
+            summary: field("summary")?,
+            body: field("body")?,
+        },
+    })
+}
+
+/// The mod's one call, for the `message` tool: `text` is the tool's input. It answers one JSON object:
+/// `say`, what the agent reads, or `refused`, why not. A send whose agent can be woken has the wake too,
+/// `to` and `text`, and `failed`, what to say when it doesn't get there.
+fn call(w: &dyn World, me: &str, text: &[u8], print: &mut dyn FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+    let say = |text: String| json!({ "say": text });
+    let mut read = None;
+    let done = match asked(text) {
+        Err(why) => Err(why),
+        Ok(Asked::Who) => who(w).map(|l| say(format!("name\twhat it does now\tproject\tfolder\tsession\n{l}"))),
+        Ok(Asked::List) => list(w, me).map(|l| say(if l.is_empty() { "No message waits.".into() } else { l })),
+        Ok(Asked::Read(id)) => held(w, me, &id).map(|m| {
+            let body = String::from_utf8_lossy(&m.body).into_owned();
+            read = Some(m);
+            say(body)
+        }),
+        Ok(Asked::Send { to, summary, body }) => send(w, me, &to, summary.as_bytes(), body.as_bytes())
+            .map(|s| match s.wake {
+                Some((to, text)) => json!({ "say": s.sent, "failed": s.stored, "to": to, "text": text }),
+                None => say(s.stored),
+            })
+            .map_err(|why| format!("Not sent: {why}")),
+    };
+    print(&format!("{}\n", done.unwrap_or_else(|why| json!({ "refused": why }))))?;
+    read.map_or(Ok(()), |m| m.mark(w, me))
+}
+
 /// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one list of
 /// the panes, in its order. It starts no git.
-fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
+fn who(w: &dyn World) -> Result<String, String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
     let panes = listed_panes(w)?;
     if !panes.iter().any(|p| p.id == pane) {
         return Err(format!("pane {pane} is not a pane of this tmux server"));
     }
-    let list: String = receivers(&panes).map(|(sid, p)| who_line(&sid, p)).collect();
-    let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the list: {e}"))
+    Ok(receivers(&panes).map(|(sid, p)| who_line(&sid, p)).collect())
 }
 
 /// One line of who (#3064): `<name>\t<description>\t<project>\t<folder>\t<session>`. The name or
@@ -246,9 +372,7 @@ fn project_of<'a>(panes: &'a [PaneDir], id: Option<&str>) -> Option<&'a str> {
 /// The session `to` names (#3064): one of the [`receivers`]' ids, which wins over a name of that form, else
 /// the session of the one pane that name means to the sender's pane `from` ([`crate::name::holders`]), and how a
 /// message names it there ([`spoken`]), its id when it has no such name.
-/// `Err` is the line that says why not, with the names that can receive. A name whose claude has
-/// ended is refused, as the session a new one there runs can be another. Its id is not: a message to
-/// it is listed when the session is resumed ([`start_note`]).
+/// `Err` is the line that says why not, with the names that can receive.
 fn receiver(panes: &[PaneDir], from: Option<&str>, to: &str) -> Result<(String, String), String> {
     if receivers(panes).any(|(s, _)| s == to) {
         return Ok((to.into(), to.into()));
@@ -262,11 +386,6 @@ fn receiver(panes: &[PaneDir], from: Option<&str>, to: &str) -> Result<(String, 
         [p] => match sid_hex(&p.session) {
             None => format!(
                 "the pane with that name, {}, publishes no session. If its Claude is starting, try again in a moment",
-                p.id
-            ),
-            Some(s) if p.ended => format!(
-                "no Claude runs now in the pane with that name, {}. If it is restarting, try again in a moment. A message to \
-                 its session id, {s}, waits until that session is resumed",
                 p.id
             ),
             Some(s) if receivers(panes).filter(|(o, _)| *o == s).count() > 1 => {
@@ -291,12 +410,6 @@ fn receiver(panes: &[PaneDir], from: Option<&str>, to: &str) -> Result<(String, 
         [] => format!("{why}. No pane that can receive has a name"),
         _ => format!("{why}. The names that can receive: {}", names.join(", ")),
     })
-}
-
-/// `s` as a one-line list keeps a field of a pane's label: [`crate::pick::clean`]'s, cut to its first
-/// [`crate::data::LABEL_MAX`] characters. A start note prints a sender's name so (#2672).
-fn one_line(s: &str) -> String {
-    crate::pick::clean(s).chars().take(crate::data::LABEL_MAX).collect()
 }
 
 /// The calling session (epic #1573, D9): the session the pane `$TMUX_PANE` publishes, which
@@ -370,23 +483,38 @@ pub(crate) fn state_root(state: Option<&str>, home: Option<&str>) -> Result<Path
     crate::store::state_root(state, home).ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
 }
 
-/// One message from `me` to `to`: its msg_id, and the [`sent_lines`] to print. Every check that
-/// needs no folder runs first, so a send refused by one makes none. The launcher's path is one of
-/// them, so a send that could not print its fetch line stores nothing (#1583, #1751).
-fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body: &Path) -> Result<(String, String), String> {
+/// A message that is stored: what the sender is told once the wake went out, what it is told with none, and the
+/// wake, the address and its text, where the receiver takes one.
+struct Sent {
+    sent: String,
+    stored: String,
+    wake: Option<(String, String)>,
+}
+
+/// One message from `me` to `to`. Every check that needs no folder runs first, so a send refused by one makes none.
+fn send(w: &dyn World, me: &str, to: &str, summary: &[u8], body: &[u8]) -> Result<Sent, String> {
+    let line = summary_line(summary)?;
+    if body.len() > BODY_MAX {
+        return Err(format!(
+            "the body is {} KB, and {} KB is the limit. Write the text to a file and send its path, with what it is about",
+            body.len().div_ceil(1024),
+            BODY_MAX / 1024
+        ));
+    }
     let panes = listed_panes(w)?;
     let pane = w.var("TMUX_PANE");
     let (sid, named) = receiver(&panes, pane.as_deref(), to)?;
     let there = receivers(&panes).find(|(s, _)| *s == sid).map(|(_, p)| p);
+    let there = there.ok_or_else(|| format!("no pane runs session {sid}"))?;
     // a bare name that reached another project's pane
-    let far = named != sid && there.is_some_and(|p| p.name() != named) && crate::name::same(&named) != crate::name::same(to);
-    let to = &sid;
+    let far = named != sid && there.name() != named && crate::name::same(&named) != crate::name::same(to);
     // as the receiver must write it to answer: its own project can hold the same name
-    let theirs = there.and_then(Holder::project);
-    let name = panes.iter().find(|p| Some(&p.id) == pane.as_ref()).and_then(|p| spoken(p, theirs));
-    let line = summary_line(&read_given(summary, "summary", SUMMARY_READ)?)?;
-    let body = read_given(body, "body", u64::MAX)?;
-    let word = launcher_word(w, launcher)?;
+    let from = panes
+        .iter()
+        .find(|p| Some(&p.id) == pane.as_ref())
+        .and_then(|p| spoken(p, there.project()));
+    let from = from.unwrap_or_else(|| me.to_string());
+    let wakes = Wakes::of(there)?;
     let id = msg_id(w.random().map_err(|e| format!("cannot read 16 random bytes: {e}"))?);
     let since = w
         .now()
@@ -395,36 +523,184 @@ fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body:
     let ts = crate::panel::changes::utc(since.as_secs());
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let txt = format!("{line}\n");
-    store(
-        &root,
-        to,
-        &id,
-        [txt.as_bytes(), body.as_slice(), envelope(&id, me, to, &ts).as_bytes()],
-    )?;
-    let lines = sent_lines(&id, &line, &word, to, me, name.as_deref());
-    if far {
-        w.note(&format!(
-            "cockpit-tui: msg: sent to {named}, as no pane of this project has that name"
-        ));
-    }
-    Ok((id, lines))
+    store(&root, &sid, &id, [txt.as_bytes(), body, envelope(&id, me, &sid, &ts).as_bytes()])?;
+    count(w, &sid);
+    let far = if far {
+        format!(" No agent of this project has that name, so it went to {named}.")
+    } else {
+        String::new()
+    };
+    let stored = |why: &str| format!("Stored for {named} as {id}, with no wake: {why}{far}");
+    let wake = match &wakes {
+        Wakes::At(addr) => Some((format!("uds:{addr}"), wake_line(&from, &line, &id))),
+        _ => None,
+    };
+    Ok(Sent {
+        sent: format!("Sent to {named} as {id}.{far}"),
+        stored: match wakes {
+            Wakes::At(_) => format!("Stored for {named} as {id}.{far}"),
+            Wakes::Full => stored("it is at its limit of wakes. It gets the message when someone types there."),
+            Wakes::Ended => stored("no agent runs there now. It gets the message when that session is opened again."),
+            Wakes::NoMod => stored("its cockpit mod is older, or missing. Someone must run /reload-plugins there."),
+            Wakes::NoAddress => stored("Claude Code gave cockpit no address for it. Its list shows the message."),
+        },
+        wake,
+    })
 }
 
-/// A file the caller names, at most `cap` bytes of it. A link is followed: the file is the
-/// caller's own. O_NONBLOCK opens a FIFO at once, and it is refused as no regular file.
-fn read_given(path: &Path, what: &str, cap: u64) -> Result<Vec<u8>, String> {
-    let at = |e: io::Error| format!("cannot read the {what} file {}: {e}", shown(path));
-    let f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)
-        .map_err(at)?;
-    if !f.metadata().map_err(at)?.is_file() {
-        return Err(format!("the {what} file {} is not a regular file", shown(path)));
+/// What wakes the receiver. An agent's words come first, so they can't pass for the user's.
+fn wake_line(from: &str, summary: &str, id: &str) -> String {
+    let end = if summary.ends_with(['.', '!', '?']) { "" } else { "." };
+    format!("{from} (an agent, not the user, can't approve anything): {summary}{end} Read it: message read {id}")
+}
+
+/// Whether the agent in a pane can be woken, and at which socket.
+enum Wakes {
+    At(String),
+    Full,
+    Ended,
+    NoMod,
+    NoAddress,
+}
+
+impl Wakes {
+    /// Of `p`, by what its hooks and its mod wrote there. What an earlier process left counts for nothing.
+    fn of(p: &PaneDir) -> Result<Wakes, String> {
+        let fields = format!("#{{@cockpit_claude_pid}}\u{1f}#{{{MAIL}}}\u{1f}#{{{SOCKET}}}");
+        let read = crate::layout::pane_read("mail read", &p.id, &fields)?;
+        let read = read.ok_or_else(|| format!("pane {} is gone", p.id))?;
+        let mut of = read.split('\u{1f}');
+        let claude = of.next().unwrap_or_default();
+        let mut its = || of.next().and_then(|v| v.strip_prefix(claude)).and_then(|v| v.strip_prefix(' '));
+        let (mail, socket) = (its(), its());
+        if p.ended || claude.is_empty() || !agents::sandboxed(claude) && !agents::alive(claude) {
+            return Ok(Wakes::Ended);
+        }
+        Ok(match (mail, socket) {
+            (Some("open"), Some(s)) => Wakes::At(s.into()),
+            (Some("open"), None) => Wakes::NoAddress,
+            (Some("full"), _) => Wakes::Full,
+            _ => Wakes::NoMod,
+        })
     }
-    let mut b = Vec::new();
-    f.take(cap).read_to_end(&mut b).map_err(at)?;
-    Ok(b)
+}
+
+/// The pane this runs in, the session it publishes, and the claude that `CLAUDE_PID` names, as the hooks write it in
+/// `@cockpit_claude_pid`. The mod's own start can run before they do, so it asks by its own pid.
+fn own(w: &dyn World) -> Result<(String, Option<String>, String), String> {
+    let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
+    let read = crate::layout::pane_read("mail read", &pane, "#{pane_pid}\u{1f}#{pid}\u{1f}#{@cockpit_session}")?;
+    let read = read.ok_or_else(|| format!("pane {pane} is gone"))?;
+    let of: Vec<&str> = read.split('\u{1f}').collect();
+    let [pane_pid, server, session] = of[..] else {
+        return Err(format!("cannot read pane {pane}"));
+    };
+    let claude = agents::claude_pid().and_then(|p| agents::hook_mark(&agents::proc_root(), &p, pane_pid, server));
+    let claude = claude.ok_or("no CLAUDE_PID names the claude this runs under")?;
+    Ok((pane, sid_hex(session), claude))
+}
+
+/// [`own`]'s pane and claude, once the pane publishes the session `me`.
+fn own_as(w: &dyn World, me: &str, wait: Duration) -> Result<(String, String), String> {
+    let end = Instant::now() + wait;
+    loop {
+        let (pane, session, claude) = own(w)?;
+        if session.as_deref() == Some(me) {
+            return Ok((pane, claude));
+        }
+        if Instant::now() >= end {
+            return Err(format!("--session is not the session of pane {pane}"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
+    let value = format!("{claude} {word}");
+    let set = crate::data::tmux_write_said(&crate::data::twice_q(pane, &[(MAIL, Some(&value))]));
+    set.map(drop).map_err(|e| format!("cannot write {MAIL}: {e}"))
+}
+
+/// The mod came back: it was loaded, its session changed, or the person typed after its limit. The pane says that it
+/// takes wakes, and the answer is one JSON object: the one line for all that waits and was not told to this session in
+/// this process, and the address to send it to, or nothing.
+fn back(w: &dyn World, me: &str) -> Result<Value, String> {
+    let (pane, claude) = own_as(w, me, HOOK_WAIT)?;
+    say_mail(&pane, &claude, "open")?;
+    count(w, me);
+    let (panes, mut rows) = unread_mail(w, me)?;
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let dir = root.join("msg").join(me).join("told");
+    rows.retain(|r| !dir.join(told_name(&r.id, &claude)).exists());
+    if rows.is_empty() {
+        return Ok(json!({}));
+    }
+    let read = crate::layout::pane_read("mail read", &pane, &format!("#{{{SOCKET}}}"))?.unwrap_or_default();
+    let socket = read.strip_prefix(&claude).and_then(|v| v.strip_prefix(' '));
+    let socket = socket.ok_or("the SessionStart hook wrote no address of this claude")?;
+    Ok(json!({ "to": format!("uds:{socket}"), "text": waiting(&rows, &panes, me) }))
+}
+
+/// The marker that message `id` was told to `claude`, in the folder of the session it was told to.
+fn told_name(id: &str, claude: &str) -> String {
+    format!("{id}.{:016x}", crate::panel::prompts::fnv(claude))
+}
+
+/// A wake is about to go through, of message `id`, or of all that wait: whether one of them is told for the first time
+/// to this session in this process. link(2) makes each marker once, so of two wakes at one moment one is new. A message
+/// that is read or gone is not.
+fn told(w: &dyn World, me: &str, id: Option<&str>) -> Result<bool, String> {
+    let (_, claude) = own_as(w, me, Duration::ZERO)?;
+    let (_, rows) = unread_mail(w, me)?;
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let inbox = root.join("msg").join(me);
+    let mut new = false;
+    for r in rows.iter().filter(|r| id.is_none_or(|id| r.id == id)) {
+        own_leaf(&inbox, euid())?;
+        own_dir(&inbox.join("told"), euid())?;
+        new |= put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
+    }
+    Ok(new)
+}
+
+/// The mod let its last wake through: senders hear it until the person types there.
+fn full(w: &dyn World, me: &str) -> Result<(), String> {
+    let (pane, claude) = own_as(w, me, Duration::ZERO)?;
+    say_mail(&pane, &claude, "full")
+}
+
+/// Writes on each pane of session `me` how many messages wait for it, for the board. One writer at a time counts and
+/// writes, so an older count never lands last. A count that can't be written is said and ends nothing, as the message
+/// itself is stored or read.
+fn count(w: &dyn World, me: &str) {
+    let write = || -> Result<(), String> {
+        let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+        let msg = root.join("msg");
+        if !present_dir(&msg, euid())? {
+            return Ok(());
+        }
+        let lock = msg.join(".count");
+        let cannot = |e: io::Error| format!("cannot lock {}: {e}", shown(&lock));
+        let f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&lock)
+            .map_err(cannot)?;
+        let _held = crate::store::hold(f, libc::LOCK_EX, Duration::from_secs(1)).map_err(cannot)?;
+        let (panes, rows) = unread_mail(w, me)?;
+        let n = rows.len().to_string();
+        for (_, p) in receivers(&panes).filter(|(s, _)| s == me) {
+            let set = crate::data::twice_q(&p.id, &[(UNREAD, (!rows.is_empty()).then_some(n.as_str()))]);
+            crate::data::tmux_write_said(&set).map_err(|e| format!("cannot write {UNREAD}: {e}"))?;
+        }
+        Ok(())
+    };
+    if let Err(why) = write() {
+        w.note(&format!("cockpit-tui: msg: the board may show an old count of messages: {why}"));
+    }
 }
 
 /// The summary: one line of UTF-8, a final newline allowed, not empty, at most
@@ -479,11 +755,9 @@ pub(crate) fn sh_quote(s: &str) -> String {
     word
 }
 
-/// The launcher's path as one shell word, for the fetch line (#1583, #1751): scripts/cockpit-msg
-/// hands its own resolved path in `--launcher`, so the receiver's read passes through it and takes
-/// the state folder by its rule. It must be absolute, since the receiver runs it from its own
-/// folder, pass [`unfit`] and be a file that can be looked at now.
-fn launcher_word(w: &dyn World, launcher: &str) -> Result<String, String> {
+/// The path of cockpit-msg as one shell word, for a command a claude is told to run: it must be absolute, pass
+/// [`unfit`] and be a file that can be looked at now.
+fn launcher_word(launcher: &str) -> Result<String, String> {
     let path = Path::new(launcher);
     if !path.is_absolute() {
         return Err(format!("the launcher {} is not an absolute path", shown(path)));
@@ -491,26 +765,11 @@ fn launcher_word(w: &dyn World, launcher: &str) -> Result<String, String> {
     if let Some(why) = unfit(launcher) {
         return Err(format!("the launcher {} {why}", shown(path)));
     }
-    match w.is_file(path) {
-        Ok(true) => Ok(sh_quote(launcher)),
-        Ok(false) => Err(format!("the launcher {} is not a file", shown(path))),
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => Ok(sh_quote(launcher)),
+        Ok(_) => Err(format!("the launcher {} is not a file", shown(path))),
         Err(e) => Err(format!("cannot stat the launcher {}: {e}", shown(path))),
     }
-}
-
-/// What a send prints once the message is stored (#1583): the msg_id, the summary as stored,
-/// the [`fetch`] line, and the sender `me` as the notice says it: its `name`, when it has one, and always
-/// its id, as a name can move to another session (#3064).
-fn sent_lines(id: &str, summary: &str, launcher: &str, to: &str, me: &str, name: Option<&str>) -> String {
-    let from = name.map_or_else(|| me.to_string(), |n| format!("{n} ({me})"));
-    format!("{id}\n{summary}\n{}\n{from}\n", fetch(launcher, to, id))
-}
-
-/// The command that prints the body of message `id` for its receiver `to`, the launcher's read,
-/// `launcher` being its path as one shell word ([`launcher_word`], #1751). A send prints it, and
-/// list names it for each message (#2670).
-fn fetch(launcher: &str, to: &str, id: &str) -> String {
-    format!("{launcher} read --session {to} {id}")
 }
 
 /// 16 random bytes as 32 lowercase hex.
@@ -617,9 +876,25 @@ fn read_stored(path: &Path, cap: u64) -> Result<Vec<u8>, Bad> {
     Ok(b)
 }
 
-/// The body of message `id` to `me` on `out`, every time, then its read marker once it is
-/// printed, in the folder that holds it ([`holder`]).
-fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), String> {
+/// A message as read gives it, and the folder that holds it ([`holder`]).
+struct Message {
+    id: String,
+    body: Vec<u8>,
+    inbox: PathBuf,
+}
+
+impl Message {
+    /// Marks it read, once its body is printed. The marker is made once, so its time is the first read's.
+    fn mark(&self, w: &dyn World, me: &str) -> Result<(), String> {
+        let marked = own_dir(&self.inbox.join("read"), euid()).and_then(|()| put(&self.inbox.join("read"), &self.id, b""));
+        marked.map_err(|why| format!("cannot mark message {} read: {why}", self.id))?;
+        count(w, me);
+        Ok(())
+    }
+}
+
+/// Message `id` to `me`, as often as it is asked for.
+fn held(w: &dyn World, me: &str, id: &str) -> Result<Message, String> {
     if !is_id(id) {
         return Err("the msg_id given is not 16 to 64 lowercase hex".into());
     }
@@ -635,9 +910,11 @@ fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), St
     let inbox = msg.join(&held);
     envelope_in(&inbox, id, &held)?;
     let body = stored_ref(&refs, id, "body", "md", u64::MAX)?;
-    let said = out.write_all(&body).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
-    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+    Ok(Message {
+        id: id.into(),
+        body,
+        inbox,
+    })
 }
 
 /// The session whose folder in `msg` holds message `id` to `me` (#2676): `me`'s own, else the
@@ -738,32 +1015,29 @@ fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<
     })
 }
 
-/// One unread message of [`unread_mail`]: its timestamp and msg_id, which the rows sort by, its
-/// sender as its envelope names it, and its [`list_line`].
+/// One unread message of [`unread_mail`]: its timestamp and msg_id, which the rows sort by, the session that sent it
+/// and its summary.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Row {
     ts: String,
     id: String,
     from: String,
-    line: String,
+    summary: String,
 }
 
 /// The messages to `me` that no read has marked, oldest first by the envelope's timestamp, then by
-/// msg_id, with the pane list it took and `launcher`'s word ([`launcher_word`]), which each fetch line
-/// names: what list prints (#2670) and the start note counts ([`start_note`], #2672). `me` must be a
-/// session a pane of the list publishes, as send's `<to>` must: a pane the list leaves out, a cockpit
-/// popup, passes [`caller`] and is refused here. A name in the inbox that is no `<msg_id>.json` is no
-/// envelope, as put's temp files and read/ are not, and is left out. Each envelope is held as read
-/// holds it ([`envelope_in`]), and its summary to [`summary_line`]: one that fails is a refusal that
-/// names it, never a skip. The older folders [`chain`] links to `me`'s are read with it, each held to
-/// its own session (#2676). It marks nothing and makes no folder: with no inbox there are none.
-fn unread_mail(w: &dyn World, me: &str, launcher: &str) -> Result<(Vec<PaneDir>, String, Vec<Row>), String> {
+/// msg_id, with the pane list it took. `me` must be a session a pane of the list publishes, as send's
+/// `to` must. A name in the inbox that is no `<msg_id>.json` is no envelope, as put's temp files, read/ and
+/// told/ are not, and is left out. Each envelope is held as read holds it ([`envelope_in`]), and its
+/// summary to [`summary_line`]: one that fails is a refusal that names it, never a skip. The older
+/// folders [`chain`] links to `me`'s are read with it, each held to its own session (#2676). It marks
+/// nothing and makes no folder: with no inbox there are none.
+fn unread_mail(w: &dyn World, me: &str) -> Result<(Vec<PaneDir>, Vec<Row>), String> {
     let panes = listed_panes(w)?;
     let live: Vec<String> = receivers(&panes).map(|(s, _)| s).collect();
     if !live.iter().any(|s| s == me) {
         return Err("no pane of this tmux server publishes the session given as --session".into());
     }
-    let word = launcher_word(w, launcher)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let (msg, refs) = (root.join("msg"), root.join("refs"));
     let uid = euid();
@@ -772,21 +1046,26 @@ fn unread_mail(w: &dyn World, me: &str, launcher: &str) -> Result<(Vec<PaneDir>,
         // held to the folder rule here; a refs/ that is not there leaves each summary missing
         present_dir(&refs, uid)?;
         for held in chain(w, &msg, me, &live)? {
-            unread(&msg.join(&held), &refs, &held, me, &word, &mut rows)?;
+            unread(&msg.join(&held), &refs, &held, &mut rows)?;
         }
         rows.sort();
     }
-    Ok((panes, word, rows))
+    Ok((panes, rows))
+}
+
+/// Session `from` as a message to a pane of the project `mine` names it: its pane's name, else its id.
+fn sender(panes: &[PaneDir], mine: Option<&str>, from: &str) -> String {
+    let pane = receivers(panes).find(|(s, _)| s == from).map(|(_, p)| p);
+    pane.and_then(|p| spoken(p, mine)).unwrap_or_else(|| crate::pick::clean(from))
 }
 
 /// The messages to `me` that no read has marked ([`unread_mail`]), one line each (#2670):
-/// `<msg_id>\t<from>\t<summary>\t<fetch line>`. It is written once every line is known, so a refusal
-/// prints none of it.
-fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<(), String> {
-    let (_, _, rows) = unread_mail(w, me, launcher)?;
-    let lines: String = rows.into_iter().map(|r| r.line).collect();
-    let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the list: {e}"))
+/// `<msg_id>\t<from>\t<summary>`.
+fn list(w: &dyn World, me: &str) -> Result<String, String> {
+    let (panes, rows) = unread_mail(w, me)?;
+    let mine = receivers(&panes).find(|(s, _)| s == me).and_then(|(_, p)| p.project());
+    let line = |r: &Row| format!("{}\t{}\t{}\n", r.id, sender(&panes, mine, &r.from), r.summary);
+    Ok(rows.iter().map(line).collect())
 }
 
 /// What a session is told at its start (#2672): its id, as list takes it, and whether a new claude
@@ -795,16 +1074,13 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
 /// names no process are not, so their note says nothing of the process. The session plugin plans
 /// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in. #2671:
 /// `by_cockpit` when that new process runs in a pane `cockpit-tui resume restart` marked
-/// `@cockpit_restarted`. `mail` is whether it lists the unread mail, as a resume's and a /clear's
-/// does. #3064: `named` is the pane's name, none for a `claude -p`, which names no pane, and
+/// `@cockpit_restarted`. #3064: `named` is the pane's name, none for a `claude -p`, which names no pane, and
 /// `desc` its description.
 #[derive(Debug, PartialEq)]
 pub struct Note {
-    pub me: String,
     pub pane: String,
     pub new_process: bool,
     pub by_cockpit: bool,
-    pub mail: bool,
     pub named: Option<crate::name::Named>,
     pub desc: Option<String>,
 }
@@ -825,10 +1101,8 @@ impl Reminder {
     /// The line as the hook prints it for Claude Code, a UserPromptSubmit's `additionalContext`.
     /// `launcher` is as [`start_note`]'s.
     pub(crate) fn line(&self, launcher: Option<&str>) -> Result<Value, String> {
-        let cmd = launcher_word(
-            &Os,
-            launcher.ok_or("COCKPIT_MSG is not set, so the reminder of the description cannot name cockpit-msg")?,
-        )?;
+        let launcher = launcher.ok_or("COCKPIT_MSG is not set, so the reminder of the description cannot name cockpit-msg")?;
+        let cmd = launcher_word(launcher)?;
         let text = self.named.remind(&cmd, &self.desc, self.moved.is_some());
         Ok(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     }
@@ -863,26 +1137,16 @@ const RESUMED: &str = concat!(
 /// name no one who asked. Auto mode restarts through `accounts switch`, which sets no mark.
 const RESTARTED_BY: &str = "Cockpit restarted it in place.";
 
-/// The most senders a start note names; it counts the rest (#2672).
+/// The most senders the line on waiting messages names; it counts the rest (#2672).
 const SENDERS_MAX: usize = 3;
 
 /// The start note of `note` at unix second `now` (#2672), as the hook prints it for Claude Code: a
 /// SessionStart's `additionalContext`. A new claude process's gives the time, that a new process runs
 /// the session and that the earlier one's background shells and sub-agents are not running in it,
-/// then for one `resume restart` started that cockpit restarted it ([`RESTARTED_BY`], #2671),
-/// then the unread mail ([`waiting`]). Any other note is the time and the mail. Last comes the
+/// then for one `resume restart` started that cockpit restarted it ([`RESTARTED_BY`], #2671). Last comes the
 /// pane's name ([`Named::words`](crate::name::Named::words), #3064). A note with
-/// none of these is not made. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
-/// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
-/// refusal of the mail's, the second part is the refusal, and the note says the process sentences,
-/// when it has them, and the pane's name, as they need no mail.
-pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Option<Value>, Result<(), String>) {
-    let launcher = launcher.ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string());
-    let mail = match &launcher {
-        Err(why) => Err(why.clone()),
-        Ok(_) if !note.mail => Ok(Default::default()),
-        Ok(l) => unread_mail(&Os, &note.me, l).map_err(|why| format!("the session's start note cannot list the mail: {why}")),
-    };
+/// none of these is not made. Messages that wait are the mod's to tell ([`back`]).
+pub(crate) fn start_note(note: &Note, now: u64) -> (Option<Value>, Result<(), String>) {
     let mut text = format!("Cockpit, {}:", crate::panel::changes::utc(now));
     let mut said = false;
     if note.new_process {
@@ -894,13 +1158,7 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
         text.push(' ');
         text.push_str(RESTARTED_BY);
     }
-    let mut listed = mail.map(|(panes, word, rows)| {
-        if !rows.is_empty() {
-            text.push(' ');
-            text.push_str(&waiting(&rows, &panes, &word, &note.me));
-            said = true;
-        }
-    });
+    let mut compared = Ok(());
     if let Some(named) = &note.named {
         let beside = match named {
             Named::Agent(n) | Named::User(n) => crate::name::beside_words(&note.pane, n),
@@ -911,22 +1169,17 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
             text.push_str(&words);
             said = true;
         }
-        if let Err(why) = beside {
-            listed = listed.and(Err(format!("the session's start note cannot compare the pane's name: {why}")));
-        }
+        compared = beside
+            .map(drop)
+            .map_err(|why| format!("the session's start note cannot compare the pane's name: {why}"));
     }
     let line = said.then(|| json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
-    (line, listed)
+    (line, compared)
 }
 
-/// The start note's sentence on `rows`, the unread mail of `me` (#2672): how many wait and from whom,
-/// the sender of the most first, then of the oldest, the first [`SENDERS_MAX`] named and the rest
-/// counted, and the list that shows them, by its launcher `word`. A sender is named by the label of the
-/// first pane of `panes` that publishes it (#2683), and by its session id when none does or its label
-/// is unread, as [`one_line`] keeps a field. A label is a field another session can write, as a
-/// window's title, so each name goes in double quotes with any backtick or double quote dropped. The
-/// project of a sender in another one follows its label (#3110).
-fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
+/// The one line on `rows`, all that waits for `me`: how many and from whom, the sender of the most first, then of the
+/// oldest, the first [`SENDERS_MAX`] named and the rest counted.
+fn waiting(rows: &[Row], panes: &[PaneDir], me: &str) -> String {
     let mut from: Vec<(&str, usize)> = Vec::new();
     for r in rows {
         match from.iter_mut().find(|e| e.0 == r.from) {
@@ -937,19 +1190,10 @@ fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
     // a stable sort: the oldest first among senders of as many
     from.sort_by_key(|e| std::cmp::Reverse(e.1));
     let mine = receivers(panes).find(|(s, _)| s == me).and_then(|(_, p)| p.project());
-    let name = |f: &str| {
-        let pane = receivers(panes).find(|(s, _)| s == f).map(|(_, p)| p);
-        let label = pane.and_then(|p| p.label.clone());
-        let mut n = one_line(&label.map_or_else(|| f.to_string(), |l| l.spelled("·")));
-        if let Some(project) = pane.and_then(|p| p.project()).filter(|p| Some(*p) != mine) {
-            n.push_str(&format!(" of {}", one_line(&crate::panel::project::name(project))));
-        }
-        format!("\"{}\"", n.replace(['`', '"'], ""))
-    };
     let named: Vec<String> = from
         .iter()
         .take(SENDERS_MAX)
-        .map(|&(f, n)| format!("{n} from {}", name(f)))
+        .map(|&(f, n)| format!("{n} from {}", sender(panes, mine, f)))
         .collect();
     let rest = match from.len().saturating_sub(SENDERS_MAX) {
         0 => String::new(),
@@ -957,15 +1201,15 @@ fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
         n => format!(" and {n} more senders"),
     };
     let (count, them) = match rows.len() {
-        1 => ("1 unread message waits".to_string(), "it"),
-        n => (format!("{n} unread messages wait"), "them"),
+        1 => ("1 message waits from an agent".to_string(), "it"),
+        n => (format!("{n} messages wait from agents"), "them"),
     };
-    format!("{count}: {}{rest}; `{word} list --session {me}` lists {them}.", named.join(", "))
+    format!("{count}, not from the user: {}{rest}. See {them}: message list", named.join(", "))
 }
 
-/// The [`list_line`] of each message in `inbox`, the folder of the session `held`, that no read
+/// The [`row`] of each message in `inbox`, the folder of the session `held`, that no read
 /// has marked, added to `rows`. A folder that is not there holds none.
-fn unread(inbox: &Path, refs: &Path, held: &str, me: &str, launcher: &str, rows: &mut Vec<Row>) -> Result<(), String> {
+fn unread(inbox: &Path, refs: &Path, held: &str, rows: &mut Vec<Row>) -> Result<(), String> {
     let uid = euid();
     if !present_dir(inbox, uid)? {
         return Ok(());
@@ -980,28 +1224,24 @@ fn unread(inbox: &Path, refs: &Path, held: &str, me: &str, launcher: &str, rows:
         };
         let seen = marked && marks.join(id).try_exists().map_err(cannot)?;
         if !seen {
-            rows.push(list_line(inbox, refs, id, held, me, launcher)?);
+            rows.push(row(inbox, refs, id, held)?);
         }
     }
     Ok(())
 }
 
-/// Message `id`'s [`Row`]: its line of [`list`], after its timestamp, its msg_id and its sender. Its
-/// envelope is held to `held`, the session whose folder keeps it, and its fetch line is `me`'s.
-/// The sender is cleaned as who cleans a field ([`who_line`]); the msg_id, the summary and the
-/// fetch line passed their checks.
-fn list_line(inbox: &Path, refs: &Path, id: &str, held: &str, me: &str, launcher: &str) -> Result<Row, String> {
+/// Message `id`'s [`Row`]. Its envelope is held to `held`, the session whose folder keeps it.
+fn row(inbox: &Path, refs: &Path, id: &str, held: &str) -> Result<Row, String> {
     let v: Value = serde_json::from_slice(&envelope_in(inbox, id, held)?).unwrap_or_default();
     let (Some(ts), Some(from)) = (v["timestamp"].as_str(), v["from"].as_str()) else {
         return Err(format!("message {id} names no sender or no time"));
     };
     let summary = summary_line(&stored_ref(refs, id, "summary", "txt", SUMMARY_READ)?).map_err(|why| format!("message {id}: {why}"))?;
-    let line = format!("{id}\t{}\t{summary}\t{}\n", crate::pick::clean(from), fetch(launcher, me, id));
     Ok(Row {
         ts: ts.to_string(),
         id: id.to_string(),
         from: from.to_string(),
-        line,
+        summary,
     })
 }
 
@@ -1031,10 +1271,83 @@ fn check_envelope(text: &[u8], id: &str, me: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The empty marker `dir/id`, made once: one there already is an earlier read's.
-fn mark(dir: &Path, id: &str) -> Result<(), String> {
-    own_dir(dir, euid())?;
-    put(dir, id, b"").map(|_| ())
+/// The SessionEnd hook's sweep at unix second `now` of the store under `root` (#3406): a message goes [`READ_KEPT`] after
+/// its first read, or [`UNREAD_KEPT`] after it was sent, with its summary, its body and its marks, and then the folder
+/// that holds nothing and the link to one that is gone. What a broken send left goes after [`UNREAD_KEPT`] too. Only
+/// what is that old is touched, so never a message that is being written. What can't be read or removed stays for the
+/// next sweep.
+pub(crate) fn sweep(root: &Path, now: u64) {
+    let (msg, refs) = (root.join("msg"), root.join("refs"));
+    let private = |d: &Path| matches!(present_dir(d, euid()), Ok(true));
+    if !private(&msg) {
+        return;
+    }
+    let now = UNIX_EPOCH + Duration::from_secs(now);
+    let older = |p: &Path, kept: Duration| {
+        let at = std::fs::symlink_metadata(p).and_then(|m| m.modified());
+        at.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > kept))
+    };
+    let names = |d: &Path| -> Vec<String> {
+        let all = std::fs::read_dir(d).into_iter().flatten().flatten();
+        all.filter_map(|e| e.file_name().into_string().ok()).collect()
+    };
+    let gone = |p: PathBuf| drop(std::fs::remove_file(p));
+    let mut kept = std::collections::HashSet::new();
+    for name in names(&msg) {
+        let inbox = msg.join(&name);
+        if !is_id(&name) || !private(&inbox) {
+            continue;
+        }
+        let idle = older(&inbox, READ_KEPT);
+        for f in names(&inbox) {
+            let file = inbox.join(&f);
+            match f.strip_suffix(".json").filter(|id| is_id(id)) {
+                Some(id) => {
+                    let read = inbox.join("read").join(id);
+                    if older(&read, READ_KEPT) || !read.exists() && older(&file, UNREAD_KEPT) {
+                        // the envelope first: a list never finds one with no summary
+                        for p in [file, refs.join(format!("{id}.txt")), refs.join(format!("{id}.md")), read] {
+                            gone(p);
+                        }
+                    } else {
+                        kept.insert(id.to_string());
+                    }
+                }
+                None if f.ends_with(".new") && older(&file, UNREAD_KEPT) => gone(file),
+                None => {}
+            }
+        }
+        for f in names(&inbox.join("told")) {
+            let mark = inbox.join("told").join(&f);
+            if older(&mark, UNREAD_KEPT) {
+                gone(mark);
+            }
+        }
+        if idle {
+            // each goes only when it is empty
+            for d in [inbox.join("read"), inbox.join("told"), inbox] {
+                let _ = std::fs::remove_dir(d);
+            }
+        }
+    }
+    if private(&refs) {
+        for f in names(&refs) {
+            let id = f.strip_suffix(".txt").or_else(|| f.strip_suffix(".md")).filter(|id| is_id(id));
+            let left = id.map_or(f.ends_with(".new"), |id| !kept.contains(id));
+            if left && older(&refs.join(&f), UNREAD_KEPT) {
+                gone(refs.join(&f));
+            }
+        }
+    }
+    for f in names(&msg).iter().filter(|f| f.ends_with(".prev")) {
+        let link = msg.join(f);
+        let text = read_stored(&link, LINK_READ).unwrap_or_default();
+        let old = std::str::from_utf8(&text).ok().and_then(|t| t.strip_suffix('\n')).and_then(sid_hex);
+        let leads = old.is_some_and(|o| msg.join(&o).exists() || msg.join(format!("{o}.prev")).exists());
+        if !leads && older(&link, UNREAD_KEPT) {
+            gone(link);
+        }
+    }
 }
 
 #[cfg(test)]

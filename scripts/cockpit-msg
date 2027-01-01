@@ -1,29 +1,20 @@
 #!/usr/bin/env bash
-# cockpit-msg: the board's `cockpit-tui msg`, for the cockpit-events mod's send tool, for the fetch
-# line a send prints, for an agent that lists the sessions it can send to, and for one that lists
-# its unread messages (#1583, #1751, #2670, docs/mod.md "Send tool"). name gives this pane the name and
-# description its Claude chose, cockpit-tui name --own (#3064).
+# cockpit-msg: messages between the agents of this tmux server, `cockpit-tui msg` (#1583, #2670, #3406), and
+# the name and description a Claude gives its own pane, `cockpit-tui name --own` (#3064).
 #   cockpit-msg who
-#   cockpit-msg to <name>
-#   cockpit-msg send --session <id> <to> <summary-file> <body-file>
-#   cockpit-msg read --session <id> <msg_id>
 #   cockpit-msg list --session <id>
+#   cockpit-msg read --session <id> <msg_id>
+#   cockpit-msg send --session <id> <to> <summary>, with the body on stdin
 #   cockpit-msg name <Name> "<description>"
+# The cockpit-events mod runs it too, with the verbs call, back, told and full (docs/mod.md, "Message tool").
 # It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run, gives no
 # --version within TUI_BOUND or is older than TUI_MIN, and one not asked with no timeout on PATH,
 # get one line on stderr and exit 1, and msg does not run. The line is lib/tui.sh's tui_refusal,
 # by tui_check's code (#1739, #2099, #2152, #2154).
-# send, read and list keep the store in the state folder lib/hook.sh's scrub_state leaves: under
-# Claude Code's env scrub the tmux server's, as for the hooks (#1622), so a session under the scrub
-# and one without it keep one store (#1751). With the scrub on and no server answering, they say
-# SCRUB_NO_STATE and exit 1, msg's own code for a refusal, and msg does not run. who keeps nothing.
-# send and list hand the board this script's resolved path as --launcher, and the board names it in
-# each fetch line, so the receiver's read comes through here too (#2670). An argument, not a
-# variable: a variable would reach every child of the board, and one left in a caller's environment
-# would pass a send run as the board itself. Every board that meets TUI_MIN takes send's --launcher
-# (#1898). list is newer: a board that meets TUI_MIN but has no msg list answers it with its usage
-# and exit 2, until a release with list moves TUI_MIN (#2670). to is newer too, and
-# the send tool runs it first, so such a board stores nothing (#3064).
+# The store is in the state folder lib/hook.sh's scrub_state leaves: under Claude Code's env scrub the
+# tmux server's, as for the hooks (#1622), so a session under the scrub and one without it keep one
+# store (#1751). With the scrub on and no server answering, it says SCRUB_NO_STATE and exits 1,
+# msg's own code for a refusal, and msg does not run. who keeps nothing.
 # The output and the exit are the board's.
 set -u
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -37,15 +28,8 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 tui_check >/dev/null; rc=$?
 [ "$rc" = 0 ] || { tui_refusal "$rc"; printf 'cockpit-msg: %s\n' "$REPLY" >&2; exit 1; }
 case ${1:-} in
-    send|read|list) scrub_state || { printf 'cockpit-msg: %s\n' "$SCRUB_NO_STATE" >&2; exit 1; } ;;
-esac
-case ${1:-} in
-    send|list) ;;
     name) shift; exec "$COCKPIT_TUI_BIN" name --own "$@" ;;
-    *) exec "$COCKPIT_TUI_BIN" msg "$@" ;;
+    who) ;;
+    *) scrub_state || { printf 'cockpit-msg: %s\n' "$SCRUB_NO_STATE" >&2; exit 1; } ;;
 esac
-self=$(cd -P -- "${d%/*}" && pwd) || exit 1
-verb=$1
-shift
-# a board older than msg list answers a list with its usage and exit 2 (#2670)
-exec "$COCKPIT_TUI_BIN" msg "$verb" --launcher "$self/${d##*/}" "$@"
+exec "$COCKPIT_TUI_BIN" msg "$@"

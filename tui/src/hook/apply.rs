@@ -41,6 +41,7 @@ pub fn apply(root: &Path, ops: &[Op]) -> Vec<String> {
                     sweep(&d, *dir, *before);
                 }
             }
+            Op::Mail { now } => crate::msg::sweep(root, *now),
             Op::Create { dir, name, text } => {
                 if let Err(why) = create(&root.join(dir.name()), name, text) {
                     unmade.push(format!("cannot make {}/{name}: {why}", dir.name()));
