@@ -56,7 +56,8 @@ let isOwed = false
 // The file the SessionEnd hook leaves the wakes in when this session is closed with messages it did not
 // read, as the board named it. It is there only then.
 let closing
-// The notices whose line is queued here. They are read once a turn answered (noticesRead).
+// The notices whose line is queued here. They are read once a turn answered (noticesRead). A reload
+// starts an empty list, and the board names them again.
 let shown = []
 const inTurn = step => {
   const run = queue.then(step)
@@ -152,7 +153,7 @@ export async function comeBack($) {
     const { text, ids, notices = [], isEarly = false, closing: file } = JSON.parse(await ask($, 'back'))
     isOwed = isEarly
     closing = file
-    if (text === undefined) return
+    if (text === undefined) return void shown.push(...notices)
     const done = await $.prompt.submit({ text, wait: false })
     if (done.drop !== undefined) return void (isOwed = true)
     await inTurn(() => toldAll($, ids))
@@ -170,7 +171,7 @@ export function noticesRead($, e) {
   if (e.reason !== 'answer' || shown.length === 0) return
   const ids = shown
   shown = []
-  void inTurn(() => ask($, 'told', ids)).catch(() => {})
+  void inTurn(() => ask($, 'heard', ids)).catch(() => {})
 }
 
 // No file means that no agent is to hear of this end, and it costs no program.

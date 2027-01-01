@@ -291,7 +291,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `message: a line dropped after Esc comes after the next prompt the person sends` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent that is closed wakes its writers, and notices that wait together wake their writer once` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody` | tests/run.sh |
-| messages between claudes | `message: a claude that is gone with no SessionEnd leaves the notice too, for the board` | tests/run.sh |
+| messages between claudes | `message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | a claude keeps its description current | `a prompt reminds a claude once of a description that is 30 minutes old or has no time, only in a mode that runs the command without asking, and a new one has up to 45 columns` | tests/run.sh |
 | a `/rename` names the pane | `a /rename in Claude Code names the pane as one typed in tmux does, no agent replaces it, the later of the two typed names wins, and a title that can't be a name or is taken leaves the pane's and says so once, and a session resumed in its pane gets its agent's name back` | tests/run.sh |
