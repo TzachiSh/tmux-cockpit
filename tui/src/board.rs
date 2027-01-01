@@ -2776,7 +2776,7 @@ fn mail(p: &Pane) -> Option<(usize, &'static str)> {
     (shown && p.unread > 0).then_some((p.unread, by))
 }
 
-/// What a row says of its agent: the question it waits with, what failed or the messages that wait, else its task. The row you are on names the
+/// What a row says of its agent: the question it waits with or what failed, else its task. The row you are on names the
 /// task of an agent that waits too, as the question stands in the frame over the list.
 fn task(p: &Pane, sel: bool) -> String {
     match p.state {
