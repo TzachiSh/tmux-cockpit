@@ -6371,6 +6371,8 @@ ow_wait() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_unrea
 ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back)|$(ow_msg 0 told) $(ow_msg 0 told) $(ow_msg 0 back)"
 is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once" \
    '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list"}|new seen {}' "$ow_got2"
+# one that ran before cockpit kept its address has it from its next prompt
+"$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_socket; ow_say 0 ask >/dev/null
 ow_got2="$(ow_send 1 Builder 'Tests `pass` $(touch ran)')"
 ow_id=$(grep -o 'read [0-9a-f]*' "$OWD/said.1"); ow_id=${ow_id#read }
 ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 told "$ow_id") $(ow_msg 0 told "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"

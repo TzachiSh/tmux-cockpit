@@ -1662,7 +1662,7 @@ with the name of the claude that wrote it, as in `@cockpit_claude_pid`, and coun
 
 | Option | What it holds |
 |---|---|
-| `@cockpit_socket` | the path of the socket on which that claude takes messages, from its SessionStart hook |
+| `@cockpit_socket` | the path of the socket on which that claude takes messages, from its SessionStart hook and, when the pane has another or none, its next prompt's |
 | `@cockpit_mail` | `open` when its mod takes wakes, `full` at the limit of 3. Not there: the mod is older or missing |
 | `@cockpit_unread` | how many messages it has not read, written after each send and each read |
 

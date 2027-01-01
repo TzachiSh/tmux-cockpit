@@ -75,7 +75,6 @@ impl Plugin for Session {
             // ended. One the hook cannot name leaves none, an older claude's neither.
             seen.trace = Some(claude.as_ref().map_or("", |m| crate::data::agents::trace(m, &had.pane_pid)));
             seen.claude = (anew || claude.is_some()).then_some(claude);
-            seen.socket = cx.socket.filter(|_| matches!(ev.body, Body::SessionStart(_))).map(String::from);
         }
         // #3009: a start and a prompt come from the claude in front, so tmux names the pane by it
         // then. A Stop or a folder change can end late, with another agent in front, and stores the
@@ -132,10 +131,11 @@ impl Plugin for Session {
             .clone()
             .unwrap_or_else(|| Some(had.pid.clone()))
             .filter(|m| ours && !m.is_empty());
-        let me = me.filter(|m| {
-            cx.claude_pid.is_some_and(|p| !crate::name::prints(p))
-                && session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had).as_ref() == Some(m)
-        });
+        let me = me.filter(|m| session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had).as_ref() == Some(m));
+        if matches!(ev.body, Body::SessionStart(_) | Body::UserPromptSubmit(_)) {
+            seen.socket = me.as_ref().zip(cx.socket).map(|(m, s)| format!("{m} {s}"));
+        }
+        let me = me.filter(|_| cx.claude_pid.is_some_and(|p| !crate::name::prints(p)));
         let retitle = me.as_ref().and_then(|_| session::retitle(ev, &seen, &had));
         let me = me.filter(|_| missing);
         let (mut remind, mut fill) = (None, None);

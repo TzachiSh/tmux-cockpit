@@ -33,8 +33,8 @@ const LINKS_MAX: usize = 16;
 /// file.
 const LINK_READ: u64 = 38;
 
-/// The address Claude Code takes messages at, `<claude> <socket path>`, which the SessionStart hook
-/// writes (crate::hook::session). `<claude>` is as in `@cockpit_claude_pid`, so one left by an earlier
+/// The address Claude Code takes messages at, `<claude> <socket path>`, which the hooks of a
+/// SessionStart and a prompt write (crate::hook::session). `<claude>` is as in `@cockpit_claude_pid`, so one left by an earlier
 /// process is none. The token beside the socket is never read.
 pub(crate) const SOCKET: &str = "@cockpit_socket";
 /// What the receiver's mod said of itself, `<claude> open` or `<claude> full`: it is loaded, and whether it

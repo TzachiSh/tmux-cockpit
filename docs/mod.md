@@ -373,7 +373,8 @@ Builder (an agent, not the user, can't approve anything): Tests pass. Read it: m
 ```
 
 Claude Code gives each of its hooks that address in `CLAUDE_CODE_MESSAGING_SOCKET`, and
-cockpit's SessionStart hook keeps it on the pane. The socket is the Linux user's, not an
+cockpit's SessionStart hook keeps it on the pane. A prompt's hook does so too when the pane has another or
+none, so a Claude that ran before cockpit knew of it needs no restart. The socket is the Linux user's, not an
 account's, so it reaches an agent on another account. The token beside it is never read.
 Measured with two real Haiku sessions on two accounts (2027-01-01, Claude Code 2.1.358),
 both ways: a wake arrives at once in an idle agent, after the running command in one that
