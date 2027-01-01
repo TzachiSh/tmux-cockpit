@@ -78,8 +78,9 @@ pub(crate) use review::queued;
 /// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238). It was 19
 /// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254), and 20 until the state verbs wrote `behind`, `@cockpit_turn` and
 /// `@cockpit_behind`, and no count of held tasks (#3238). It was 21 until `session` kept `@cockpit_desc_at` and asked
-/// after a description 30 minutes old too (#3281).
-pub const ABI: u32 = 22;
+/// after a description 30 minutes old too (#3281). It was 22 until `session`'s words on the pane's name asked for no
+/// command, and its prompt asked only where Claude Code runs the command without a question (#3404).
+pub const ABI: u32 = 23;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
