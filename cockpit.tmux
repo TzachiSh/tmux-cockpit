@@ -64,7 +64,7 @@ declare -F own_tmpdir >/dev/null ||
 tmux set-option -gu @cockpit_load_hint
 # Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
 # gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
-# wake, [12] the open panels, [13] a new session's number, [14] the pane that is opened, [15] the popups of a client that left. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
+# wake, [12] the open panels, [13] a session's number and its key, [14] the pane that is opened, [15] the popups of a client that left. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -721,8 +721,6 @@ for d in 9 8 7 6 5 4 3 2 1; do
     list="#{S:#{?#{==:#{@cockpit_num},$d},#{E:@cockpit_go_name},}}$list"
 done
 tmux set-option -g @cockpit_num_free "$free"
-tmux set-hook -g 'session-created[13]' \
-    'run-shell -C "set-option -F -t \"#{hook_session}\" @cockpit_num \"##{E:@cockpit_num_free}\""'
 tmux run-shell -C "#{S/i:#{?#{@cockpit_num},,set-option -F -t '#{session_id}' @cockpit_num '##{E:@cockpit_num_free#}' ;}}"
 
 # prefix 0, a session's number, a window's number. The session's opens it at once, and the window's may be left out.
@@ -731,15 +729,12 @@ tmux run-shell -C "#{S/i:#{?#{@cockpit_num},,set-option -F -t '#{session_id}' @c
 # loses the mouse and the start mark of a paste, so only the keys that are bound there when cockpit loads get it.
 # go_wait goes into a binding. Each wait takes the next number and leaves it for its client, and its end asks for that
 # number alone. The client's activity won't do: a focus event moves it and leaves the table as it is.
-go_wait() {                   # <seconds>
-    cat <<EOF
-set-option -gF @cockpit_wait_n '#{e|+:#{@cockpit_wait_n},1}'
-    set-option -gF '@cockpit_wait_#{client_pid}' '#{@cockpit_wait_n}'
-    run-shell -b -d $1 -C "if-shell -F '##{==:##{@cockpit_wait_#{client_pid}},#{@cockpit_wait_n}}' {
-        set-option -gu @cockpit_wait_#{client_pid}
-        if-shell -F '##{m:cockpit-go*,##{client_key_table}}' 'switch-client -T root'
-    }"
-EOF
+go_wait() {                   # <seconds>, in one line
+    printf '%s' "set-option -gF @cockpit_wait_n '#{e|+:#{@cockpit_wait_n},1}' ; " \
+        "set-option -gF '@cockpit_wait_#{client_pid}' '#{@cockpit_wait_n}' ; " \
+        "run-shell -b -d $1 -C \"if-shell -F '##{==:##{@cockpit_wait_#{client_pid}},#{@cockpit_wait_n}}' { " \
+        "set-option -gu @cockpit_wait_#{client_pid} ; " \
+        "if-shell -F '##{m:cockpit-go*,##{client_key_table}}' 'switch-client -T root' }\""
 }
 if [ -n "$gk" ]; then
     skey go "$gk" <<EOF || gk=""
@@ -752,17 +747,26 @@ EOF
 fi
 for t in window none; do tmux unbind-key -a -q -T "cockpit-go-$t"; done   # a key you bind no more
 no_num='display-message "cockpit: no session has that number"'
+# A number's key holds its session's id as plain text (#3447). Since tmux 3.9 the next key does not wait for a
+# command that waits, such as the run-shell -C that read the id at the press, so a window's number typed right
+# after was looked up in the wrong table. @cockpit_go_bind binds the nine keys from the numbers as they are, and
+# runs at the load and when a session is made or closed: a session keeps its number and its id until it closes.
+# go_esc makes a binding's text stand in the format as it is: the format's own #, comma and closing brace.
+go_esc() { local t=${1//#/##}; t=${t//,/#,}; printf '%s' "${t//\}/#\}}"; }
+go_to=$(go_esc " ; switch-client -T cockpit-go-window ; $(go_wait 2) }")
+go_none=$(go_esc "{ switch-client -T cockpit-go-none ; $no_num ; $(go_wait 2) }")
+go_bind=''
+for d in 1 2 3 4 5 6 7 8 9; do
+    go_bind="$go_bind#{?#{S:#{?#{==:#{@cockpit_num},$d},1,}},bind-key -T cockpit-go $d { switch-client -t '#{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'$go_to,bind-key -T cockpit-go $d $go_none} ; "
+done
+# The last brace is a format, so a text that tmux cut has none, does not parse, and binds nothing.
+tmux set-option -g @cockpit_go_bind "if-shell -F 1 { $go_bind#{?pid,#},}"
+tmux set-hook -g 'session-created[13]' \
+    'run-shell -C "set-option -F -t \"#{hook_session}\" @cockpit_num \"##{E:@cockpit_num_free}\"" ; run-shell -C "#{E:@cockpit_go_bind}"'
+tmux set-hook -g 'session-closed[13]' 'run-shell -C "#{E:@cockpit_go_bind}"'
+tmux run-shell -C '#{E:@cockpit_go_bind}'
 {
     for d in 1 2 3 4 5 6 7 8 9; do cat <<EOF
-bind-key -T cockpit-go $d if-shell -F '#{S:#{?#{==:#{@cockpit_num},$d},1,}}' {
-    run-shell -C "switch-client -t '#{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'"
-    switch-client -T cockpit-go-window
-    $(go_wait 2)
-} {
-    switch-client -T cockpit-go-none
-    $no_num
-    $(go_wait 2)
-}
 bind-key -T cockpit-go-window $d if-shell -F '#{W:#{?#{==:#{window_index},$d},1,}}' {
     select-window -t :=$d
 } {
