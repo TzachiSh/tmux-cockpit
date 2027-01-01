@@ -1803,6 +1803,11 @@ pub fn claude_pane() -> String {
     format!("#{{?{},{RESTARTING},{PANE_PID}}}", crate::data::restarting!())
 }
 
+/// The call that ends the state of `pane`, as a SessionStart sends it, for a restart that ends the claude there.
+pub fn ended_call(pane: &str) -> Vec<String> {
+    request_call(pane, Req::Off(Some(crate::hook::queued(pane))), None, None)
+}
+
 /// What [`left_behind`] asks of a pane, for one tmux read after its [`claude_pane`]. The server's pid ends
 /// it, so a row that tmux's format time limit cut has none, and [`left_behind`] takes no live pane's
 /// then. A dead pane's goes by its mark alone, which a cut leaves out or whole.
