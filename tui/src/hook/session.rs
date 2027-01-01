@@ -451,8 +451,9 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     }
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
         let own = claude.is_some() && crate::data::loaded_claude(&had.mark) == claude.as_deref();
-        // a bill, or a mod that held one, is the claude's before or this one's, which nobody can tell apart
-        let clean = !had.billed && (own || had.mark.is_empty()) && had.restarted.is_none();
+        // a bill, or the mark `held`, is the claude's before or this one's, which nobody can tell apart. A loaded mark
+        // with no bill is the login's, also one that a crashed claude left
+        let clean = !had.billed && had.mark != "held" && had.restarted.is_none();
         let fresh = new.filter(|_| clean && seen.launch && !seen.resumed);
         for o in crate::data::BILL {
             match fresh {
@@ -642,6 +643,16 @@ mod tests {
         assert_eq!(start(h(""), false), format!("set-option -p -t %1 @cockpit_rl_from {ID}_0_-_-_-_-"));
         assert_eq!(start(h(""), true), unset, "resumed");
         assert_eq!(start(Had { billed: true, ..h("") }, false), unset, "a bill");
+        let marked = |mark: &str| Had {
+            mark: mark.into(),
+            ..h("4343:1")
+        };
+        assert_eq!(
+            start(marked("loaded 4343:1"), false),
+            start(h(""), false),
+            "the mod of a crashed claude"
+        );
+        assert_eq!(start(marked("held"), false), unset, "the mod was held");
         // #2671: the restart mark goes at a SessionStart whatever process it names
         for named in [true, false] {
             let marked = Had {

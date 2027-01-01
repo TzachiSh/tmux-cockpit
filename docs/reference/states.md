@@ -285,7 +285,7 @@ cancels a run between the two, or tmux does not answer, the next line files that
 line that shows something new.
 
 The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new session's limits come with its first
-answer. Where a bill was on the pane, in a resumed session and after a restart by cockpit, the first line only sets the mark, and the limits
+answer. Where a bill or the account mod's mark `held` was on the pane, in a resumed session and after a restart by cockpit, the first line only sets the mark, and the limits
 come with the first answer after it. A payload with no such time never counts, and
 `tui.log` says so once for each claude.
 
