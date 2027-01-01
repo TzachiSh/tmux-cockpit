@@ -1391,6 +1391,14 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
     all.push((here_mark(th), "where you are, the pane you opened the board from"));
     if list {
         all.push((
+            Span::styled(format!("{} shop", th.g.dot), Style::new().fg(th.meta)),
+            "behind a name: the agent's tmux session",
+        ));
+        all.push((
+            Span::styled("account ?", Style::new().fg(th.meta)),
+            "cockpit can't tell which account pays. i says why",
+        ));
+        all.push((
             Span::styled("wk/", Style::new().fg(th.meta)),
             "a worktree, a second folder of the project",
         ));
@@ -2719,8 +2727,8 @@ const NAME_W: usize = 26;
 /// From this width, that of the list in a window of 120 columns, each name has its session behind it, and its column is this wide.
 const SESSION_FROM: usize = 108;
 const NAME_AND_SESSION_W: usize = 34;
-/// The account's column, from [`ACTION_FROM`] on. Of a longer name it keeps what the accounts window does.
-const ACCOUNT_W: usize = crate::fleet::accounts_pick::NAME_MAX + 2;
+/// The account's column, from [`ACTION_FROM`] on, two behind a name counted. The part over the list has more of a long one.
+const ACCOUNT_W: usize = 14;
 /// A new task has 45 columns at most (`cockpit-tui name`), one from before that limit 60, so neither is cut there.
 const TASK_W: usize = 62;
 /// The last action's column and that of the time. The longest action is `Message`, and two spaces stand after it.

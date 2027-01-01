@@ -814,6 +814,9 @@ signs
 –         ended
 ◆         changes for you to review
 ←         where you are, the pane you opened the board from
+· shop    behind a name: the agent's tmux session
+account ?  cockpit can't tell which account pays. i says why
+wk/       a worktree, a second folder of the project
 5m        for how long, such as waiting or working
 ▎         the row you are on
 not updated  tmux does not answer, so what you see is old
