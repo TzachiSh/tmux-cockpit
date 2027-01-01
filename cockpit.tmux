@@ -582,7 +582,7 @@ tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_na
 # Any other tab click begins with a press, and MouseDown1Status below then ends what an earlier drag left.
 # In copy mode the release would be keys, so the panel gets none there, and the window stays all the same.
 drag_on="if-shell -F -t '{active}' '#{!:#{pane_in_mode}}' { send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d }"
-drag_out=(set-option -gu @cockpit_press '\;' if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
+drag_out=(set-option -gu @cockpit_press '\;' if-shell -F -t '{active}' '#{&&:#{E:@cockpit_floats},#{!=:#{selection_start_x},}}'
   "send-keys -t '{active}' MouseDragEnd1Pane")
 drag_to='#{&&:#{@cockpit_for},#{mouse_sgr_flag}}'
 drag_in="if-shell -F -t '{active}' '$drag_to' \"$drag_on\""
@@ -699,7 +699,7 @@ fi
 # shrinks a floating pane with its window, as when a phone looks at it, and never grows it back.
 for h in window-pane-changed window-resized; do
     tmux set-hook -g "${h}[12]" \
-        "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},#{E:@cockpit_panel_put} ;,}}'"
+        "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{E:@cockpit_floats}},#{E:@cockpit_panel_put} ;,}}'"
 done
 
 # A pane that closes wakes each open panel, which asks whether it was its own (push::watch_pane), and
