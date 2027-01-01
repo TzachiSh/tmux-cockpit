@@ -892,7 +892,7 @@ ahead of your `Enter`, nothing is sent until one more. Of two answers sent at on
 
 An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
 send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. An answer in your own words stays
-open then. What you type behind it stays in the field, where `Enter` is a new line. Only `esc` goes back then, and the words
+open then. What you type behind it stays in the field, where `Enter` is a new line, and the line under it says `This is not sent`. Only `esc` goes back then, and the words
 go to tmux's paste list. With an empty field `Enter` goes back too.
 An answer by number alone closes by itself. What you type is in
 `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of

@@ -11,6 +11,7 @@ use crate::store::LocalStore;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -230,8 +231,7 @@ impl Popup {
         };
         // an answer by number alone closes by itself
         if self.on && (typed || !self.sending()) {
-            let stay = if words.is_empty() { "" } else { ". Your words stay" };
-            (self.ended, self.went, self.risks) = (Some(says + stay), Went::None, None);
+            (self.ended, self.went, self.risks) = (Some(says), Went::None, None);
             return None;
         }
         Some(says + &self.keep_words())
@@ -469,18 +469,21 @@ impl Popup {
     }
 
     /// What stands under the answers, and whether it is bad news.
-    pub(super) fn says(&self) -> (&str, bool) {
+    pub(super) fn says(&self) -> (Cow<'_, str>, bool) {
         if let Some(says) = &self.ended {
-            return (says, false);
+            // an Enter here may be meant to send them too
+            let more = if self.lines() { ". This is not sent" } else { "" };
+            return (format!("{says}{more}").into(), false);
         }
-        match (&self.went, self.open) {
+        let (says, bad) = match (&self.went, self.open) {
             (Went::Sending(_), _) => ("Sending", false),
-            (Went::Not(why), _) => (why, true),
+            (Went::Not(why), _) => (why.as_str(), true),
             (Went::Changed, _) => ("Another board changed your answer", false),
             (Went::None, Open::Yes) => ("", false),
             (Went::None, Open::Over) => ("Too late to answer here. Enter opens it", false),
             (Went::None, Open::No) => ("Answer it in its pane. Enter opens it", false),
-        }
+        };
+        (says.into(), bad)
     }
 
     /// Where the words of agent `pane` are kept, in the folder and for the server that the message box has.

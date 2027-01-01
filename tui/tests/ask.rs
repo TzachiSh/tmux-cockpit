@@ -210,7 +210,7 @@ fn a_question_that_ends_under_the_typing_keeps_the_keys_until_esc() {
     drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();
     let drawn = drawn.backend().to_string();
     assert!(
-        drawn.contains("explicitly") && !drawn.contains("first") && drawn.contains("Lead has your answer"),
+        drawn.contains("explicitly") && !drawn.contains("first") && drawn.contains("Lead has your answer. This is not sent"),
         "{drawn}"
     );
     assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Chose);

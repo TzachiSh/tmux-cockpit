@@ -556,8 +556,8 @@ impl Popup {
     /// What it says of itself under the answers, in `w` columns.
     fn said(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
         match self.says() {
-            ("", _) => vec![],
-            (says, bad) => many(says, w, " ", Style::new().fg(if bad { th.needs } else { th.meta })),
+            (says, _) if says.is_empty() => vec![],
+            (says, bad) => many(&says, w, " ", Style::new().fg(if bad { th.needs } else { th.meta })),
         }
     }
 
