@@ -461,8 +461,8 @@ window, session and fleet sums and the boards' wake in one guarded tmux call, wh
 state, and writes nothing of the pane's own, which the hook verbs write. It exits 0 when tmux took
 the call, also for a pane that is gone, as the sweep of what closed it writes the sums, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
 stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
-(`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
-`@cockpit_claude_pid`, a pane whose mark names a pid that is gone or another start time, or for a `sandbox:`
+(`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a
+`@cockpit_claude_pid`, a pane that cockpit isn't restarting and whose mark names a pid that is gone or another start time, or for a `sandbox:`
 mark whose pane runs its `@cockpit_agent_cmd` no more, or with none saved no other agent of
 `scripts/lib/agent-names`, gets off's call,
 the mark unset and its queued review's buffer deleted, under a guard that tmux tests again and
