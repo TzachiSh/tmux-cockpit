@@ -437,7 +437,7 @@ impl Note {
             Err(Lost { why, sure: false }) => format!("{head}: {why}. Put right what stopped it, then open the accounts again"),
             Err(Lost { why, .. }) => format!(
                 "{head}: {why}. Bring the folder back as it was, then open the accounts again. To leave everything as it is now, \
-                 delete {}, but the names that cockpit keeps, as for the token and the saved layouts, can then differ from the folder's",
+                 delete {}. The token and the saved layouts can then still have the account's other name",
                 short(&root.join(NOTE))
             ),
         }
