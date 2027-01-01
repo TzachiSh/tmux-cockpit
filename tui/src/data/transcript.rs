@@ -470,17 +470,19 @@ pub fn stepped(roots: &[PathBuf], opt: &str, steps: &mut Steps) -> Option<u64> {
 fn task_notes_in(tail: &str) -> Vec<(String, String)> {
     tail.lines()
         .filter(|l| l.contains("queue-operation"))
-        .filter_map(|l| {
-            let v: Value = serde_json::from_str(l).ok()?;
-            if v["type"] != "queue-operation" || v["operation"] != "enqueue" {
-                return None;
-            }
-            let c = v["content"].as_str()?.strip_prefix("<task-notification>")?;
-            let head = header(c);
-            let tag = |t: &str| head.iter().find(|&&(n, _)| n == t).map(|&(_, text)| text.to_string());
-            Some((tag("task-id")?, tag("status")?))
-        })
+        .filter_map(|l| task_note(&serde_json::from_str(l).ok()?))
         .collect()
+}
+
+/// The task id and status of the row `v`, when it is a task notification that was queued ([`task_notes_in`]).
+pub(super) fn task_note(v: &Value) -> Option<(String, String)> {
+    if v["type"] != "queue-operation" || v["operation"] != "enqueue" {
+        return None;
+    }
+    let c = v["content"].as_str()?.strip_prefix("<task-notification>")?;
+    let head = header(c);
+    let tag = |t: &str| head.iter().find(|&&(n, _)| n == t).map(|&(_, text)| text.to_string());
+    Some((tag("task-id")?, tag("status")?))
 }
 
 /// The header of a task notification, `c` after its `<task-notification>` (#1565): the

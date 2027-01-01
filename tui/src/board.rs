@@ -715,7 +715,7 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
 /// rendered text, which changes only when the printed age does. The allowance's
 /// countdown goes in the same way, as printed (#1600). Each part of it also says
 /// whether it warns, which changes its colour and not its text (#1709). Each preview,
-/// then each pane's ages, since its last words, [`lasts`] and since it is quiet, and its allowance, is one entry opened by `\u{2}`, in pane order,
+/// then each pane's ages, since its last words, [`lasts`], since it is quiet and of what it runs, and its allowance, is one entry opened by `\u{2}`, in pane order,
 /// so text that moves to another pane changes the gate's (#1855).
 pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>], now: u64) -> String {
     let previews = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}").to_string());
@@ -725,6 +725,9 @@ pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>], now: u64) -> String {
             .flatten()
             .map(fmt_age)
             .collect();
+        let tasks = p.behind.iter().map(|b| task_time(b, now));
+        let commands = p.commands.iter().filter_map(|c| c.at).map(|at| fmt_age(now.saturating_sub(at)));
+        e.extend(tasks.chain(commands));
         e.extend(
             p.allow
                 .iter()
@@ -829,10 +832,19 @@ fn age_text(s: u64, more: bool) -> String {
     format!("{}{}", fmt_age(s), if more { "+" } else { "" })
 }
 
-/// What `b`, which still runs behind an ended turn, is: in the agent's words, else its kind.
-fn runs(b: &crate::behind::Behind) -> String {
+/// For how long the task `b` has run.
+fn task_time(b: &crate::behind::Behind, now: u64) -> String {
+    b.start.map(|t| age_text(now.saturating_sub(t), b.seen)).unwrap_or_default()
+}
+
+/// What `b`, which `p` runs in the background, is: in the agent's words, else its command, else its kind.
+fn runs(p: &Pane, b: &crate::behind::Behind) -> String {
     use crate::behind::Kind;
+    if let Some(c) = p.command_of(b) {
+        return if c.desc.is_empty() { c.line.clone() } else { c.desc.clone() };
+    }
     let kind = match b.kind {
+        Kind::Shell if !b.words.is_empty() => &words::past_cd(&b.words),
         _ if !b.words.is_empty() && b.kind != Kind::More => &b.words,
         Kind::Shell => "a command",
         Kind::Agent | Kind::Call => "a subagent",
@@ -846,10 +858,16 @@ fn runs(b: &crate::behind::Behind) -> String {
 
 /// What still runs behind the ended turn of `p`, the oldest of it, and how many more do.
 fn left_running(p: &Pane) -> Option<(String, usize)> {
-    use crate::behind::{Behind, Kind};
     let (first, rest) = p.behind.split_first()?;
-    let count = |b: &Behind| if b.kind == Kind::More { b.words.parse().unwrap_or(1) } else { 1 };
-    Some((runs(first), rest.iter().map(count).sum()))
+    Some((runs(p, first), rest.iter().map(count).sum()))
+}
+
+/// How many tasks the entry `b` stands for.
+fn count(b: &crate::behind::Behind) -> usize {
+    match b.kind {
+        crate::behind::Kind::More => b.words.parse().unwrap_or(1),
+        _ => 1,
+    }
 }
 
 /// [`left_running`] with its age, on one line.
@@ -1366,7 +1384,10 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
     }
     all.push((here_mark(th), "where you are, the pane you opened the board from"));
-    all.push((age(300, th), "for how long, such as waiting or working"));
+    all.push((
+        age(300, th),
+        "for how long: the turn, or the oldest of what runs after it. The details have the time of each command",
+    ));
     all.extend([
         (
             chrome::lit(th, true),
@@ -4884,6 +4905,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             crate::push::wake_keys();
         }
         crate::data::start_git();
+        crate::data::tasks::start();
         sent
     });
 }
@@ -5435,6 +5457,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         dim = now_dim;
         // #284: a new selection needs its screen now, not at the next second
         if dirty {
+            crate::data::tasks::on(&under(list, &nav, &panes, sel).unwrap_or_default());
             let here = here!();
             if repick(&mut pick, list.then(|| nav.shot(&panes, here)).flatten()) {
                 forget(&mut seen, pick.as_ref().map(|s| s.id.as_str()));

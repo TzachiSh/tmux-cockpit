@@ -5,7 +5,7 @@
 //! - [`BEHIND`], the tasks, `|` between two: `<kind> <start or -> <id> <words>`. A start that no hook saw is the time of
 //!   the first Stop that listed the task, with a `+` behind it. The Stop that leaves the pane
 //!   in `behind` writes it whole, the oldest known start first. While a turn runs it collects the starts for that
-//!   Stop, so only a pane in `behind` is read for it.
+//!   Stop, and may name a task that has ended: the board asks the transcript too (`data/fold.rs`).
 //! - [`MATES`], the ids of the session's teammates, a space around each: Claude Code lists a teammate at each Stop
 //!   whether it works or not, and with an id that no other hook gives.
 //! - [`QUIET`], the unix second of the last thing a running turn did, once that is [`QUIET_AFTER`] ago. The

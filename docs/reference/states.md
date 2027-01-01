@@ -576,7 +576,8 @@ last. It holds 16 entries or 1000 bytes, and then `more - - <number>` for the re
 `@cockpit_mates` holds the ids of the session's teammates. Claude Code lists a teammate at every `Stop`, idle or not and
 under another id, so only a `teammate` entry of `@cockpit_behind` counts as one at work.
 
-Read it only in `behind`: in a turn it is a note for the next `Stop`.
+In a turn it is a note for the next `Stop`, and it may still name work that has ended. Only the board reads it then, for
+what runs in the background, and takes out what the transcript says has ended (`tui/src/data/fold.rs`).
 
 `@cockpit_quiet` is the unix second of the last thing a running turn did, once that is 12 minutes ago. Only a pane whose own claude runs in front has one: not one that shows a job or the agent view, or that runs another agent. The poller writes it
 and unsets it. A new state unsets it too. It goes by the time in the newest `user` or `assistant` row of the pane's transcript and

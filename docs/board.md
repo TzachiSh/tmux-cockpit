@@ -109,8 +109,19 @@ an error. At the right stands for how long: `now, 4s` for an action that still r
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
 question with its choices. The question comes first: choices that don't fit under it are counted in the frame's
-bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
-words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
+bottom border, as `2 choices, i`, and `i` shows them all. While subagents work, the frame says how many and on what. A
+password, key or token shows as `[hidden]`.
+
+**The commands an agent runs.** Under the description stands the command itself, in grey after a `$`, on one row that is cut at its
+end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the
+one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
+of its own under the folder, `Runs`, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
+the frame. `i` lists them all in full, each with its time. Work that ended leaves the board at the next read, about a
+second later.
+
+The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
+from the transcript and kept in memory only. One that began hours ago is looked for in the background, and until it is
+found its description stands there. A subagent's command and a monitor keep their description.
 
 Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
@@ -269,7 +280,7 @@ columns leaves it out ([accounts.md](accounts.md#auto-mode)).
 
 `i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back. The arrows, the page keys
 and the wheel scroll it, and the key line says so where it is longer than its room. It stays on its agent: when that one leaves the list, the
-page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
+page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full, the commands it runs, one row for each of its
 subagents with what it does and for how long, its branch, its folder, its changes with the files that changed most, its
 newest commits, and the last text it wrote, up to 2000 characters. A subagent that failed says `failed:`, one that you stopped `stopped:`, and a teammate
 between turns `waits:`. The ones that are done are counted in one row.
