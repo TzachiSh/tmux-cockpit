@@ -488,13 +488,6 @@ fn numbers(p: &Pane) -> Vec<String> {
     p.numbers.as_ref().map(Numbers::names).unwrap_or_default()
 }
 
-/// The number that tells agent `p` from the others in the list: its branch's pull request, unless it shares that with another
-/// of `ps`, else the first one it named itself.
-pub(super) fn number(p: &Pane, ps: &[Pane]) -> Option<String> {
-    let pull = if shares(p, ps) { None } else { pull(p, ps) };
-    pull.or_else(|| numbers(p).into_iter().next())
-}
-
 /// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch with
 /// its pull request. The branch is cut first, then the pull request goes.
 pub(super) fn first(p: &Pane, ps: &[Pane], now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {

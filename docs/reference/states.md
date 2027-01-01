@@ -1387,7 +1387,7 @@ agent that works in another worktree than its pane's folder gets no line for its
 states all of them, and none given means none. They are kept in `@cockpit_numbers`, and the [board](../board.md) shows them. Cockpit
 checks the form alone and never asks GitHub. In a project with a remote `origin` the line above ends with words on them:
 which ones the claude named, that they are optional, and that it should look none up. With no such remote it has no word on them.
-No other text for an agent names them.
+Besides the command's own answer, no other text for an agent names them.
 
 They belong to the conversation that named them, so its id is kept with them:
 
