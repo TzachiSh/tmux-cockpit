@@ -62,6 +62,9 @@ impl Who {
     }
 }
 
+/// What the box says of words that may have reached the agent.
+const DOUBT: &str = "Cockpit can't see whether it was sent. Look at its screen. Your words are kept";
+
 /// What the file of an agent holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Kept {
@@ -69,6 +72,8 @@ struct Kept {
     who: Who,
     /// when `sent` was sent, in milliseconds, or 0
     at: u64,
+    /// the words of the send under way. With no send under way, words that went out with no sign that the agent
+    /// has them ([`Kept::doubt`])
     sent: String,
     /// the agent's name, for when its pane is closed
     name: String,
@@ -123,18 +128,22 @@ impl Kept {
             "arrived" => Went::Well("It arrived"),
             "queued" => Went::Well("It arrived. It is working, so it reads this when it can"),
             "sent" if !self.seen() => Went::Well("Sent"),
-            "unseen" => Went::Not("Sent, but I can't see that it arrived. Look at its screen. Your words are kept".into()),
+            "unseen" => Went::Doubt("Sent, but I can't see that it arrived. Look at its screen. Your words are kept"),
             "gone" => Went::Not("It is gone. Your words are kept".into()),
             "asks" => Went::Not("It waits for an answer. Your words are kept".into()),
             "typed" => Went::Not("Something is typed there already. Your words are kept. esc, then Enter opens it".into()),
             "text" => Went::Not("Your words are in its box, but nothing pressed Enter there. esc, then Enter opens it".into()),
             "no" => Went::Not(format!("Not sent: {why}. Your words are kept")),
-            _ if now_ms().saturating_sub(self.at) > LATE_MS => {
-                Went::Not("Cockpit can't see whether it was sent. Look at its screen. Your words are kept".into())
-            }
+            _ if now_ms().saturating_sub(self.at) > LATE_MS => Went::Doubt(DOUBT),
             "sent" => Went::Sent,
             _ => return None,
         })
+    }
+
+    /// Whether the words went out once with no sign that the agent has them, and stand as they went. The file keeps
+    /// that, so the box says it on every board and after tmux restarts, and no second Enter sends them unwarned.
+    fn doubt(&self) -> bool {
+        self.at == 0 && !self.sent.is_empty() && self.text.starts_with(self.sent.as_str())
     }
 
     /// The words that the agent does not have, when the file's sender said `said`: those it has are not a person's
@@ -159,6 +168,8 @@ enum Went {
     Well(&'static str),
     /// it is over, and the words are still here
     Not(String),
+    /// it is over, and nothing shows whether the agent has the words, which are still here
+    Doubt(&'static str),
 }
 
 /// The file that a sender keeps beside the message file `of`, whose name ends in `end`.
@@ -374,12 +385,16 @@ impl Message {
             .unwrap_or_default()
     }
 
-    /// The send is over, and a new one can start. What the sender said stays for another board.
-    fn close(&mut self) {
+    /// The send is over, and a new one can start. What the sender said stays for another board. The words that
+    /// went stay known when it ended in `doubt`.
+    fn close(&mut self, doubt: bool) {
         if let Some(f) = self.beside(&format!(".{}.job", self.kept.at)) {
             let _ = std::fs::remove_file(f); // none there is as good
         }
-        (self.kept.at, self.kept.sent) = (0, String::new());
+        self.kept.at = 0;
+        if !doubt {
+            self.kept.sent.clear();
+        }
     }
 
     fn under_way(&self) -> bool {
@@ -411,7 +426,7 @@ impl Message {
             self.cur = self.cur.saturating_sub(self.kept.text.len() - rest.len());
             self.kept.text = rest;
         }
-        self.close();
+        self.close(matches!(went, Went::Doubt(_)));
         self.went = went;
     }
 
@@ -456,8 +471,15 @@ impl Message {
                 let Some(_lock) = lock(&dir, Duration::ZERO) else {
                     return;
                 };
-                let Ok(text) = std::fs::read_to_string(path) else {
-                    continue;
+                let text = match std::fs::read_to_string(path) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        let name = path.display();
+                        super::log(&format!(
+                            "cockpit-tui: board: {name}, for a pane that is gone, can't be read, it stays: {e}"
+                        ));
+                        continue;
+                    }
                 };
                 let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
                 let (name, words, at) = match Kept::of(&text) {
@@ -465,7 +487,11 @@ impl Message {
                     // its sender still says how it went
                     Some(kept) if kept.at > 0 && now_ms().saturating_sub(kept.at) <= LATE_MS => return,
                     Some(kept) => (kept.name.clone(), kept.left(&said).to_string(), kept.at),
-                    None => Popup::kept(&text).map(|(name, words)| (name, words, 0)).unwrap_or_default(),
+                    None => match Popup::kept(&text) {
+                        Some((name, words)) => (name, words, 0),
+                        // a file that was cut short: a person gets all that is in it
+                        None => ("An agent".into(), text.replace('\0', "\n"), 0),
+                    },
                 };
                 let took = words.trim().is_empty() || {
                     let took = crate::data::tmux_keep(&words, id);
@@ -500,6 +526,10 @@ impl Message {
             s.full = f(&mut s.kept.text, &mut s.cur);
             if was != s.kept.text && !s.under_way() {
                 s.went = Went::None;
+                // words that no longer stand as they went are new ones
+                if !s.kept.doubt() {
+                    s.kept.sent.clear();
+                }
             }
         });
     }
@@ -591,7 +621,9 @@ impl Message {
             Went::None if self.writes && p.is_some_and(|p| p.state == State::Running) => {
                 ("It is working, so it reads this when it can", false)
             }
+            Went::None if self.kept.doubt() => (DOUBT, true),
             Went::None => ("", false),
+            Went::Doubt(says) => (*says, true),
             Went::Well(says) => (*says, false),
             Went::Not(why) => (why.as_str(), true),
         };
