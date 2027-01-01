@@ -93,6 +93,8 @@ pub enum Op {
     Create { dir: Dir, name: String, text: String },
     /// The sweep of the message store at unix second `now` ([`crate::msg::sweep`], #3406).
     Mail { now: u64 },
+    /// The notices to the agents whose messages `session`, closed in `pane`, did not read ([`crate::msg::closed`], #3406).
+    Closed { session: String, pane: Option<String> },
 }
 
 impl Op {
@@ -102,7 +104,7 @@ impl Op {
             Op::Append { dir, .. } | Op::Replace { dir, .. } | Op::Remove { dir, .. } | Op::Sweep { dir, .. } | Op::Create { dir, .. } => {
                 *dir
             }
-            Op::Mail { .. } => Dir::Msg,
+            Op::Mail { .. } | Op::Closed { .. } => Dir::Msg,
         }
     }
 }

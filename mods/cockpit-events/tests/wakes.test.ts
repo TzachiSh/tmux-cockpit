@@ -75,7 +75,7 @@ function world($: Engine, on: On, start?: unknown) {
   const ids = { now: SID }
   // cockpit-msg beneath: what it prints for each verb, and each run's verb with its message's id.
   // `isStopped` is a session after Esc, which drops what a mod submits. Only a pane asks the board.
-  const board = { pane: undefined as string | undefined, back: '{}', seen: 'new\n', runs: [] as string[], isStopped: false }
+  const board = { pane: undefined as string | undefined, back: '{}', seen: '{}', runs: [] as string[], isStopped: false }
   const hold = { delete: false, set: false }
   let letDelete = () => {}
   let reachDelete = () => {}
@@ -713,7 +713,7 @@ test('message: two wakes for one message wake the agent once and count once', as
   await w.wake({ text: WAKE }).catch(() => undefined)
   expect(w.board.runs).toEqual([`seen ${MSG}`])
   await w.wake({ text: WAKE })
-  w.board.seen = 'seen\n'
+  w.board.seen = '{"isTold":true}'
   expect(await w.wake({ text: WAKE })).toEqual({ consumed: 'this session was told of the message already' })
   expect(w.queued).toEqual([WAKE])
   expect(w.store.get(KEY)).toBe(1)
@@ -744,6 +744,41 @@ test('message: an agent that comes back gets one line for all that waited, and i
     await w.typed()
     await clock.settle()
     expect(w.board.runs.slice(2)).toEqual(['back'])
+  })
+
+test('message: an agent that is closed wakes its writers, and notices that wait together wake their writer once',
+  async ($, on) => {
+    const w = world($, on)
+    const clock = mock.clock(on)
+    const notice = (words: string) => `Cockpit, not the user: ${words}`
+    const sent: string[] = []
+    const files: Record<string, string> = {}
+    on('fs.read', (_, e) => {
+      const text = files[e.path]
+      if (text === undefined) throw new Error('no such file')
+      return { value: text }
+    })
+    on('session.send', (_, e) => {
+      sent.push(`${e.to} ${e.text}`)
+      return { isDelivered: true }
+    })
+    Object.assign(w.board, { pane: '%1', back: '{"closing":"/m/closing.json"}' })
+    await w.started()
+    await clock.settle()
+    // nothing waited: no program runs for the end and nobody is woken
+    await w.ended()
+    expect([w.board.runs, sent]).toEqual([['back'], []])
+    files['/m/closing.json'] = JSON.stringify([{ to: 'uds:/s/7.sock', text: 'a' }, { to: 'uds:/s/8.sock', text: 'b' }])
+    await w.ended()
+    expect([w.board.runs, sent]).toEqual([['back'], ['uds:/s/7.sock a', 'uds:/s/8.sock b']])
+    // the other side
+    await w.started()
+    await clock.settle()
+    w.board.runs.length = 0
+    w.board.seen = JSON.stringify({ text: notice('two were closed.'), ids: [MSG, OTHER] })
+    await w.wake({ text: WAKE.replace(/Scout.*/, notice(`Docs was closed. (message ${MSG})`)) })
+    expect(w.queued).toEqual([WAKE.replace(/Scout.*/, notice('two were closed.'))])
+    expect(w.board.runs).toEqual([`seen ${MSG}`, `told ${MSG} ${OTHER}`])
   })
 
 test('message: a line dropped after Esc comes after the next prompt the person sends', async ($, on) => {

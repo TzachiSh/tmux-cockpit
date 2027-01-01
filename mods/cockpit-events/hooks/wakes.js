@@ -9,7 +9,7 @@
 // when it ends. A prompt the person sends, typed at the terminal, through Remote Control or as a
 // Slack ping, sets it back to 0, and a wake that finds no count is taken.
 import { sessionHex } from './map.js'
-import { ask } from './message.js'
+import { ask, wakeUp } from './message.js'
 
 const LIMIT = 3
 // The words a taken wake is logged with (session.receive's `consumed`).
@@ -27,7 +27,9 @@ export const PERSON = [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'slack-
 const SEEN = 'this session was told of the message already'
 // The message a wake is of. A delivery's text stands in a <cross-session-message> tag, and the sender's
 // summary comes before these words, so they count at the end alone.
-const ONE = /: message read ([0-9a-f]{32})\s*(?:<\/cross-session-message>\s*)?$/
+const ONE = /(?:: message read |\(message )([0-9a-f]{32})\)?\s*(?:<\/cross-session-message>\s*)?$/
+// What the board's line for all notices takes the place of in a notice's wake.
+const NOTICE = /Cockpit, not the user: .* \(message [0-9a-f]{32}\)/
 
 // The session's key: wakes/ and its id as 32 hex digits, the form `cockpit-msg who` prints.
 const wakeKey = id => 'wakes/' + sessionHex(id)
@@ -51,6 +53,9 @@ let queue = Promise.resolve()
 // The board is asked again after the person's next prompt: Claude Code drops what a mod submits after
 // Esc until then, the pane has no address that senders can wake yet, or the board gave no answer.
 let isOwed = false
+// The file the SessionEnd hook leaves the wakes in when this session is closed with messages it did not
+// read, as the board named it. It is there only then.
+let closing
 const inTurn = step => {
   const run = queue.then(step)
   queue = run.catch(() => {})
@@ -109,8 +114,11 @@ export const wakes = on => {
   // bound the whole session.end chain shares (API types, SessionEndInput), since the process may
   // exit right after. A delete that fails fails the hook, and the session ends all the same: a
   // registration "without it a failed hook is absent" (API types, Registration).
+  // Closed for good, it wakes the agents whose messages it did not read: their notices are stored
+  // by now, as this event comes "after its SessionEnd settings hooks" (API types), so a wake that
+  // the bound cuts off loses nothing but the wake.
   on('session.end', async ($, e, next) => {
-    await inTurn(() => $.store.delete(wakeKey(e.sessionId)))
+    await Promise.all([inTurn(() => $.store.delete(wakeKey(e.sessionId))), wakeWriters($)])
     return next(e)
   })
 }
@@ -139,8 +147,9 @@ export async function comeBack($) {
   try {
     if (!(await $.env.get('TMUX_PANE'))) return
     if ((await $.store.get(wakeKey(await $.session.id()))) >= LIMIT) return void (await ask($, 'full'))
-    const { text, ids, isEarly = false } = JSON.parse(await ask($, 'back'))
+    const { text, ids, isEarly = false, closing: file } = JSON.parse(await ask($, 'back'))
     isOwed = isEarly
+    closing = file
     if (text === undefined) return
     const done = await $.prompt.submit({ text, wait: false })
     if (done.drop === undefined) await inTurn(() => toldAll($, ids))
@@ -149,6 +158,13 @@ export async function comeBack($) {
     isOwed = true
     $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
   }
+}
+
+// No file means that no agent is to hear of this end, and it costs no program.
+async function wakeWriters($) {
+  if (closing === undefined) return
+  const wakes = await $.fs.read(closing).then(JSON.parse).catch(() => [])
+  await Promise.all(wakes.map(({ to, text }) => wakeUp($, to, text)))
 }
 
 // The line for the messages `ids` is in: each of them is told, and it counts as one wake.
@@ -175,11 +191,13 @@ async function wake($, e, next) {
   // the board can't say, the wake passes: twice is better than never. The message is told only once
   // its wake is queued: one that Claude Code holds for the person may never come in.
   const id = ONE.exec(e.text)?.[1]
-  const is = id === undefined ? '' : await ask($, 'seen', [id]).catch(() => '')
-  if (is === 'seen\n') return { consumed: SEEN }
-  const done = await next(e)
+  const { isTold = false, text, ids = [id] } =
+    id === undefined ? {} : await ask($, 'seen', [id]).then(JSON.parse).catch(() => ({}))
+  if (isTold) return { consumed: SEEN }
+  // Agents that close together wake their writer once: the first wake says what all notices say.
+  const done = await next(text === undefined ? e : { ...e, text: e.text.replace(NOTICE, () => text) })
   if (done.consumed !== undefined) return done
-  if (id !== undefined) await ask($, 'told', [id]).catch(() => {})
+  if (id !== undefined) await ask($, 'told', ids).catch(() => {})
   await woken($, key, n)
   return done
 }

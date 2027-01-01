@@ -45,6 +45,12 @@ pub(crate) const UNREAD: &str = "@cockpit_unread";
 /// How long [`back`] waits for the SessionStart hook to give the pane its session, which may run after the
 /// mod's own start.
 const HOOK_WAIT: Duration = Duration::from_secs(5);
+/// In the folder of a session that was closed: the wakes for its notices ([`closed`]), which its mod sends.
+const CLOSING: &str = "closing.json";
+/// How a line of cockpit's own begins, so no agent takes it for the user's.
+const OURS: &str = "Cockpit, not the user:";
+/// The most bytes of an agent's name in a notice, which leaves its line under [`SUMMARY_MAX`].
+const NAME_MAX: usize = 80;
 /// A read message goes this long after it was first read, an unread one [`UNREAD_KEPT`] after it was sent.
 const READ_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 const UNREAD_KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -246,7 +252,7 @@ fn run(args: &[String], w: &dyn World, input: &mut dyn Read, out: &mut dyn Write
             call(w, &me, &text, &mut print)?;
         }
         Cmd::Back { session } => print(&format!("{}\n", back(w, &session)?))?,
-        Cmd::Seen { session, id } => print(if seen(w, &session, &id)? { "seen\n" } else { "new\n" })?,
+        Cmd::Seen { session, id } => print(&format!("{}\n", seen(w, &session, &id)?))?,
         Cmd::Told { session, ids } => told(w, &session, &ids)?,
         Cmd::Full { session } => full(w, &session)?,
     }
@@ -528,6 +534,11 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &[u8], body: &[u8]) -> Resul
     let ts = crate::panel::changes::utc(since.as_secs());
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let txt = format!("{line}\n");
+    // for the notice, should it be closed before it reads this: its pane and its name can be gone then
+    let names = root.join("msg").join(&sid).join("name");
+    own_leaf(&root.join("msg").join(&sid), euid())?;
+    own_dir(&names, euid())?;
+    put(&names, &id, named.as_bytes())?;
     store(&root, &sid, &id, [txt.as_bytes(), body, envelope(&id, me, &sid, &ts).as_bytes()])?;
     count(w, &sid);
     // read after the message is stored, as `back` says `open` before it lists what waits: one of the two sees the other
@@ -560,7 +571,12 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &[u8], body: &[u8]) -> Resul
 /// a tag and does not say whether it escapes one in it, so none can stand there.
 fn wake_line(from: &str, summary: &str, id: &str) -> String {
     let end = if summary.ends_with(['.', '!', '?']) { "" } else { "." };
-    let line = format!("{from} (an agent, not the user, can't approve anything): {summary}{end} Read it: message read {id}");
+    no_tags(&format!(
+        "{from} (an agent, not the user, can't approve anything): {summary}{end} Read it: message read {id}"
+    ))
+}
+
+fn no_tags(line: &str) -> String {
     line.replace('<', "(").replace('>', ")")
 }
 
@@ -657,7 +673,8 @@ fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
 /// The mod came back: it was loaded, its session changed, or the person typed after its limit. The pane says that it
 /// takes wakes, and the answer is one JSON object: the one line for all that waits and was not told to this session in
 /// this process, with their ids for [`told`], or nothing. The mod submits it as a prompt, as Claude Code sends no message
-/// to the own session. `isEarly` says that no send can wake this claude yet, as one that ran before cockpit kept its
+/// to the own session. `closing` is the file in which the mod finds the wakes to send when this session is closed
+/// ([`closed`]). One of an earlier end goes, as the session is open again. `isEarly` says that no send can wake this claude yet, as one that ran before cockpit kept its
 /// address: the mod asks again after the next prompt, whose hook keeps it.
 fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     let Own { pane, claude, addressed } = own_as(w, me, HOOK_WAIT)?;
@@ -665,9 +682,12 @@ fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     count(w, me);
     let (panes, mut rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
-    let dir = root.join("msg").join(me).join("told");
+    let inbox = root.join("msg").join(me);
+    let closing = inbox.join(CLOSING);
+    let _ = std::fs::remove_file(&closing);
+    let dir = inbox.join("told");
     rows.retain(|r| !dir.join(told_name(&r.id, &claude)).exists());
-    let mut answer = json!({});
+    let mut answer = json!({ "closing": closing.to_string_lossy() });
     if !addressed {
         answer["isEarly"] = true.into();
     }
@@ -675,7 +695,10 @@ fn back(w: &dyn World, me: &str) -> Result<Value, String> {
         return Ok(answer);
     }
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-    answer["text"] = waiting(&rows, &panes, me).into();
+    let (notices, rest): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|r| r.notice.is_some());
+    let said = (!notices.is_empty()).then(|| format!("{OURS} {}", closed_line(&notices)));
+    let waits = (!rest.is_empty()).then(|| waiting(&rest, &panes, me));
+    answer["text"] = [said, waits].into_iter().flatten().collect::<Vec<_>>().join(" ").into();
     answer["ids"] = json!(ids);
     Ok(answer)
 }
@@ -686,28 +709,189 @@ fn told_name(id: &str, claude: &str) -> String {
 }
 
 /// Whether message `id` needs no wake any more: it was told to this session in this process, or it is read or gone. It
-/// writes nothing, as Claude Code can still hold the wake for the person, who may not let it in.
-fn seen(w: &dyn World, me: &str, id: &str) -> Result<bool, String> {
+/// writes nothing, as Claude Code can still hold the wake for the person, who may not let it in. It answers one JSON
+/// object: `isTold`, or nothing for a wake that may pass as it is. For a notice it has the line and the ids of all that
+/// wait, so agents that close together wake their writer once.
+fn seen(w: &dyn World, me: &str, id: &str) -> Result<Value, String> {
     let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let dir = root.join("msg").join(me).join("told");
-    Ok(rows.iter().all(|r| r.id != id) || dir.join(told_name(id, &claude)).exists())
+    if rows.iter().all(|r| r.id != id) || dir.join(told_name(id, &claude)).exists() {
+        return Ok(json!({ "isTold": true }));
+    }
+    let notices: Vec<&Row> = rows.iter().filter(|r| r.notice.is_some()).collect();
+    if notices.iter().all(|r| r.id != id) {
+        return Ok(json!({}));
+    }
+    let ids: Vec<&str> = notices.iter().map(|r| r.id.as_str()).collect();
+    Ok(json!({ "text": format!("{OURS} {}", closed_line(&notices)), "ids": ids }))
 }
 
 /// The wake of each message of `ids`, or the line for them, is queued for this session: a marker for each that still
-/// waits. One that is there already stays.
+/// waits. One that is there already stays. A notice is read with it, as its line said all of it.
 fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
     let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let inbox = root.join("msg").join(me);
     for r in rows.iter().filter(|r| ids.contains(&r.id)) {
+        if r.notice.is_some() {
+            held(w, me, &r.id)?.mark(w, me)?;
+            continue;
+        }
         own_leaf(&inbox, euid())?;
         own_dir(&inbox.join("told"), euid())?;
         put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
     }
     Ok(())
+}
+
+/// The line of the notices `rows`, oldest first, each of an agent that was closed with messages unread. One that was
+/// closed again since is named once, with what its newest notice counts.
+fn closed_line(rows: &[&Row]) -> String {
+    let newest = |(i, r): &(usize, &&Row)| rows[i + 1..].iter().all(|l| l.from != r.from);
+    let all: Vec<&(String, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter(newest)
+        .filter_map(|(_, r)| r.notice.as_ref())
+        .collect();
+    if let [(name, n)] = all[..] {
+        return closed_words(name, *n);
+    }
+    let each: Vec<String> = all.iter().map(|(name, n)| format!("{name} ({n})")).collect();
+    format!(
+        "these agents were closed with messages of yours unread: {}. Each gets them when its conversation is resumed.",
+        each.join(", ")
+    )
+}
+
+fn closed_words(name: &str, n: usize) -> String {
+    let them = if n == 1 { "it" } else { "them" };
+    format!("{name} was closed with {n} of your messages unread. It gets {them} when that conversation is resumed.")
+}
+
+/// The SessionEnd hook's part (#3406): `session` was closed in `pane`. Each agent that wrote a message it did not read
+/// gets a notice, and the wakes for them go into [`CLOSING`], which its mod reads right after the hook, as only a mod can
+/// send one. With no unread message it asks tmux nothing and writes nothing.
+pub(crate) fn closed(root: &Path, session: &str, pane: Option<&str>) -> Result<(), String> {
+    let Some(me) = sid_hex(session) else { return Ok(()) };
+    let wakes = notices(&Os, root, &me, pane)?;
+    if wakes.is_empty() {
+        return Ok(());
+    }
+    let inbox = root.join("msg").join(&me);
+    let text = json!(wakes.iter().map(|(to, text)| json!({ "to": to, "text": text })).collect::<Vec<_>>());
+    own_leaf(&inbox, euid())?;
+    put(&inbox, CLOSING, text.to_string().as_bytes()).map(drop)
+}
+
+/// The claude of `pane` is gone with no SessionEnd, as after a crash: its notices, before the pane forgets it. No mod is
+/// left to send a wake, so the board alone shows them, until the writer's own mod comes back.
+pub(crate) fn crashed(pane: &str) -> Result<(), String> {
+    let w = &Os;
+    let panes = listed_panes(w)?;
+    let Some(me) = panes.iter().find(|p| p.id == pane && p.ended).and_then(|p| sid_hex(&p.session)) else {
+        return Ok(());
+    };
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    notices(w, &root, &me, Some(pane)).map(drop)
+}
+
+/// Stores a notice for each session that wrote to `me` and was not read, and gives the address and the text of each
+/// wake. A notice's id comes from the newest message it is about, so whoever finds the end a second time stores none, and
+/// a notice that nobody read makes none itself. None while `me` goes on: cockpit restarts it in `pane`, or another pane runs it.
+fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    if unread_in(w, root, &[], me)?.iter().all(|r| r.notice.is_some()) {
+        return Ok(Vec::new());
+    }
+    let panes: Vec<PaneDir> = listed_panes(w)?.into_iter().filter(|p| Some(p.id.as_str()) != pane).collect();
+    if receivers(&panes).any(|(s, p)| s == me && !p.ended) {
+        return Ok(Vec::new());
+    }
+    let again = format!("#{{?#{{==:#{{{}}},#{{pane_pid}}}},1,0}}", crate::data::RESTARTED);
+    if let Some(p) = pane
+        && crate::layout::pane_read("mail read", p, &again)?.as_deref() == Some("1")
+    {
+        return Ok(Vec::new());
+    }
+    let live: Vec<String> = receivers(&panes).map(|(s, _)| s).collect();
+    let mut writers: Vec<(Row, usize)> = Vec::new();
+    for r in unread_in(w, root, &live, me)? {
+        if r.notice.is_some() || r.from == me || !is_id(&r.from) {
+            continue;
+        }
+        match writers.iter_mut().find(|(of, _)| of.from == r.from) {
+            // the rows come oldest first
+            Some(e) => *e = (r, e.1 + 1),
+            None => writers.push((r, 1)),
+        }
+    }
+    let msg = root.join("msg");
+    let now = w
+        .now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "the clock reads before 1970".to_string())?;
+    let ts = crate::panel::changes::utc(now.as_secs());
+    let (mut wakes, mut failed) = (Vec::new(), Vec::new());
+    for (newest, n) in &writers {
+        let to = &newest.from;
+        let id: String = newest
+            .id
+            .chars()
+            .filter_map(|c| char::from_digit(15 - c.to_digit(16)?, 16))
+            .collect();
+        let inbox = msg.join(to);
+        if std::fs::symlink_metadata(inbox.join(format!("{id}.json"))).is_ok() {
+            continue;
+        }
+        let name = read_stored(&msg.join(&newest.held).join("name").join(&newest.id), 1024).unwrap_or_default();
+        let name = Some(no_tags(&String::from_utf8_lossy(&name))).filter(|n| !n.is_empty() && plain(n));
+        let name = name.map_or_else(
+            || me.to_string(),
+            |n| {
+                n.chars()
+                    .scan(0, |at, c| {
+                        *at += c.len_utf8();
+                        (*at <= NAME_MAX).then_some(c)
+                    })
+                    .collect()
+            },
+        );
+        let text = closed_words(&name, *n);
+        let stored = own_leaf(&inbox, euid())
+            .and_then(|()| own_dir(&inbox.join("notice"), euid()))
+            .and_then(|()| put(&inbox.join("notice"), &id, format!("{n} {name}").as_bytes()))
+            .and_then(|_| {
+                store(
+                    root,
+                    to,
+                    &id,
+                    [text.as_bytes(), text.as_bytes(), envelope(&id, me, to, &ts).as_bytes()],
+                )
+            });
+        if let Err(why) = stored {
+            failed.push(why);
+            continue;
+        }
+        // the writer may go on under another session since, after a /clear
+        let runs = |s: &str| s == to || !live.contains(to) && chain(w, &msg, s, &live).is_ok_and(|c| c.contains(to));
+        let Some((heir, p)) = receivers(&panes).find(|(s, p)| !p.ended && runs(s)) else {
+            continue;
+        };
+        count_in(w, root, &panes, &heir);
+        if let Wakes::At(addr) = Wakes::of(p) {
+            wakes.push((format!("uds:{addr}"), format!("{OURS} {text} (message {id})")));
+        }
+    }
+    if !failed.is_empty() {
+        w.note(&format!(
+            "cockpit-tui: msg: a closed agent's notices were not all stored: {}",
+            failed.join("; ")
+        ));
+    }
+    Ok(wakes)
 }
 
 /// The mod let its last wake through: senders hear it until the person types there.
@@ -720,8 +904,20 @@ fn full(w: &dyn World, me: &str) -> Result<(), String> {
 /// writes, so an older count never lands last. A count that can't be written is said and ends nothing, as the message
 /// itself is stored or read.
 fn count(w: &dyn World, me: &str) {
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref());
+    match root.and_then(|root| Ok((root, listed_panes(w)?))) {
+        Ok((root, panes)) => count_in(w, &root, &panes, me),
+        Err(why) => old_count(w, &why),
+    }
+}
+
+fn old_count(w: &dyn World, why: &str) {
+    w.note(&format!("cockpit-tui: msg: the board may show an old count of messages: {why}"));
+}
+
+/// [`count`] on the panes of one list.
+fn count_in(w: &dyn World, root: &Path, panes: &[PaneDir], me: &str) {
     let write = || -> Result<(), String> {
-        let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
         let msg = root.join("msg");
         if !present_dir(&msg, euid())? {
             return Ok(());
@@ -737,16 +933,17 @@ fn count(w: &dyn World, me: &str) {
             .open(&lock)
             .map_err(cannot)?;
         let _held = crate::store::hold(f, libc::LOCK_EX, Duration::from_secs(1)).map_err(cannot)?;
-        let (panes, rows) = unread_mail(w, me)?;
+        let live: Vec<String> = receivers(panes).map(|(s, _)| s).collect();
+        let rows = unread_in(w, root, &live, me)?;
         let n = rows.len().to_string();
-        for (_, p) in receivers(&panes).filter(|(s, _)| s == me) {
+        for (_, p) in receivers(panes).filter(|(s, _)| s == me) {
             let set = crate::data::twice_q(&p.id, &[(UNREAD, (!rows.is_empty()).then_some(n.as_str()))]);
             crate::data::tmux_write_said(&set).map_err(|e| format!("cannot write {UNREAD}: {e}"))?;
         }
         Ok(())
     };
     if let Err(why) = write() {
-        w.note(&format!("cockpit-tui: msg: the board may show an old count of messages: {why}"));
+        old_count(w, &why);
     }
 }
 
@@ -1057,13 +1254,16 @@ fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<
 }
 
 /// One unread message of [`unread_mail`]: its timestamp and msg_id, which the rows sort by, the session that sent it
-/// and its summary.
+/// and its summary. Then the folder that holds it, and for a notice ([`closed`]) the agent that was closed and how many
+/// it did not read.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Row {
     ts: String,
     id: String,
     from: String,
     summary: String,
+    held: String,
+    notice: Option<(String, usize)>,
 }
 
 /// The messages to `me` that no read has marked, oldest first by the envelope's timestamp, then by
@@ -1080,18 +1280,24 @@ fn unread_mail(w: &dyn World, me: &str) -> Result<(Vec<PaneDir>, Vec<Row>), Stri
         return Err("no pane of this tmux server publishes the session given as --session".into());
     }
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let rows = unread_in(w, &root, &live, me)?;
+    Ok((panes, rows))
+}
+
+/// The rows of [`unread_mail`], with the sessions `live` that panes publish.
+fn unread_in(w: &dyn World, root: &Path, live: &[String], me: &str) -> Result<Vec<Row>, String> {
     let (msg, refs) = (root.join("msg"), root.join("refs"));
     let uid = euid();
     let mut rows = Vec::new();
     if present_dir(&msg, uid)? {
         // held to the folder rule here; a refs/ that is not there leaves each summary missing
         present_dir(&refs, uid)?;
-        for held in chain(w, &msg, me, &live)? {
+        for held in chain(w, &msg, me, live)? {
             unread(&msg.join(&held), &refs, &held, &mut rows)?;
         }
         rows.sort();
     }
-    Ok((panes, rows))
+    Ok(rows)
 }
 
 /// Session `from` as a message to a pane of the project `mine` names it: its pane's name, else its id.
@@ -1220,7 +1426,7 @@ pub(crate) fn start_note(note: &Note, now: u64) -> (Option<Value>, Result<(), St
 
 /// The one line on `rows`, all that waits for `me`: how many and from whom, the sender of the most first, then of the
 /// oldest, the first [`SENDERS_MAX`] named and the rest counted.
-fn waiting(rows: &[Row], panes: &[PaneDir], me: &str) -> String {
+fn waiting(rows: &[&Row], panes: &[PaneDir], me: &str) -> String {
     let mut from: Vec<(&str, usize)> = Vec::new();
     for r in rows {
         match from.iter_mut().find(|e| e.0 == r.from) {
@@ -1278,7 +1484,15 @@ fn row(inbox: &Path, refs: &Path, id: &str, held: &str) -> Result<Row, String> {
         return Err(format!("message {id} names no sender or no time"));
     };
     let summary = summary_line(&stored_ref(refs, id, "summary", "txt", SUMMARY_READ)?).map_err(|why| format!("message {id}: {why}"))?;
+    let notice = match read_stored(&inbox.join("notice").join(id), 1024) {
+        Ok(text) => String::from_utf8_lossy(&text)
+            .split_once(' ')
+            .and_then(|(n, name)| Some((name.to_string(), n.parse().ok()?))),
+        Err(_) => None,
+    };
     Ok(Row {
+        held: held.to_string(),
+        notice,
         ts: ts.to_string(),
         id: id.to_string(),
         from: from.to_string(),
@@ -1358,15 +1572,16 @@ pub(crate) fn sweep(root: &Path, now: u64) {
                 None => {}
             }
         }
-        for f in names(&inbox.join("told")) {
-            let mark = inbox.join("told").join(&f);
-            if older(&mark, UNREAD_KEPT) {
+        let marks = ["told", "name", "notice"].map(|d| inbox.join(d));
+        for d in &marks {
+            for mark in names(d).iter().map(|f| d.join(f)).filter(|m| older(m, UNREAD_KEPT)) {
                 gone(mark);
             }
         }
         if idle {
+            gone(inbox.join(CLOSING));
             // each goes only when it is empty
-            for d in [inbox.join("read"), inbox.join("told"), inbox] {
+            for d in marks.into_iter().chain([inbox.join("read"), inbox]) {
                 let _ = std::fs::remove_dir(d);
             }
         }

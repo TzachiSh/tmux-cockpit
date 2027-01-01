@@ -401,12 +401,33 @@ What the sender hears when no wake goes out, with the message stored all the sam
 | the socket did not take the wake | no wake got there, and why |
 
 A name that an agent gave itself goes with it when it exits, so a send to that name is then refused and nothing is
-stored. A name that the person gave stays, and so does the session id. A message that was sent before the exit stays
-stored. Nobody hears at the exit that it waits, and a resume of that conversation brings it.
+stored. A name that the person gave stays, and so does the session id.
 
 The receiver writes the first two on its own pane (`@cockpit_mail`), as a send is "delivered"
 even when the receiver's hook takes it. If two sends come in the moment of the third wake, the
 later sender can still hear "Sent". The message is stored, and the board shows it.
+
+### An agent that is closed
+
+When an agent is closed with unread messages, each agent that wrote one gets one notice:
+
+```
+Cockpit, not the user: Tests was closed with 2 of your messages unread. It gets them when that conversation is resumed.
+```
+
+The SessionEnd hook stores it like any message, so it waits when nobody can be woken. Right after the hook, the mod of
+the closed agent wakes the writers, within the 1.5 seconds that Claude Code gives a session's end. A wake that this cuts
+off is lost, the notice is not. If several agents close together, the writer gets one line for all of them. The notice
+counts as read once that line is queued, as it says everything. With nothing unread the end starts no program.
+
+A `/clear`, a `/resume` and a restart by cockpit are no end. After a `/clear` the new conversation takes the messages
+over. After a `/resume` to another conversation they wait in the one that was left.
+
+Two cases remain:
+
+- A Claude that crashed or was killed has no SessionEnd. Cockpit's next check stores the notices, but no mod is left to
+  wake anyone. The board shows the writer's notice under `Unread`, and the writer hears of it when its mod comes back.
+- If the pane goes with the crash, nothing is left to check, and nobody hears. The messages stay stored.
 
 ### An agent that comes back
 

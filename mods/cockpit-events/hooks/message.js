@@ -52,7 +52,7 @@ export async function ask($, verb, rest = [], stdin = '') {
 }
 
 // Sends the wake `text` to the address `to`, and gives why it did not get there, or null.
-async function wakeUp($, to, text) {
+export async function wakeUp($, to, text) {
   const sent = await $.session.send({ to, text }).catch(err => ({ isDelivered: false, reason: said(err) }))
   return sent.isDelivered ? null : sent.reason
 }

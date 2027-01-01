@@ -51,9 +51,15 @@ impl Plugin for Session {
     }
 
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
-        if matches!(ev.body, Body::SessionEnd(_)) {
+        if let Body::SessionEnd(e) = &ev.body {
+            // after a /clear or a /resume the agent goes on
+            let closed = ev.head.session_id.filter(|_| !matches!(e.reason, Some("clear" | "resume")));
+            let closed = closed.map(|s| Op::Closed {
+                session: s.into(),
+                pane: cx.pane.map(String::from),
+            });
             return Ok(Effects {
-                files: vec![Op::Mail { now: cx.now }],
+                files: closed.into_iter().chain([Op::Mail { now: cx.now }]).collect(),
                 ..Effects::default()
             });
         }
