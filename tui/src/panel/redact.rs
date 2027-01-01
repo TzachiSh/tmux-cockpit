@@ -13,7 +13,7 @@ type Matcher = fn(&str, usize) -> Option<(usize, usize)>;
 /// One pass per pattern, in order, like successive `re.subn` calls: a later
 /// pattern sees the earlier markers, which is why `sk-ant-` goes before `sk-`.
 /// Each has its secret's kind in words, for a warning that must not show the secret.
-const PASSES: [(&str, Matcher); 10] = [
+const PASSES: [(&str, Matcher); 11] = [
     ("a private key", pem),
     ("an Anthropic key", sk_ant),
     ("an API key", sk),
@@ -22,6 +22,7 @@ const PASSES: [(&str, Matcher); 10] = [
     ("a JWT", jwt),
     ("a Slack token", slack),
     ("a Coder token", coder),
+    ("a password in a command or an address", placed),
     ("a value named as a password or token", key_value),
     // last, on what the others left: it takes one word, which may be the name of the pair behind it
     ("a value named as a password or token", flag),
@@ -180,16 +181,27 @@ impl Search {
         self.found[known..].iter_mut().for_each(|f| f.rest = true);
     }
 
-    /// Puts the text of each hit in its place. A marker's place is found.
+    /// Puts the text of each hit, the first one first, in its place. A marker's place is found.
     fn replace(&mut self, hits: Vec<(Range<usize>, &str)>) {
-        for (at, to) in hits.into_iter().rev() {
+        if hits.is_empty() {
+            return;
+        }
+        let (mut text, mut from) = (String::with_capacity(self.text.len()), Vec::with_capacity(self.from.len()));
+        let mut done = 0;
+        for (at, to) in hits {
+            text += &self.text[done..at.start];
+            from.extend_from_slice(&self.from[done..at.start]);
             let place = self.from[at.start]..self.from[at.end];
-            self.text.replace_range(at.clone(), to);
-            self.from.splice(at, vec![place.start; to.len()]);
+            text += to;
+            from.resize(from.len() + to.len(), place.start);
             if !to.is_empty() {
                 self.found.push(Found { at: place, rest: false });
             }
+            done = at.end;
         }
+        text += &self.text[done..];
+        from.extend_from_slice(&self.from[done..]);
+        (self.text, self.from) = (text, from);
     }
 }
 
@@ -395,7 +407,7 @@ fn coder(s: &str, i: usize) -> Option<(usize, usize)> {
     (shape && !b[i..end].iter().all(|c| c.is_ascii_lowercase() || *c == b'-')).then_some((i, end))
 }
 
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 12] = [
     "password",
     "passwd",
     "pwd",
@@ -405,7 +417,193 @@ const KEYS: [&str; 9] = [
     "access?key",
     "private?key",
     "session?token",
+    // what a program reads its password from, with no separator before the key word
+    "pgpassword",
+    "sshpass",
+    "rediscli?auth",
 ];
+
+/// A password that only its place tells. One pass for all of them, as each costs a look at every character.
+fn placed(s: &str, i: usize) -> Option<(usize, usize)> {
+    match s.as_bytes()[i] {
+        b':' => address(s, i),
+        b'-' => argument(s, i),
+        b'a' | b'A' => basic(s, i),
+        _ => None,
+    }
+}
+
+/// The password in the user part of an address: `https://name:x@host`, `redis://:x@host`. The user part ends at the
+/// last `@` before the path, so a port and an `@` in the path stay.
+fn address(s: &str, i: usize) -> Option<(usize, usize)> {
+    if !s[i..].starts_with("://") || !s[..i].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let from = i + 3;
+    let host = s[from..].find(|c: char| c.is_whitespace() || "/?#\"'`<>".contains(c));
+    let user = &s[from..host.map_or(s.len(), |n| from + n)];
+    let user = &user[..user.rfind('@')?];
+    let keep = from + user.find(':')? + 1;
+    let end = from + user.len();
+    (keep < end).then_some((keep, end))
+}
+
+/// A program whose arguments tell where its password stands.
+#[derive(Clone, Copy, PartialEq)]
+enum Program {
+    /// `-u name:x`
+    Curl,
+    /// `-a name:x`
+    Httpie,
+    /// `-px`, as `-p x` is a prompt and a database
+    Mysql,
+    /// `-p x`
+    Pass,
+    /// `-a x`
+    Redis,
+    /// its `-u` or `-p` takes no password, as in `docker run -u app:app`
+    Other,
+}
+
+const PROGRAMS: [(&str, Program); 27] = [
+    ("curl", Program::Curl),
+    ("http", Program::Httpie),
+    ("https", Program::Httpie),
+    ("mysql", Program::Mysql),
+    ("mysqldump", Program::Mysql),
+    ("mysqladmin", Program::Mysql),
+    ("mariadb", Program::Mysql),
+    ("mariadb-dump", Program::Mysql),
+    ("sshpass", Program::Pass),
+    ("mongo", Program::Pass),
+    ("mongosh", Program::Pass),
+    ("mongodump", Program::Pass),
+    ("mongorestore", Program::Pass),
+    // of docker, podman and helm
+    ("login", Program::Pass),
+    ("redis-cli", Program::Redis),
+    ("docker", Program::Other),
+    ("docker-compose", Program::Other),
+    ("podman", Program::Other),
+    ("nerdctl", Program::Other),
+    ("ssh", Program::Other),
+    ("scp", Program::Other),
+    ("sftp", Program::Other),
+    ("rsync", Program::Other),
+    ("git", Program::Other),
+    ("date", Program::Other),
+    ("sort", Program::Other),
+    ("diff", Program::Other),
+];
+
+/// How far back [`program`] looks.
+const BACK: usize = 300;
+
+/// The program that an argument at `i` is for: the nearest of `of`, or of those that take no password, before it in its
+/// command. A word of the command may be the name of another program, as in `docker run --name mysql`.
+fn program(s: &str, i: usize, of: &[Program]) -> Option<Program> {
+    let mut from = i.saturating_sub(BACK);
+    while !s.is_char_boundary(from) {
+        from += 1;
+    }
+    let before = &s[from..i];
+    // a line goes on after a `\`
+    let line = before
+        .rmatch_indices('\n')
+        .find(|(n, _)| !before[..*n].trim_end_matches('\r').ends_with('\\'));
+    let line = line.map_or(before, |(n, _)| &before[n + 1..]);
+    let words = line.split_whitespace().rev().take_while(|w| !w.ends_with([';', '|', '&']));
+    let known = |w: &str| {
+        let w = w.rsplit(['/', '(', '"', '\'', '`', '|', ';', '&']).next()?;
+        PROGRAMS.iter().find(|(n, _)| *n == w).map(|(_, p)| *p)
+    };
+    words.filter_map(known).find(|p| *p == Program::Other || of.contains(p))
+}
+
+/// A password that stands as a program's argument: after the name in `curl -u name:x`, or alone as in `mysql -px`.
+/// Of a program that is not known, only `-u`, `--user` and `--proxy-user` are read, and what looks like the ids of
+/// a user and a group, a time's format or a path on a host stays.
+fn argument(s: &str, i: usize) -> Option<(usize, usize)> {
+    let starts = s[..i].chars().next_back().is_none_or(|c| c.is_whitespace() || "\"'(`".contains(c));
+    if !starts {
+        return None;
+    }
+    let blanks = |j: usize| j + run(s, j, |b| b == b' ' || b == b'\t');
+    // the argument behind a flag that ends at `j`, a word of its own
+    let next = |j: usize| Some(blanks(j)).filter(|k| *k > j && !s[*k..].starts_with('-'));
+    if let Some(j) = ["--user", "--proxy-user"]
+        .iter()
+        .find_map(|f| s[i..].starts_with(f).then_some(i + f.len()))
+    {
+        let at = if s[j..].starts_with('=') { j + 1 } else { next(j)? };
+        return pair(s, i, at);
+    }
+    let flag = s[i + 1..].chars().next()?;
+    match flag {
+        'p' | 'a' => {
+            let j = i + 2;
+            let of: &[Program] = match flag {
+                'p' => &[Program::Mysql, Program::Pass],
+                _ => &[Program::Redis, Program::Httpie],
+            };
+            let at = match program(s, i, of)? {
+                Program::Mysql => Some(j).filter(|j| *j == blanks(*j)),
+                Program::Pass => next(j).or(Some(j)).filter(|k| *k == blanks(*k)),
+                Program::Redis => next(j),
+                Program::Httpie => return pair(s, i, next(j)?),
+                _ => None,
+            }?;
+            let (from, to) = word(s, at);
+            // `-p3306:3306` is a port of a container with the name of the program
+            let port = s[from..to].contains(':') && s[from..to].bytes().all(|b| b.is_ascii_digit() || b":.".contains(&b));
+            (from < to && !port && !s[from..].starts_with(HIDDEN)).then_some((from, to))
+        }
+        _ => {
+            // curl takes flags that have no value in one word with this one: `-sSu name:x`, `-uname:x`
+            let j = i + 1 + run(s, i + 1, |b| b"sSfkLivgGIjnNOaJ#0123456".contains(&b));
+            if !s[j..].starts_with(['u', 'U']) {
+                return None;
+            }
+            let at = next(j + 1);
+            if at.is_some() && j == i + 1 && flag == 'u' {
+                return pair(s, i, at?);
+            }
+            pair(s, i, at.unwrap_or(j + 1)).filter(|_| program(s, i, &[Program::Curl]) == Some(Program::Curl))
+        }
+    }
+}
+
+/// The password of the `name:x` at `at`, an argument of the flag at `i`.
+fn pair(s: &str, i: usize, at: usize) -> Option<(usize, usize)> {
+    let (from, to) = word(s, at);
+    let (name, _) = s[from..to].split_once(':')?;
+    let (mut keep, mut end) = (from + name.len() + 1, to);
+    // `name:"x y"`
+    if from == at && s[keep..].starts_with(['"', '\'']) {
+        (keep, end) = word(s, keep);
+    }
+    let x = &s[keep..end];
+    if x.is_empty() || x.starts_with(HIDDEN) {
+        return None;
+    }
+    let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+    let other = digits(name) && digits(x) || name.starts_with('+') || x.starts_with('/');
+    match program(s, i, &[Program::Curl, Program::Httpie]) {
+        Some(Program::Curl | Program::Httpie) => Some((keep, end)),
+        Some(Program::Other) => None,
+        _ => (!other).then_some((keep, end)),
+    }
+}
+
+/// `Authorization: Basic x`, a name and a password in base64.
+fn basic(s: &str, i: usize) -> Option<(usize, usize)> {
+    let j = ci(s, i, "authorization").filter(|_| boundary_before(s, i))?;
+    let skip = |j: usize| j + run(s, j, |b| b" \t\"':=\\".contains(&b));
+    let k = ci(s, skip(j), "basic")?;
+    let keep = k + run(s, k, |b| b == b' ');
+    let end = keep + run(s, keep, |b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b));
+    (skip(j) > j && keep > k && end - keep >= 4).then_some((keep, end))
+}
 
 /// A key word joined to a prefix by `_`: `DB_PASSWORD`, `MY_API_KEY` (#468). `_` is
 /// a word character, so the word boundary missed it; `-` and `.` are not, so
@@ -482,9 +680,15 @@ fn flag(s: &str, i: usize) -> Option<(usize, usize)> {
     word.then(|| value(s, keep))?
 }
 
-/// The value at `keep`, a word or what its quotes hold, unless it is too short for a secret.
+/// The value at `keep`, unless it is too short for a secret.
 fn value(s: &str, keep: usize) -> Option<(usize, usize)> {
-    let (from, to) = match s[keep..].chars().next() {
+    let (from, to) = word(s, keep);
+    (s[from..to].chars().count() >= 4).then_some((from, to))
+}
+
+/// The word at `keep`, or what its quotes hold.
+fn word(s: &str, keep: usize) -> (usize, usize) {
+    match s[keep..].chars().next() {
         // a quoted value: inside its quotes, whole
         Some(q @ ('"' | '\'')) => (keep + 1, keep + 1 + quoted_len(&s[keep + 1..], q)),
         _ => {
@@ -492,6 +696,5 @@ fn value(s: &str, keep: usize) -> Option<(usize, usize)> {
             let len: usize = word.map(char::len_utf8).sum();
             (keep, keep + len)
         }
-    };
-    (s[from..to].chars().count() >= 4).then_some((from, to))
+    }
 }
