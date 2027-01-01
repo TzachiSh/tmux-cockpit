@@ -452,7 +452,7 @@ popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popu
   # target, so tmux refuses the popup as it always did.
   client_look "$1" @cockpit_popup_client @cockpit_popup_frame
   read -r pid win pane <<< "${REPLY%%$'\x1f'*}"
-  REPLY=${REPLY#*$'\x1f'}
+  case $REPLY in *$'\x1f'*) REPLY=${REPLY#*$'\x1f'} ;; *) REPLY='' ;; esac   # a row that tmux cut has no frame
   [ -z "$pane" ] || at=$(tmux display-message -p -t "$2" '#{?pane_id,#{window_id},}' 2>/dev/null) || at=''
   [ -z "$at" ] || [ "$at" = "$win" ] || target=$pane
   local -a args=(-c "$1" -t "$target" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"

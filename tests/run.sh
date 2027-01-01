@@ -3981,6 +3981,7 @@ else
     KBO2="cockpit-kbo2-$$"; SOCKS="$SOCKS $KBO2"; attach_client "$KBO2" 100 30 "$KB" t
     kb_of() { "$TMUX_REAL" -L "$KB" list-clients -t "$1" -F "#{$2}"; }   # <session> <client field>
     kb_pops() { "$TMUX_REAL" -L "$KB" list-panes -a -f '#{pane_modal_flag}' -F '#{pane_start_command}'; }
+    until_out '*?*' kb_of t client_pid
     for s in two t; do
         "$TMUX_REAL" -L "$KB" run-shell -b "$(tq "$DIR/scripts/popup-ask") $(tq "$(kb_of "$s" client_name)") $s: 30 5 N F -- sleep 3600"
     done
