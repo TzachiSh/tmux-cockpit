@@ -166,7 +166,9 @@ pub fn old_temps(dir: &Path) -> bool {
             Ok(b) => String::from_utf8_lossy(&b).replace('\0', "\n"),
             Err(e) => {
                 let name = path.display();
-                crate::data::log(&format!("cockpit-tui: {name}, left by an interrupted write, can't be read, it stays: {e}"));
+                crate::data::log(&format!(
+                    "cockpit-tui: {name}, left by an interrupted write, can't be read, it stays: {e}"
+                ));
                 continue;
             }
         };
@@ -296,8 +298,9 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
     if !to.exists()
         && let Ok(Some((pid, named, sess))) = crate::panel::claude_read(pane)
         && let Some(line) = crate::panel::claude_line(&pid, &named, &sess)
-        && let Some(((from, text), older)) =
-            for_conversation(left_over(dir, mine), "kept", &sess, |_, text| Some((hidden(text)?.0, text.to_string())))
+        && let Some(((from, text), older)) = for_conversation(left_over(dir, mine), "kept", &sess, |_, text| {
+            Some((hidden(text)?.0, text.to_string()))
+        })
         && let Some(text) = for_pane(&text, pane, &line)
         && crate::board::write_own(&to, text.as_bytes()).is_ok()
     {
