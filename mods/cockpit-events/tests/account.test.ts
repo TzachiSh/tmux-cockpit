@@ -157,7 +157,7 @@ function world($: Engine, on: On, w: World = {}) {
   // The engine's model request cannot come from the kit: a test's `$` carries the engine's events
   // alone (API types, testing's Engine: "[N in keyof EventCalls]"), and http.fetch is a call on `$`
   // the host serves (OpEventOf), so `$.http` is undefined there. So `ask` runs account()'s own
-  // http.fetch hook, as send.test.ts runs serve's, with `mod` and a `next` of its own whose origin
+  // http.fetch hook, run with `mod` and a `next` of its own whose origin
   // is the engine's. A hook that throws runs its .catch handler with `next.called` and
   // `next.error` (API types, CatchHandler, Caught), and with no .catch it is absent and the request
   // goes on beneath (Registration).

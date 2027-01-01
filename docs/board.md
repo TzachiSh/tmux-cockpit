@@ -130,7 +130,9 @@ does not count it. A board opened from a pane with no agent has no `←`.
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
+question then stands in the frame. An agent that isn't working while messages of other agents wait for it (#3406) shows
+`2 messages wait, type there to go on`, or `2 messages wait, run /reload-plugins there` when its cockpit mod is older or
+missing. The part over the list then says the same as its first row, `Unread`. In a window of 154 columns or more a row also has the agent's newest commit, and the
 part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
@@ -174,7 +176,7 @@ place is selected.
 **Digits.** `1`-`9` go to the agent on that row, counted from the first one in sight. The rows don't show them.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
-`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
+`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. The done line counts those with waiting messages too, as `1 with messages`. Who waits comes first:
 `↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
 `↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
 on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
@@ -1032,11 +1034,9 @@ argument, with the usage on stderr only. The shell's one way to a label is `labe
 past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
-**`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
-**`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
-session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
-receive one, by name (#3064). A send runs only as `scripts/cockpit-msg send`, which names
-cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
+**`cockpit-tui msg`** (#1575) holds the messages between agents: `who` lists the sessions that can
+receive one, by name (#3064), and `send`, `list` and `read` store, list and print them. It is run as
+`scripts/cockpit-msg`, which sets the store's folder first (#1751), by the mod's `message` tool and by hand.
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
 

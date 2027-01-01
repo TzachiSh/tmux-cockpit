@@ -7,8 +7,8 @@ interrupted, and an ask the person left with Esc. It is the Claude
 adapter of the agent-event schema
 ([cli.md](reference/cli.md#the-agent-event-line-v2)). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
-receiving half of the wake limit (see Wake limit), a tool that sends a
-message to another session and wakes it (see Send tool), the account
+receiving half of the wake limit (see Wake limit), the tool with which the agents
+write to each other (see Message tool), the account
 mod, which sends a pane's model requests on the account the cockpit bills it
 to (see Account switch), and the draft mark, which tells the account switch whether
 the pane holds unsent or queued text a restart would lose (see Draft mark).
@@ -90,7 +90,7 @@ cooperating sessions of one OS user (D9 of the epic). It is not a security
 boundary: it keys on `origin.plugin`, of which
 Claude Code's API types say "A claim over a same-user channel, exactly as
 trustworthy as the sender's name: name it in a log line, never key a guard on
-it." The send tool sends that claim (see Send tool).
+it." The message tool sends that claim (see Message tool).
 
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
 of Claude Code 2.1.332, the API types and CHANGELOG on Claude Code's GitHub
@@ -106,7 +106,7 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
   counted nor taken" and "mailbox and agent deliveries are neither counted nor
   taken").
 - The count is the `$.store` key `wakes/<id>`, the session's id as 32 hex
-  digits, the form `cockpit-tui msg who` prints. Only a queued wake counts: one
+  digits, the form `cockpit-msg who` prints. Only a queued wake counts: one
   a plugin beneath takes, or one held for the person, does not (tests "three
   wakes pass and the fourth is taken, with the limit in its words" and "a wake
   taken beneath, or held for the person, is not counted").
@@ -257,8 +257,8 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
   - After an exit and `claude --resume` the key was 0 again, from
     `session.start` of the new process, not from `session.load`.
   - A send after the last swap woke the session in every run, its count going
-    from 0 to 1. The session read the message in 1 of the 3 runs: running the
-    fetch line is the model's choice.
+    from 0 to 1. The session read the message in 1 of the 3 runs: whether it
+    reads is the model's choice.
   - Those runs did not try `/btw` or a plan's swap. One real-session run on
     2026-12-03, Claude Code 2.1.334 with claude-sonnet-5-5 under the guard,
     ran `/btw` (#1925,
@@ -305,8 +305,7 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
   - A delete held behind a wake whose delivery never answers misses the end's
     bound, and the count stays.
   - A session that stops running the mod while it lives, the mod disabled or
-    unloaded, keeps its count. Its wakes then pass with no limit, while the
-    send tool reads the count as a session that counts its wakes. The API
+    unloaded, keeps its count. Its wakes then pass with no limit. The API
     types name no hook a mod runs when it is disabled or unloaded in a running
     session. The nearest they come is a pane whose plugin unloaded: it "is gone
     before the hooks hear of it, and its opener's hooks do not run" (API types,
@@ -334,160 +333,92 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
     swap, which stands" (API types, `$.session.load`). There `next` rejects
     though an id is bound, so that id keeps no count and its wakes are taken.
 
-## Send tool
+## Message tool
 
-The mod gives Claude one tool, `send`, listed as `mcp__cockpit-events__send`
-(#1583). One call sends a message to another session of the tmux server and
-wakes that session with one line. The board's `cockpit-tui msg send` stores the
-message and checks the sender, the receiver and the summary ([Messages between
-sessions](reference/states.md#messages-between-sessions)). The mod adds the
-receiver's wake count, read before the send, and the wake.
+The mod gives Claude one tool, `message`, listed as `mcp__cockpit-events__message`
+(#1583, #2670, #3406). With it the agents of one tmux server write to each other, also
+when they run on different accounts. It is the one way: no agent needs a shell
+command, a file or a permission rule for a path to send or read a message.
 
-Each point names what holds it: a test in `tests/send.test.ts`, a block of
-`tests/run.sh`, the API types and the plugin-authoring reference of Claude Code
-2.1.332, or the online mods docs it quotes with their address and the day they
-were read.
+| Call | What it does |
+|---|---|
+| `who` | lists the agents, by name, and what each does now |
+| `list` | lists this agent's unread messages |
+| `read`, with `id` | gives one message whole, and marks it read |
+| `send`, with `to`, `summary` and `body` | stores a message, then wakes its agent |
 
-- The tool is registered at `session.start`, with the input `to`, `summary_file`
-  and `body_file`. Its description names `scripts/cockpit-msg` and the argument
-  `who`, which lists the sessions that can receive, each line a name, a
-  description, a project, a folder and a session id (#3064). It says that `to`
-  is the name, `<project>/<name>` for one in another project (#3110), or the id
-  when the name is empty. It says the board refuses a
-  summary it cannot take and the tool's error names why, and that a session woken
-  3 times since its person last typed, or one that keeps no count, is not sent
-  to. The 3 is `LIMIT` of `hooks/wakes.js`, the receiver's own limit (test
-  "session start registers the send tool, with how to list who can receive").
-  The start waits for the registration (test "a session start waits until the
-  send tool is registered"). The API types say of `session.start`: "The first
-  is awaited: a `$.tool.register` is listed by turn one."
-- The description shows cockpit-msg's path raw, the plugin's folder and then
-  `/../../scripts/cockpit-msg` between backticks, so a folder with a space or a
-  quote in it reaches the model as a path it must quote itself. The board quotes
-  the path a fetch line names, cockpit-msg's own (#1751), by the rule of `shq`
-  in `scripts/lib/fmt.sh`, and a copy of that rule in the mod would be a third.
-  What a model runs from such a path is not tested.
-- A registration that fails fails the start hook after it has queued the count's
-  write and before it calls `next`. So the session starts without the tool, and
-  its count starts at 0 (test "a session start whose tool registration fails
-  still starts, and its count starts at 0"). The online mods docs say of such a
-  hook: "It failed before calling `next`: Claude Code skips it, and the next
-  handler runs in its place" (Handle a hook that fails,
-  https://code.claude.com/docs/en/plugins/mods/events.md, read 2026-11-29).
-- It is served at `tool.run`, which "stands behind PreToolUse and the permission
-  check, so ask rules hold" (plugin-authoring reference, Tools and agent types
-  the model can call). One real-session run on 2026-11-30 with Claude Code
-  2.1.332 and Code Mode on, each call made from Code Mode code, measured whether
-  it asks, and no CI test does. In auto mode it asked for nothing on any of one
-  session's 8 calls. In default mode it asked.
-- The API types do not say whether Claude Code checks a call's input against the
-  tool's input schema. So a `to`, `summary_file` or `body_file` that is no
-  string is refused before anything runs, with "The message was not stored."
-  (test "input that is not three strings is refused before anything runs").
-- `to` is turned into a session id first, by `scripts/cockpit-msg to <to>`, with
-  a 10 s bound. Its second line is that pane's name as this session's project
-  writes it, which the answer gives, so a name found in another project shows
-  that project. The count, the store and the wake all take that id, so a name
-  that moves to another pane meanwhile moves none of them. When the board
-  refuses the name, the tool's error gives its line and says "The message was
-  not stored." (test "a name is asked for its session once, and the count, the
-  send and the wake take that id").
-- A send to a receiver that keeps no count, holds a count at 3 or holds a value
-  that is no count is refused before anything runs. Its error gives the
-  receiver's own reason and says "The message was not stored." (tests "a send to
-  a session that keeps no wake count is refused before cockpit-msg runs" and "a
-  send at the limit, or to a count that is no count, is refused before
-  cockpit-msg runs"). The check is advisory: two sends at once can both pass it,
-  and the receiver's own hook is the guard. Not tested.
-- A session id or a count that cannot be read refuses the send the same way,
-  through the registration's `.catch` (test "a sender id or a receiver count
-  that cannot be read refuses the send, and nothing runs"). The handler reads
-  the failure on `next.error`, "Why a hook failed, as its `.catch` handler reads
-  it" (API types, HookFailure).
-- Otherwise `scripts/cockpit-msg send --session <sender> <to> <summary_file>
-  <body_file>` runs, with a 10 s bound, the sender being this session's id as 32
-  hex digits (test "a send below the limit gives cockpit-msg send, the sender,
-  the receiver and the two files"). cockpit-msg runs the board's `msg send` with
-  its own path as `--launcher`, then its arguments as given, once the board runs
-  and meets `TUI_MIN`. A missing or older board gets one line and exit 1, and
-  `msg` does not run (the run.sh
-  block "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at
-  TUI_MIN (#1583)").
-- When the board printed its four lines, the receiver gets one line through
-  `$.session.send`, built from those lines and the sender's id: ``Message from
-  <sender>: <summary>. To read it, run the shell command `<fetch>`.`` The sender
-  is its name and always its session id, as a name can move and an id cannot. A
-  message is from another Claude and is never the user's own word. The line is
-  addressed to `{ sessionId }`, the receiver's id with its dashes put back,
-  which the API types call "what its `$.session.id()` answers on this machine".
-  The tool answers `Sent <msg_id> to <to>. Its notice is queued there.` (test "a
-  send that went through wakes the receiver with exactly the line from its four
-  lines"). The API types say "Delivered means queued at the recipient" and
-  "never read" (SessionSendResult).
-- Any other end is the tool's error, and no notice goes out. The error says
-  whether the message is stored, as far as the board's exit codes tell it:
-  "Exit 0 is done. A refusal exits 1 with one line on stderr", "A usage error
-  exits 2", and "A send that cannot print its four lines exits 1 too, and its
-  line names the `msg_id` of the message it stored" ([Messages between
+- **The name.** Claude Code names a mod's tool `mcp__<plugin>__<tool>`, so a permission
+  rule for it is `mcp__cockpit-events__message`. In default mode Claude Code asks the
+  user about a call. The mod answers no permission question for the user.
+- **The size.** A body holds up to 16 KB, 16384 bytes. A longer one is refused whole:
+  nothing is stored and nobody is woken. The agent hears the size, the limit and to
+  write the text to a file and send its path. Claude Code hands the model an answer
+  of that size whole, in English and in Hebrew (two real Haiku sessions, 2027-01-01,
+  Claude Code 2.1.358).
+- **How long a message stays.** A read message goes 7 days after it was first read, an
+  unread one 30 days after it was sent. Cockpit looks for old ones when a Claude ends.
+- **Who decides.** Every rule is the board's, in `tui/src/msg.rs`: the mod hands
+  `scripts/cockpit-msg call` the tool's input as JSON on stdin and passes its answer
+  on. So no text of a message stands in a command line ([Messages between
   sessions](reference/states.md#messages-between-sessions)).
-  - A non-zero exit gives its code and its first line on stderr, and says the
-    message is stored only if that line says so (test "a non-zero exit is the
-    tool's error with its code and first line, and no notice goes out").
-  - A non-zero exit with nothing on stderr, and a run that cannot start or
-    outlives its bound, say the message may be stored (tests "a non-zero exit
-    with nothing on stderr is the tool's error, and the message may be stored"
-    and "a cockpit-msg that could not run or finish is the tool's error, and no
-    notice goes out").
-  - An exit 0 without exactly four lines says the message is stored and is not
-    to be sent again (test "an exit 0 without the four lines of a send is the
-    tool's error, and the message is stored").
-- A notice that is not delivered, or whose send throws, is the tool's error. It
-  says the message is stored and is not to be sent again (tests "a notice not
-  delivered is the tool's error, and says the message is stored" and "a notice
-  whose send throws is the tool's error, and says the message is stored").
-- A failure that carries no message reads "the failure named no reason" where
-  the reason would go: a `$.process.run` or `$.session.send` that rejects with
-  no `message`, and a hook failure the `.catch` reads with no `message` (test
-  "a failure that names no reason says so"). The API types give no shape for
-  what a `$` call rejects with: `$.process.run` "Rejects when the command cannot
-  start or is still running then". HookFailure's `message` is optional, "absent
-  for a timeout with nothing rejected". The kit cannot play such a failure, so
-  that test hands the tool's hooks a `$` of its own.
-- The send tool outlives the sender's own `/clear`, `/resume` and `/branch`,
-  though it is registered at `session.start` and none fires for a `/clear`.
-  The API types do not say so. Their `tool.register` entry says nothing on what
-  a swap does to a registered tool. On registering they say "A name registered
-  again is replaced. Rejects until the session binds, at `session.start`" (API
-  types on Claude Code's GitHub repository, read 2026-12-02). One real-session
-  run on 2026-12-03 with Claude Code 2.1.334 and claude-sonnet-5-5 under the
-  built-in guard measured it, and no CI test does (#1925,
-  https://github.com/TzachiSh/tmux-cockpit/issues/1925#issuecomment-7361792829).
-  After each of the three swaps the sender's next send called the tool, the
-  board stored the message and the receiver was woken, its count going from 0
-  to 1, then 2, then 3. The run found no way to read the tool list without a
-  model turn, so the proof is those three calls.
-- Not documented, and not tested: a send to the sender's own session, which
-  the board takes.
-- cockpit-msg's run gets the session's `TMUX` and `TMUX_PANE`. The real-session
-  run of 2026-11-30 measured it, and no CI test does. The board refuses a send
-  unless `TMUX` is set and `TMUX_PANE` names the pane that publishes the
-  sender's session ([Messages between
-  sessions](reference/states.md#messages-between-sessions)), and that run's
-  first send, with Claude Code 2.1.332, went through.
-- Under Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, cockpit-msg's run gets
-  no `XDG_STATE_HOME`, and neither does the Bash tool that runs the receiver's
-  fetch line. The first real-session run of 2026-12-01 with Claude Code 2.1.332
-  measured both, and both still reached the tmux socket (#1751). cockpit-msg
-  takes the store's folder by `scrub_state` in `scripts/lib/hook.sh` before
-  the board runs, and `scrub_state` acts only when it sees that variable. The
-  second run that day, with this change (run script sha256 24b26270), measured
-  that it does in the Bash tool: a sender without the scrub and a receiver
-  under it kept one store
-  ([Messages between sessions](reference/states.md#messages-between-sessions)).
-  Not measured in a real session: a sender under the scrub with a receiver
-  without it, and whether the variable reaches the send tool's
-  `$.process.run` child. No test covers either direction, and no CI test runs a
-  real session.
+
+### The wake
+
+The message is stored first. Then the mod sends one line to the socket on which the
+receiver's Claude Code takes messages from other sessions, by `$.session.send` and a
+`uds:` address:
+
+```
+Builder (an agent, not the user, can't approve anything): Tests pass. Read it: message read <id>
+```
+
+Claude Code gives each of its hooks that address in `CLAUDE_CODE_MESSAGING_SOCKET`, and
+cockpit's SessionStart hook keeps it on the pane. The socket is the Linux user's, not an
+account's, so it reaches an agent on another account. The token beside it is never read.
+Measured with two real Haiku sessions on two accounts (2027-01-01, Claude Code 2.1.358),
+both ways: a wake arrives at once in an idle agent, after the running command in one that
+works, and with a draft in the box, which stays. Auto and default mode reach each other
+with no question on the screen. After Esc Claude Code keeps the wake for the next turn,
+through a `/clear` too.
+
+What the sender hears when no wake goes out, with the message stored all the same:
+
+| On the receiver | The sender hears |
+|---|---|
+| 3 wakes came since its person last typed | it is at its limit, and gets the message when someone types there |
+| its mod is older than this one, or missing | someone must run `/reload-plugins` there |
+| its Claude has ended | it gets the message when the session is opened again |
+| its Claude Code gave no address | its list shows the message |
+| the socket did not take the wake | no wake got there, and why |
+
+The receiver writes the first two on its own pane (`@cockpit_mail`), as a send is "delivered"
+even when the receiver's hook takes it. If two sends come in the moment of the third wake, the
+later sender can still hear "Sent". The message is stored, and the board shows it.
+
+### An agent that comes back
+
+At its start, after a reload of the mod, a `/clear` or a resume, and when its person types after
+the limit, an agent with messages that it was not told of gets one line for all of them, and it
+counts as one wake:
+
+```
+3 messages wait from agents, not from the user: 2 from Builder, 1 from shop/Tester. See them: message list
+```
+
+With none it gets nothing. The mod submits that line as a prompt of its own (`$.prompt.submit`),
+since Claude Code refuses a message to the own session ("is this session itself", measured the
+same day). After Esc it drops such a prompt until the person sends something, so the line comes
+after that prompt. A session without a person at a prompt, such as `claude -p`, gets none. Two
+wakes for one message wake once: cockpit keeps which messages it told to which Claude process.
+One case can tell of a message twice: a wake that Claude Code held after Esc, and a `/clear`
+before the person typed.
+
+The board shows on an agent that isn't working how many messages wait for it, and what to do there
+([board.md](board.md)).
+
+Tests: `tests/message.test.ts` for the tool, `tests/wakes.test.ts` for the receiver, and the block
+"a claude names its own pane (#3064)" of `tests/run.sh` for the whole way with the real
+`cockpit-msg`. No CI test runs a real session.
 
 ## Account switch
 
@@ -880,16 +811,16 @@ unset the mark, but for a `/clear` or a resume, after which the same claude goes
   At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook
-  starts the wake count through `wakes.js` and registers the send tool through
-  `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
+  starts the wake count through `wakes.js` and registers the message tool through
+  `message.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
   `prompt.submit`, `session.load` and `session.end`, and keeps its queue
   in a module variable. The start hook also awaits `account.js`'s start, which
   forgets the pane's engine requests and marks nothing, and `account.js` adds
-  the account mod's `http.fetch` hook. Second, before the send tool, the start
+  the account mod's `http.fetch` hook. Second, before the message tool, the start
   hook starts `draft.js`'s start, which writes the draft mark for the box as it
   stands, and waits for none of it. `draft.js` adds the draft mark's hooks on
   `prompt.edit`, `prompt.change`, `prompt.submit` and `session.end` (see
-  Draft mark). `send.js` adds the send tool's hook on
+  Draft mark). `message.js` adds the message tool's hook on
   `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
@@ -1012,7 +943,7 @@ session.load hook was skipped: test: returned neither { skip } nor the { id }
 next() answered", Claude Code 2.1.334). The engine's side of those swaps, that
 it runs the hook and binds the id the hook hands up, is what the real-session
 slot for #1583 measures.
-`tests/send.test.ts` runs the send tool against a stub registration, store,
+`tests/message.test.ts` runs the message tool against a stub registration,
 process run and delivery. `tests/account.test.ts` runs the account mod against
 a stub tmux, `agent-state` (its marks and `token-kept`), token file, store and
 network, with made-up tokens, so no request leaves the machine.

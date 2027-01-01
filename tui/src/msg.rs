@@ -1096,7 +1096,7 @@ pub struct Reminder {
 
 impl Reminder {
     /// The line as the hook prints it for Claude Code, a UserPromptSubmit's `additionalContext`.
-    /// `launcher` is as [`start_note`]'s.
+    /// `launcher` is the cockpit-msg beside agent-state (COCKPIT_MSG).
     pub(crate) fn line(&self, launcher: Option<&str>) -> Result<Value, String> {
         let launcher = launcher.ok_or("COCKPIT_MSG is not set, so the reminder of the description cannot name cockpit-msg")?;
         let cmd = launcher_word(launcher)?;

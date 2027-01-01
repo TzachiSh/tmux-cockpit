@@ -6317,7 +6317,7 @@ cat > "$OWD/claude" <<OWEOF
 #!$OWD/sh/claude
 n=\${TMUX_PANE#%}; export HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")
 hk() { printf '{"hook_event_name":"%s","session_id":"0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6%s","cwd":"$OWD/w"%s}' "\$2" "\${v:-\$n}" "\$3" |
-    CLAUDE_PID=\$\$ $(tq "$DIR/scripts/agent-state") "\$1"; }
+    CLAUDE_CODE_MESSAGING_SOCKET="$OWD/s.\$n" CLAUDE_PID=\$\$ $(tq "$DIR/scripts/agent-state") "\$1"; }
 hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
@@ -6329,7 +6329,9 @@ while read -r c d; do
         echo "\${r##*\"}" > "$OWD/out.\$n"; continue; }
     [ "\$c" = note ] && { hk session SessionStart ',"source":"compact"' > "$OWD/said.\$n" 2>&1; echo noted > "$OWD/out.\$n"; continue; }
     [ "\$c" = stop ] && { hk sub-reconcile Stop ',"stop_hook_active":false' >/dev/null 2>&1; echo "stop:\$?" > "$OWD/out.\$n"; continue; }
-    [ "\$c" = msg ] && { $(tq "$DIR/scripts/cockpit-msg") \$d > "$OWD/said.\$n" 2>&1; echo \$? > "$OWD/out.\$n"; continue; }
+    # a verb of its mod or its shell, with what the test left in j as its stdin
+    [ "\$c" = msg ] && { set -- \$d; r=\$1; shift
+        CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") "\$r" --session 0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6\$n "\$@" < "$OWD/j" > "$OWD/said.\$n" 2>&1; echo \$? > "$OWD/out.\$n"; continue; }
     [ "\$c" = end ] && { hk sub-end SessionEnd ',"reason":"prompt_input_exit"' >/dev/null 2>&1; echo ended > "$OWD/out.\$n"; }
     [ "\$c" = end ] || { r=\$(CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") name "\$c" \${d:+"\$d"} 2>/dev/null); echo "\${r/\$'\n'/+}:\$?" > "$OWD/out.\$n"; }
 done <> "$OWD/in.\$n"
@@ -6360,29 +6362,48 @@ is "a prompt reminds a claude once of a description that is 30 minutes old or ha
    "0 0 10 000001 10 :1:0" "$ow_old"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work sells) $(ow_names)"
-OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; echo hi > "$OWD/sum"; echo body > "$OWD/body"
-ow_msg="$(ow_say 1 msg send --session ${OWI}1 BUILD-er "$OWD/sum" "$OWD/body")"
-ow_msg="$ow_msg $(tail -n 1 "$OWD/said.1")|$(ow_say 0 msg list --session ${OWI}0) $(cut -f2,3 "$OWD/said.0" | tr '\t' ,)"
-ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 nobody "$OWD/sum" "$OWD/body") $(grep -c 'can receive: Builder, api$' "$OWD/said.1")"
+OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; : > "$OWD/j"
+ow_msg() { ow_say "$1" "msg ${*:2}" >/dev/null; sed -E "s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$OWD/said.$1"; }
+ow_send() { printf '{"action":"send","to":"%s","summary":"%s","body":"%s"}' "$2" "${3:-hi}" "${4:-body}" > "$OWD/j"; ow_msg "$1" call; }
+ow_tool() { printf '{"action":"%s","id":"%s"}' "$2" "${3:-}" > "$OWD/j"; ow_msg "$1" call; }
+ow_files() { find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' '; }
+ow_wait() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_unread}'; }
+ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back)|$(ow_msg 0 told) $(ow_msg 0 told) $(ow_msg 0 back)"
+is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once" \
+   '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list"}|new seen {}' "$ow_got2"
+ow_got2="$(ow_send 1 Builder 'Tests `pass` $(touch ran)')"
+ow_id=$(grep -o 'read [0-9a-f]*' "$OWD/said.1"); ow_id=${ow_id#read }
+ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 told "$ow_id") $(ow_msg 0 told "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"
+is "a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it" \
+   '{"failed":"Stored for Builder as ID.","say":"Sent to Builder as ID.","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran). Read it: message read ID","to":"uds:D/s.0"}|2 new seen|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
+ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
+ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
+ow_id=$(grep -o 'as [0-9a-f]*' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
+is "a body of 16384 bytes arrives whole, and one byte more stores nothing" \
+   '{"refused":"Not sent: the body is 17 KB, and 16 KB is the limit. Write the text to a file and send its path, with what it is about"}|0|1|16395' \
+   "$ow_got2|$(($(ow_files) - ow_n))|$(wc -c < "$OWD/said.0" | tr -d ' ')"
+ow_n=$(ow_files); ow_got2="$(ow_send 1 nobody)"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role Builder
-ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 Builder "$OWD/sum" "$OWD/body") $(grep -c "2 panes have that name.*(${OWI}0), .*(${OWI}1)" "$OWD/said.1")"
+ow_send 1 Builder > /dev/null; ow_got2="$ow_got2|$(grep -c "2 panes have that name.*(${OWI}0), .*(${OWI}1)" "$OWD/said.1")|$(($(ow_files) - ow_n))"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role api
-ow_say 1 end >/dev/null
-ow_msg="$ow_msg|$(ow_say 0 msg send --session ${OWI}0 api "$OWD/sum" "$OWD/body") $(grep -c 'no Claude runs now in the pane with that name, %1.*can receive: Builder$' "$OWD/said.0")"
-is "a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored" \
-   "0 api (${OWI}1)|0 ${OWI}1,hi|1 1|1 1|1 1|1" "$ow_msg|$(find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' ')"
+ow_say 1 end >/dev/null; ow_got2="$ow_got2|$(ow_send 0 api)|$(($(ow_files) - ow_n))"
+is "a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored" \
+   '{"refused":"Not sent: no pane of this tmux server has the name or publishes the session given as <to>. The names that can receive: Builder, api"}|1|0|{"say":"Stored for api as ID, with no wake: no agent runs there now. It gets the message when that session is opened again."}|1' "$ow_got2"
 # #3110: a third stand-in in a repo of its own, and a shell in a third project
 git init -q -b main "$OWD/shop"; mkdir "$OWD/else"; ow_p=${OWD##*/}
 "$TMUX_REAL" -L "$OWN" new-session -d -s shop -x 120 -y 40 -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
 "$TMUX_REAL" -L "$OWN" new-session -d -s else -x 120 -y 40 -c "$OWD/else" 'exec sleep 300' >/dev/null 2>&1
-ow_to() { ow_say "$1" msg to "$2" >/dev/null; tr '\n' ' ' < "$OWD/said.$1"; }
+# the session and the name that a message to a name goes to
+ow_to() {
+    ow_send "$1" "$2" > "$OWD/to"; ow_id=$(grep -o 'as [0-9a-f]*' "$OWD/said.$1"); ow_n=$(echo "$OWD"/state/tmux-cockpit/msg/*/"${ow_id#as }.json")
+    ow_n=${ow_n%/*}; printf '%s %s' "${ow_n##*/}" "$(sed -n 's/.*Stored for \(.*\) as ID.*/\1/p' "$OWD/to")"; grep -o ' No agent of this project.*[^"}]' "$OWD/to" | cut -c1-28
+}
 ow_far="$(ow_say 2 Builder w)|$(ow_to 0 Builder)|$(ow_to 2 Builder)|$(ow_to 0 SHOP/builder)"
-ow_far="$ow_far|$(ow_say 0 msg send --session ${OWI}0 shop/Builder "$OWD/sum" "$OWD/body") $(tail -n 1 "$OWD/said.0")"
-ow_far="$ow_far|$(TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') TMUX_PANE=%3 "$COCKPIT_TUI_BIN" msg to Builder 2>&1 |
+ow_far="$ow_far|$(TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') TMUX_PANE=%3 XDG_STATE_HOME="$OWD/state" "$COCKPIT_TUI_BIN" msg send --session ${OWI}3 Builder x </dev/null 2>&1 |
     grep -c "2 panes have that name.*: shop/Builder (${OWI}2), $ow_p/Builder (${OWI}0)")"
 ow_far="$ow_far|$(ow_say 2 Seller w)|$(ow_to 0 Seller)"
 is "each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices" \
-   "Builder+w:0|${OWI}0 Builder |${OWI}2 Builder |${OWI}2 shop/Builder |0 $ow_p/Builder (${OWI}0)|1|Seller+w:0|${OWI}2 shop/Seller " "$ow_far"
+   "Builder+w:0|${OWI}0 Builder|${OWI}2 Builder|${OWI}2 shop/Builder|1|Seller+w:0|${OWI}2 shop/Seller No agent of this project ha" "$ow_far"
 ow_say 2 end >/dev/null
 # #3112, #3230: three more in the shop: 4 names itself late, 5 never does, 6 has a name the user typed. A prompt says nothing to any
 for ow_i in 4 5 6; do "$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1; done
@@ -6446,7 +6467,7 @@ is "a claude names and describes its own pane in plain text, the next one gets a
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \
    "$ow_got $(ow_names)"
 end_block "$OWD" -L "$OWN"
-unset ow_got ow_msg ow_far ow_fill ow_p ow_i ow_v ow_sock
+unset ow_got ow_got2 ow_id ow_n ow_long ow_far ow_fill ow_p ow_i ow_v ow_sock
 fi
 
 echo "== git.sh refusal is shown by tmux-review (#330) =="
