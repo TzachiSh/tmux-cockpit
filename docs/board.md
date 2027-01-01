@@ -110,7 +110,7 @@ account's email. [accounts.md](accounts.md) says what cockpit goes by.
 
 **The branch's pull request.** Behind the branch stands its open pull request, as `pay #12`, or `pay !12` for a merge request of
 GitLab. Claude Code names it in its status line, so this needs [cockpit's status line](install.md), and cockpit asks nobody and
-tells no agent. Each pane keeps what its own line said last, and the newest one in a folder and on its branch counts for all agents
+tells no agent. Each pane keeps what its own line said last until its Claude ends, and the newest one in a folder and on its branch counts for all agents
 there. That a branch has none counts only from a pane that named one before, as a Claude that just started has not looked yet. So
 when only an idle agent named it, a merged one stays until that agent's status line is drawn again. In a narrow window the branch is cut to
 6 columns, and then the number goes, and `i` has both. In a window of 120 columns or more the number stands in the
