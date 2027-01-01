@@ -274,7 +274,7 @@ restart_all() {
         [ "${#lost[@]}" = 0 ] || note+=" · $(join_cut "${lost[@]}")"
         printf '%s\n' "$note" > "$said_f"
     else
-        note="cockpit: ${#ok[@]} of $n restarted. ${failed[0]}"
+        note="cockpit: ${#ok[@]} of $n restarted. ${failed[0]#not restarted, }"
         if [ $((${#failed[@]} + ${#left[@]} + ${#lost[@]})) -gt 1 ] && [ -n "$LOG" ]; then
             home_path "$LOG"
             # the reason may name the log itself
