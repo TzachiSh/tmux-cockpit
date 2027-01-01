@@ -62,8 +62,12 @@ enum Task {
 pub(super) struct Fold {
     /// the newest text of the agent: its first line, and all of it
     text: At<(String, words::Raw<String>)>,
-    /// where the newest turn began: at what the human typed, or at a row of the harness that starts one
-    turn: Option<u64>,
+    /// when it said that
+    text_at: Option<SystemTime>,
+    /// whether a turn ended or began since it said that, or since the first row when it said nothing
+    text_over: bool,
+    /// the time of the first row with one
+    oldest: Option<SystemTime>,
     /// what the API said when it ended the turn: the newest assistant row is that error
     failed: At<words::Raw<String>>,
     user: At<(String, Option<SystemTime>)>,
@@ -111,6 +115,7 @@ impl Fold {
         let ts = v["timestamp"].as_str().and_then(rfc3339);
         if let Some(t) = ts {
             self.newest = Some((off, t));
+            self.oldest.get_or_insert(t);
         }
         if let Some(c) = v["cwd"].as_str().filter(|c| !c.is_empty()) {
             self.cwd = Some((off, c.to_string()));
@@ -142,9 +147,10 @@ impl Fold {
                 };
                 // #477: one rule with the info screen for a typed prompt, which means
                 // the human moved on from an interrupted ask
-                if let Some(p) = transcript::typed_prompt(&v) {
+                let prompt = transcript::typed_prompt(&v);
+                self.text_over |= interrupted || prompt.is_some() || c.as_str().is_some_and(transcript::starts_turn);
+                if let Some(p) = prompt {
                     self.user = Some((off, (p, ts)));
-                    self.turn = Some(off);
                     self.turn_over = Some((off, Over::No));
                     self.open.clear();
                 } else if interrupted || c.is_array() {
@@ -152,15 +158,14 @@ impl Fold {
                     // Any other string is the harness's: not a turn and not `asked`.
                     let over = if interrupted { Over::Interrupted } else { Over::No };
                     self.turn_over = Some((off, over));
-                } else if c.as_str().is_some_and(transcript::starts_turn) {
-                    self.turn = Some(off);
+                } else if let Some((at, Over::Interrupted)) = self.turn_over
+                    && c.as_str().is_some_and(transcript::starts_turn)
+                {
                     // #1333: a harness row that starts a turn (a <task-notification>) makes the
                     // interrupt no longer the newest; a local command or shell mode does not.
                     // Still not `asked`, and the turn stays over at the interrupt's row, as for
                     // the panes no hook marks.
-                    if let Some((at, Over::Interrupted)) = self.turn_over {
-                        self.turn_over = Some((at, Over::Ended));
-                    }
+                    self.turn_over = Some((at, Over::Ended));
                 }
             }
             Some("assistant") => {
@@ -176,6 +181,7 @@ impl Fold {
                     self.usage = Some((off, (model(v["message"]["model"].as_str().unwrap_or("")), n)));
                 }
                 self.failed = None;
+                self.text_over |= ended;
                 let Some(blocks) = v["message"]["content"].as_array() else {
                     return;
                 };
@@ -213,6 +219,8 @@ impl Fold {
                                     self.failed = Some((off, all.clone()));
                                 }
                                 self.text = Some((off, (t, all)));
+                                self.text_at = ts;
+                                self.text_over = ended || failed;
                             }
                         }
                         _ => {}
@@ -242,14 +250,6 @@ impl Fold {
         }
     }
 
-    /// What the agent said last in its newest turn, which no window hides: empty when it said nothing, `None` when the rows
-    /// folded here hold neither its words nor the turn's start.
-    fn said_now(&self) -> Option<String> {
-        // a turn with no start here began before the text too
-        let text = self.text.as_ref().filter(|(at, _)| Some(*at) > self.turn);
-        text.map(|(_, (_, all))| all.shown().clone()).or(self.turn.map(|_| String::new()))
-    }
-
     /// The facts of the rows that start at or after `ws`.
     pub(super) fn view(&self, ws: u64) -> Facts {
         let open: Vec<&Open> = self.open.iter().filter(|o| o.off >= ws).collect();
@@ -273,7 +273,6 @@ impl Fold {
             open: open.iter().map(|o| o.call.shown().clone()).collect(),
             text,
             said,
-            said_now: self.said_now(),
             failed: since(&self.failed, ws).map(|t| t.shown().clone()).unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),
@@ -351,6 +350,8 @@ struct Track {
     /// (length, hash) of the up to `PRINT` bytes before `pos`: another file
     /// written in place under the same inode, longer, differs there
     print: (u64, u64),
+    /// whether [`said_since`] has looked further back for it
+    looked: bool,
     fold: Fold,
 }
 
@@ -384,8 +385,35 @@ impl Track {
             pos: base,
             skip,
             print: (0, 0),
+            looked: false,
             fold,
         }
+    }
+
+    /// What the agent said last in the turn that began at unix second `start`: empty when nothing, `None` when the rows read
+    /// here can't tell.
+    fn said_since(&self, start: Option<u64>) -> Option<String> {
+        let after = |t: SystemTime| {
+            let t = t.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+            Some(t > start?)
+        };
+        let Fold {
+            text,
+            text_at,
+            text_over,
+            oldest,
+            ..
+        } = &self.fold;
+        let Some((_, (_, all))) = text else {
+            let before = *text_over && oldest.and_then(after) == Some(false);
+            return (before || self.base == 0).then(String::new);
+        };
+        // A prompt typed while the agent works writes a new start, and the agent goes on with its step until it takes it:
+        // no turn is over then. The words of a turn that is over can be as old as the next one's start.
+        if !text_over || text_at.and_then(after) == Some(true) {
+            return Some(all.shown().clone());
+        }
+        start.map(|_| String::new())
     }
 
     /// Reads `[pos, len)`, folds each whole row and returns the partial last one.
@@ -446,9 +474,7 @@ impl Track {
 }
 
 /// What `parse(tail(f, len, first))` says, widened to `max` when that window holds
-/// no assistant row, from the bytes appended since the last call (#492). The fold is
-/// widened to `max` too when it can't tell what the newest turn said, which takes one
-/// more read for each file, and the window stays. The fold
+/// no assistant row, from the bytes appended since the last call (#492). The fold
 /// starts over when another file stands at the path, the file shrank, it was
 /// rewritten at the same length, or the window reaches back past the fold.
 pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max: u64) -> Facts {
@@ -471,19 +497,41 @@ pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max:
         }
     };
     let mut fa = t.view(ws(first), &partial);
-    let wide = fa.call.is_none() && fa.text.is_empty() && len > first && first < max;
-    if wide || fa.said_now.is_none() {
+    if fa.call.is_none() && fa.text.is_empty() && len > first && first < max {
         if t.base > ws(max) {
             t = fresh(max);
             let Some(p) = t.advance(f) else { return Facts::default() };
             partial = p;
         }
-        fa = t.view(ws(if wide { max } else { first }), &partial);
+        fa = t.view(ws(max), &partial);
     }
     // No window starts before `len - max`: an ask older than that is never seen again.
     t.fold.open.retain(|o| o.off >= ws(max));
     TRACKS.with(|c| c.borrow_mut().insert(path.to_string(), t));
     fa
+}
+
+/// What the agent of the transcript at `path` said last in the turn that began at unix second `start`
+/// ([`crate::behind::TURN`]): empty when nothing, `None` when that isn't known. Where the rows of the window can't tell, it
+/// reads from `max` bytes before the end, once for each fold. The last [`windowed`] of `path` is what it goes by.
+pub(super) fn said_since(path: &str, start: Option<u64>, max: u64) -> Option<String> {
+    TRACKS.with(|c| {
+        let mut c = c.borrow_mut();
+        let t = c.get_mut(path)?;
+        let said = t.said_since(start);
+        let from = t.len.saturating_sub(max);
+        if said.is_some() || t.fold.text.is_some() || t.looked || t.base <= from {
+            return said;
+        }
+        t.looked = true;
+        let mut far = Track::new(t.file, t.len, t.mtime, from);
+        far.advance(&mut File::open(path).ok()?)?;
+        let said = far.said_since(start);
+        // all else of `t` stays as its own rows have it
+        (t.fold.text, t.fold.text_at, t.fold.text_over) = (far.fold.text, far.fold.text_at, far.fold.text_over);
+        t.fold.oldest = if from == 0 { Some(SystemTime::UNIX_EPOCH) } else { far.fold.oldest };
+        said
+    })
 }
 
 /// For how long a new task waits for its rows to reach the fold before it is looked for.

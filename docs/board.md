@@ -120,9 +120,10 @@ password, key or token shows as `[hidden]`.
 
 An action that has no words of its own, such as `Thinks`, shows in grey the last thing the agent said in this turn. With
 nothing said yet it is `It has said nothing yet.`, and for an agent other than Claude Code `Cockpit can't see what it
-does.` What the agent said in an earlier turn stays on the page of `i`. The frame is empty only when a turn has written
-over 2 MB since the agent's last words and the board opened after that. While the agent thinks, the frame always has two
-rows of text, so it stays where it is when the words change. The board doesn't show the thinking itself.
+does.` A prompt you type while the agent works leaves the words there until it says something new. What the agent said
+in an earlier turn stays on the page of `i`. The frame is empty when the board can't tell, as when the turn wrote over 2
+MB since the agent's last words before the board opened. While the agent thinks, the frame always has two rows of text,
+so it stays where it is when the words change. The board doesn't show the thinking itself.
 
 **The commands an agent runs.** Under the description stands the command itself, in grey after a `$`, on one row that is cut at its
 end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the

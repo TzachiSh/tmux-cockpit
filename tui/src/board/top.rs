@@ -171,11 +171,9 @@ fn unsaid(p: &Pane) -> &str {
     let claude = claude_cmd(&p.cmd) || !p.claude.is_empty();
     match () {
         _ if p.other || p.state == State::Unknown && !claude => "Cockpit can't see what it does.",
-        _ => match &p.said_now {
-            Some(said) if !said.is_empty() => said,
-            // one that never got a prompt may have no transcript
-            None if p.state == State::Running || p.turn.is_some() || !p.asked.is_empty() => "",
-            _ => "It has said nothing yet.",
+        _ => match p.said_now.as_deref() {
+            Some("") => "It has said nothing yet.",
+            said => said.unwrap_or_default(),
         },
     }
 }
