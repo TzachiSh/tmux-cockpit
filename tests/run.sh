@@ -3129,16 +3129,9 @@ for s in "$TSA" "$TSB"; do
     "$TMUX_REAL" -L "$s" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
     until_out claude "$TMUX_REAL" -L "$s" display -p '#{pane_current_command}' >/dev/null 2>&1
 done
-# A folder of the old name goes to the first server that opens the review, whole, also when two
-# open it at once. One that turns up later never replaces what is there.
-tsold="$TSD/s/tmux-cockpit/review/${TSP#%}-$(printf '%s' "$TSR" | cksum | cut -d' ' -f1)"
-mkdir -p "$tsold"; printf '## a:1 (+)\n> x\nfirst\n\n' > "$tsold/comments.md"
-for i in 1 2 3 4; do ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" > "$TSD/name.$i" 2>&1 & done; wait
-mkdir "$tsold"; printf '## b:1 (+)\n> y\nsecond\n\n## b:2 (+)\n> z\nsecond\n\n' > "$tsold/comments.md"
-ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" >/dev/null 2>&1
-is "a comment kept on one server shows there alone, and a folder of the old name never replaces it" \
-    "1 not sent|none|1|first|second" "$(ts_unsent "$TSA")|$(ts_unsent "$TSB")|$(sort -u "$TSD"/name.* | wc -l)|$(
-        grep first "$(cat "$TSD/name.1")/comments.md")|$(grep -m1 second "$tsold/comments.md")"
+tsdir=$(ts "$TSA" "$COCKPIT_TUI_BIN" review-name "$TSP" "$TSR" 2>&1)
+mkdir -p "${tsdir:-$TSD/none}"; printf '## a:1 (+)\n> x\nfirst\n\n' > "${tsdir:-$TSD/none}/comments.md"
+is "a comment kept on one server shows there alone" "1 not sent|none" "$(ts_unsent "$TSA")|$(ts_unsent "$TSB")"
 { printf '## a:1 (+)\n> x\n'; printf '%2100s\n\n' long; } > "$TSD/store"
 ts_send() { ts "$1" "$DIR/scripts/tmux-review" --deliver '' "$TSP" "$TSD/store" >/dev/null 2>&1; }
 ts_send "$TSA"; tsf=$(ls "$TSD/rt"); ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"

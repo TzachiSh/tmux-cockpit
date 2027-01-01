@@ -182,53 +182,22 @@ fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf
     Ok(review.join(format!("{}-{}", pane_key(id)?, cksum(root.as_bytes()))))
 }
 
-/// OLD FORMAT, to go in a later PR with cockpit-panel's (#3357): up to 2c9693a7 the folder's name had no server,
-/// `<N>-<repo>`. The first server that opens the review takes it, by one rename, so of two opens at
-/// once one takes it and the other finds nothing to take. The rename never replaces a folder that
-/// holds something: the old one then stays for the open after that review has ended.
-fn take_old(review: &std::path::Path, id: &str, root: &str, new: &std::path::Path) -> Result<(), String> {
-    let old = review.join(format!("{}-{}", id.trim_start_matches('%'), cksum(root.as_bytes())));
-    if !std::fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
-        return Ok(());
-    }
-    let (from, to) = (crate::store::shown(&old), crate::store::shown(new));
-    match std::fs::rename(&old, new) {
-        Ok(()) => super::log(&format!("review of {id}: {from} is now {to}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST)) => {
-            super::log(&format!(
-                "review of {id}: {to} holds a review, so {from} stays until that one has ended"
-            ));
-        }
-        Err(e) => return Err(format!("cannot rename {from} to {to}: {e}")),
-    }
-    Ok(())
-}
-
-/// `cockpit-tui review-name [--open] %N [<root>]` (#3357), for tmux-review: with a root the pane's
-/// review folder ([`session_dir`]), else its [`pane_key`]. `--open` is said when a review
-/// opens, and takes a folder of the old name ([`take_old`]): a popup may still be open in it at any other time.
+/// `cockpit-tui review-name %N [<root>]` (#3357), for tmux-review: with a root the pane's
+/// review folder ([`session_dir`]), else its [`pane_key`].
 /// Exit 0, 1 with the reason on stderr, and 2 for wrong arguments.
 pub fn review_name_main(args: &[String]) -> i32 {
-    let (open, args) = match args {
-        [flag, rest @ ..] if flag == "--open" => (true, rest),
-        _ => (false, args),
-    };
     let name = match args {
-        [id] if !open && crate::board::is_pane_id(id) => pane_key(id),
+        [id] if crate::board::is_pane_id(id) => pane_key(id),
         [id, root] if crate::board::is_pane_id(id) && !root.is_empty() => review_root()
             .ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
             .and_then(|review| {
-                let dir = session_dir(&review, id, root)?;
-                if open {
-                    take_old(&review, id, root, &dir)?;
-                }
-                dir.into_os_string()
+                session_dir(&review, id, root)?
+                    .into_os_string()
                     .into_string()
                     .map_err(|_| "the state folder's name is not UTF-8".into())
             }),
         _ => {
-            crate::out::err_line("usage: cockpit-tui review-name [--open] %N [<root>]");
+            crate::out::err_line("usage: cockpit-tui review-name %N [<root>]");
             return 2;
         }
     };
