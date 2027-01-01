@@ -48,8 +48,8 @@ const judge = n => {
 // One read of the count and the write after it at a time, so two wakes at once cannot both read
 // 2. A module variable: a reload starts a new queue.
 let queue = Promise.resolve()
-// Claude Code drops what a mod submits after Esc, until the person sends something. The messages
-// stay unread, and the line for them comes after that prompt.
+// The board is asked again after the person's next prompt: Claude Code drops what a mod submits after
+// Esc until then, the pane has no address that senders can wake yet, or the board gave no answer.
 let isOwed = false
 const inTurn = step => {
   const run = queue.then(step)
@@ -139,12 +139,14 @@ export async function comeBack($) {
   try {
     if (!(await $.env.get('TMUX_PANE'))) return
     if ((await $.store.get(wakeKey(await $.session.id()))) >= LIMIT) return void (await ask($, 'full'))
-    const { text, ids } = JSON.parse(await ask($, 'back'))
+    const { text, ids, isEarly = false } = JSON.parse(await ask($, 'back'))
+    isOwed = isEarly
     if (text === undefined) return
     const done = await $.prompt.submit({ text, wait: false })
-    isOwed = done.drop !== undefined
-    if (!isOwed) await inTurn(() => toldAll($, ids))
+    if (done.drop === undefined) await inTurn(() => toldAll($, ids))
+    else isOwed = true
   } catch (err) {
+    isOwed = true
     $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
   }
 }
@@ -187,7 +189,7 @@ async function wake($, e, next) {
 // could not set back and says so in the debug log alone, "the debug log alone, nothing on screen"
 // (API types, UiLogSink), as ruled on #1985. The hook's .catch takes a throw of the log call
 // itself, and nothing waits for either, so the person's prompt is never held. Answers whether
-// something may have waited for the person: the count was at its limit, or the line was dropped.
+// something may have waited for the person: the count was at its limit, or the board is to be asked again.
 async function reset($) {
   try {
     const key = wakeKey(await $.session.id())

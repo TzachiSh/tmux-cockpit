@@ -396,8 +396,13 @@ What the sender hears when no wake goes out, with the message stored all the sam
 | 3 wakes came since its person last typed | it is at its limit, and gets the message when someone types there |
 | its mod is older than this one, or missing | someone must run `/reload-plugins` there |
 | its Claude has ended | it gets the message when the session is opened again |
-| its Claude Code gave no address | its list shows the message |
+| its Claude Code gave no address yet | it gets the message when someone types there |
+| tmux did not answer for its pane | cockpit could not ask its pane, and its list shows the message |
 | the socket did not take the wake | no wake got there, and why |
+
+A name that an agent gave itself goes with it when it exits, so a send to that name is then refused and nothing is
+stored. A name that the person gave stays, and so does the session id. A message that was sent before the exit stays
+stored. Nobody hears at the exit that it waits, and a resume of that conversation brings it.
 
 The receiver writes the first two on its own pane (`@cockpit_mail`), as a send is "delivered"
 even when the receiver's hook takes it. If two sends come in the moment of the third wake, the

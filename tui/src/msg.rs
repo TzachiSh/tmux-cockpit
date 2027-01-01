@@ -388,7 +388,7 @@ fn receiver(panes: &[PaneDir], from: Option<&str>, to: &str) -> Result<(String, 
     let each = |(s, p): (String, &PaneDir)| p.far().filter(|f| plain(f)).map_or(s.clone(), |f| format!("{f} ({s})"));
     let ids = || receivers(panes).filter(|(_, p)| held.iter().any(|h| h.id == p.id)).map(each);
     let why = match held[..] {
-        [] => "no pane of this tmux server has the name or publishes the session given as <to>".to_string(),
+        [] => "no agent here has that name or session now. It may have been closed".to_string(),
         [p] => match sid_hex(&p.session) {
             None => format!(
                 "the pane with that name, {}, publishes no session. If its Claude is starting, try again in a moment",
@@ -549,7 +549,8 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &[u8], body: &[u8]) -> Resul
             Wakes::Full => stored("it is at its limit of wakes. It gets the message when someone types there."),
             Wakes::Ended => stored("no agent runs there now. It gets the message when that session is opened again."),
             Wakes::NoMod => stored("its cockpit mod is older, or missing. Someone must run /reload-plugins there."),
-            Wakes::NoAddress => stored("Claude Code gave cockpit no address for it. Its list shows the message."),
+            Wakes::NoAddress => stored("Claude Code gave cockpit no address for it yet. It gets the message when someone types there."),
+            Wakes::Unasked => stored("cockpit could not ask its pane. Its list shows the message."),
         },
         wake,
     })
@@ -570,21 +571,27 @@ enum Wakes {
     Ended,
     NoMod,
     NoAddress,
+    /// tmux did not answer for the pane, which says nothing of its agent
+    Unasked,
 }
 
 impl Wakes {
-    /// Of `p`, by what its hooks and its mod wrote there. What an earlier process left counts for nothing, and a pane
-    /// that does not answer any more runs no agent.
+    /// Of `p`, by what its hooks and its mod wrote there, all of it read now: the list `p` is of is from before the message
+    /// was stored. What an earlier process left counts for nothing, and a pane that is gone runs no agent.
     fn of(p: &PaneDir) -> Wakes {
-        let fields = format!("#{{@cockpit_claude_pid}}\u{1f}#{{{MAIL}}}\u{1f}#{{{SOCKET}}}");
-        let Ok(Some(read)) = crate::layout::pane_read("mail read", &p.id, &fields) else {
-            return Wakes::Ended;
+        let fields =
+            format!("#{{pane_pid}}\u{1f}#{{@cockpit_agent_cmd}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{{MAIL}}}\u{1f}#{{{SOCKET}}}");
+        let read = match crate::layout::pane_read("mail read", &p.id, &fields) {
+            Ok(Some(read)) => read,
+            Ok(None) => return Wakes::Ended,
+            Err(_) => return Wakes::Unasked,
         };
         let mut of = read.split('\u{1f}');
+        let (pane_pid, cmd) = (of.next().unwrap_or_default(), of.next().unwrap_or_default());
         let claude = of.next().unwrap_or_default();
         let mut its = || of.next().and_then(|v| v.strip_prefix(claude)).and_then(|v| v.strip_prefix(' '));
         let (mail, socket) = (its(), its());
-        if p.ended || claude.is_empty() || !agents::sandboxed(claude) && !agents::alive(claude) {
+        if claude.is_empty() || agents::claude_ended(claude, cmd, pane_pid) {
             return Wakes::Ended;
         }
         match (mail, socket) {
@@ -596,34 +603,49 @@ impl Wakes {
     }
 }
 
-/// The pane this runs in, the session it publishes, and the claude that `CLAUDE_PID` names, as the hooks write it in
-/// `@cockpit_claude_pid`. The mod's own start can run before they do, so it asks by its own pid.
-fn own(w: &dyn World) -> Result<(String, Option<String>, String), String> {
+/// The pane this runs in and the claude that `CLAUDE_PID` names, once the pane's hooks named both it and the session `me`
+/// there. The mod's own start can run before them, and a pane that resumes a session publishes it from before. They write
+/// the address ahead of the claude ([`crate::hook::session::calls`]), so a send that finds none is one whose message was
+/// stored before this answers.
+fn own_as(w: &dyn World, me: &str, wait: Duration) -> Result<Own, String> {
+    let end = Instant::now() + wait;
+    loop {
+        let (own, is) = own(w, me)?;
+        if is {
+            return Ok(own);
+        }
+        if Instant::now() >= end {
+            return Err(format!(
+                "cockpit's hooks did not name this session and its claude on pane {}",
+                own.pane
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+struct Own {
+    pane: String,
+    claude: String,
+    /// the pane holds where this claude takes messages
+    addressed: bool,
+}
+
+/// One read of [`own_as`], and whether the hooks were there.
+fn own(w: &dyn World, me: &str) -> Result<(Own, bool), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
-    let read = crate::layout::pane_read("mail read", &pane, "#{pane_pid}\u{1f}#{pid}\u{1f}#{@cockpit_session}")?;
+    let fields = format!("#{{pane_pid}}\u{1f}#{{pid}}\u{1f}#{{@cockpit_session}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{{SOCKET}}}");
+    let read = crate::layout::pane_read("mail read", &pane, &fields)?;
     let read = read.ok_or_else(|| format!("pane {pane} is gone"))?;
     let of: Vec<&str> = read.split('\u{1f}').collect();
-    let [pane_pid, server, session] = of[..] else {
+    let [pane_pid, server, session, named, socket] = of[..] else {
         return Err(format!("cannot read pane {pane}"));
     };
     let claude = agents::claude_pid().and_then(|p| agents::hook_mark(&agents::proc_root(), &p, pane_pid, server));
     let claude = claude.ok_or("no CLAUDE_PID names the claude this runs under")?;
-    Ok((pane, sid_hex(session), claude))
-}
-
-/// [`own`]'s pane and claude, once the pane publishes the session `me`.
-fn own_as(w: &dyn World, me: &str, wait: Duration) -> Result<(String, String), String> {
-    let end = Instant::now() + wait;
-    loop {
-        let (pane, session, claude) = own(w)?;
-        if session.as_deref() == Some(me) {
-            return Ok((pane, claude));
-        }
-        if Instant::now() >= end {
-            return Err(format!("--session is not the session of pane {pane}"));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let is = sid_hex(session).as_deref() == Some(me) && named == claude;
+    let addressed = socket.strip_prefix(&claude).is_some_and(|s| s.starts_with(' '));
+    Ok((Own { pane, claude, addressed }, is))
 }
 
 fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
@@ -634,20 +656,28 @@ fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
 
 /// The mod came back: it was loaded, its session changed, or the person typed after its limit. The pane says that it
 /// takes wakes, and the answer is one JSON object: the one line for all that waits and was not told to this session in
-/// this process, with their ids for [`told`], or nothing. The mod submits it as a prompt, as Claude Code sends no message to the own session.
+/// this process, with their ids for [`told`], or nothing. The mod submits it as a prompt, as Claude Code sends no message
+/// to the own session. `isEarly` says that no send can wake this claude yet, as one that ran before cockpit kept its
+/// address: the mod asks again after the next prompt, whose hook keeps it.
 fn back(w: &dyn World, me: &str) -> Result<Value, String> {
-    let (pane, claude) = own_as(w, me, HOOK_WAIT)?;
+    let Own { pane, claude, addressed } = own_as(w, me, HOOK_WAIT)?;
     say_mail(&pane, &claude, "open")?;
     count(w, me);
     let (panes, mut rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let dir = root.join("msg").join(me).join("told");
     rows.retain(|r| !dir.join(told_name(&r.id, &claude)).exists());
+    let mut answer = json!({});
+    if !addressed {
+        answer["isEarly"] = true.into();
+    }
     if rows.is_empty() {
-        return Ok(json!({}));
+        return Ok(answer);
     }
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-    Ok(json!({ "text": waiting(&rows, &panes, me), "ids": ids }))
+    answer["text"] = waiting(&rows, &panes, me).into();
+    answer["ids"] = json!(ids);
+    Ok(answer)
 }
 
 /// The marker that message `id` was told to `claude`, in the folder of the session it was told to.
@@ -658,7 +688,7 @@ fn told_name(id: &str, claude: &str) -> String {
 /// Whether message `id` needs no wake any more: it was told to this session in this process, or it is read or gone. It
 /// writes nothing, as Claude Code can still hold the wake for the person, who may not let it in.
 fn seen(w: &dyn World, me: &str, id: &str) -> Result<bool, String> {
-    let (_, claude) = own_as(w, me, Duration::ZERO)?;
+    let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let dir = root.join("msg").join(me).join("told");
@@ -668,7 +698,7 @@ fn seen(w: &dyn World, me: &str, id: &str) -> Result<bool, String> {
 /// The wake of each message of `ids`, or the line for them, is queued for this session: a marker for each that still
 /// waits. One that is there already stays.
 fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
-    let (_, claude) = own_as(w, me, Duration::ZERO)?;
+    let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let inbox = root.join("msg").join(me);
@@ -682,7 +712,7 @@ fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
 
 /// The mod let its last wake through: senders hear it until the person types there.
 fn full(w: &dyn World, me: &str) -> Result<(), String> {
-    let (pane, claude) = own_as(w, me, Duration::ZERO)?;
+    let Own { pane, claude, .. } = own_as(w, me, Duration::ZERO)?;
     say_mail(&pane, &claude, "full")
 }
 

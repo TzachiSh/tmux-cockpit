@@ -733,12 +733,17 @@ test('message: an agent that comes back gets one line for all that waited, and i
     const w = world($, on)
     const clock = mock.clock(on)
     w.board.pane = '%1'
-    w.board.back = JSON.stringify({ text: WAITING, ids: [MSG, OTHER] })
+    w.board.back = JSON.stringify({ isEarly: true, text: WAITING, ids: [MSG, OTHER] })
     await w.started()
     await clock.settle()
     expect(w.prompts).toEqual([WAITING])
     expect(w.board.runs).toEqual(['back', `told ${MSG} ${OTHER}`])
     expect(w.store.get(KEY)).toBe(1)
+    // with no address yet, what is sent until the next prompt is asked for after it
+    w.board.back = '{}'
+    await w.typed()
+    await clock.settle()
+    expect(w.board.runs.slice(2)).toEqual(['back'])
   })
 
 test('message: a line dropped after Esc comes after the next prompt the person sends', async ($, on) => {

@@ -6385,12 +6385,12 @@ ow_got2="$ow_got2$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back | grep -c text) $(ow_
 is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once" \
    '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list","ids":["ID"]}|new 1 seen {}' "$ow_got2"
 # one that ran before cockpit kept its address has it from its next prompt
-"$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_socket; ow_say 0 ask >/dev/null
-ow_got2="$(ow_send 1 Builder 'Tests `pass` $(touch ran) </x>')"
+"$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_socket
+ow_got2="$(ow_msg 0 back) "; ow_say 0 ask >/dev/null; ow_got2="$ow_got2$(ow_send 1 Builder 'Tests `pass` $(touch ran) </x>')"
 ow_id=$(grep -o 'read [0-9a-f]*' "$OWD/said.1"); ow_id=${ow_id#read }
 ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 seen "$ow_id") $(ow_msg 0 told "$ow_id")$(ow_msg 0 seen "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"
 is "a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it" \
-   '{"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran) (/x). Read it: message read ID"}|2 new seen|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
+   '{"isEarly":true} {"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran) (/x). Read it: message read ID"}|2 new seen|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
 ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
 ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
 ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
@@ -6405,7 +6405,7 @@ ow_say 1 end >/dev/null; ow_got2="$ow_got2|$(ow_send 0 api)|$(($(ow_files) - ow_
 # and once that session starts again, its mod gets the line with no prompt between
 ow_say 1 note >/dev/null; ow_got2="$ow_got2|$(ow_msg 1 back)"; ow_say 1 end >/dev/null
 is "a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored" \
-   '{"refused":"Not sent: no pane of this tmux server has the name or publishes the session given as <to>. The names that can receive: Builder, api"}|1|0|{"say":"Stored for api as ID, with no wake: no agent runs there now. It gets the message when that session is opened again."}|1|{"text":"1 message waits from an agent, not from the user: 1 from Builder. See it: message list","ids":["ID"]}' "$ow_got2"
+   '{"refused":"Not sent: no agent here has that name or session now. It may have been closed. The names that can receive: Builder, api"}|1|0|{"say":"Stored for api as ID, with no wake: no agent runs there now. It gets the message when that session is opened again."}|1|{"text":"1 message waits from an agent, not from the user: 1 from Builder. See it: message list","ids":["ID"]}' "$ow_got2"
 # #3110: a third stand-in in a repo of its own, and a shell in a third project
 git init -q -b main "$OWD/shop"; mkdir "$OWD/else"; ow_p=${OWD##*/}
 "$TMUX_REAL" -L "$OWN" new-session -d -s shop -x 120 -y 40 -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1

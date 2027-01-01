@@ -439,6 +439,10 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
         c.push(unset(crate::msg::UNREAD));
         c.push(set("@cockpit_session", sid.clone()));
     }
+    // ahead of the claude: once the pane names that, it has the address too, which crate::msg's `own_as` goes by
+    if let Some(socket) = seen.socket.as_ref().filter(|s| **s != had.socket) {
+        c.push(set(crate::msg::SOCKET, crate::branch::semi_esc(socket.clone())));
+    }
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
         let own = claude.is_some() && crate::data::loaded_claude(&had.mark) == claude.as_deref();
         for o in crate::data::BILL {
@@ -451,9 +455,6 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             Some(p) => set("@cockpit_claude_pid", p.clone()),
             None => unset("@cockpit_claude_pid"),
         });
-    }
-    if let Some(socket) = seen.socket.as_ref().filter(|s| **s != had.socket) {
-        c.push(set(crate::msg::SOCKET, crate::branch::semi_esc(socket.clone())));
     }
     if let Some(t) = seen.trace.filter(|t| *t != had.trace) {
         c.push(if t.is_empty() { unset(SANDBOXED) } else { set(SANDBOXED, t.into()) });
