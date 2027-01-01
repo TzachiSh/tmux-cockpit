@@ -742,6 +742,7 @@ bind-key -N "$(cockpit_key_note go)" -- $(shq "$gk") {
     switch-client -T cockpit-go
     display-message -C -d 5000 "#[fill=themeblack]$list"
     $(go_wait 5)
+    run-shell -b -C "#{E:@cockpit_go_bind}"
 }
 EOF
 fi
@@ -751,6 +752,8 @@ no_num='display-message "cockpit: no session has that number"'
 # command that waits, such as the run-shell -C that read the id at the press, so a window's number typed right
 # after was looked up in the wrong table. @cockpit_go_bind binds the nine keys from the numbers as they are, and
 # runs at the load and when a session is made or closed: a session keeps its number and its id until it closes.
+# The go key runs it once more, in the background so that no key waits for it: a hook whose text tmux cut left a
+# key as it was, and the next press finds it right.
 # go_esc makes a binding's text stand in the format as it is: the format's own #, comma and closing brace.
 go_esc() { local t=${1//#/##}; t=${t//,/#,}; printf '%s' "${t//\}/#\}}"; }
 go_to=$(go_esc " ; switch-client -T cockpit-go-window ; $(go_wait 2) }")
