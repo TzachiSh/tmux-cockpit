@@ -281,7 +281,7 @@ layouts() {
   restore "$arg"
 }
 
-# The accounts picker, prefix y's popup: `cockpit-tui accounts pick`, a row per account with what is
+# The accounts picker, prefix q's popup: `cockpit-tui accounts pick`, a row per account with what is
 # used of its allowance. Enter or a row's digit writes `start <name>` and a writes `add`, and tm runs
 # that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). cockpit-tui checks the
 # terminal and the pane id, so tm checks neither. The popup closes as tm exits, so a reason waits
