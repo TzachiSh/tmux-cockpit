@@ -936,8 +936,7 @@ the poller once the pane stops running an agent.
 
 **Start and stop.** One poller runs per server, its pid in `@cockpit_poll_pid`. It
 starts from `agent-state sweep`: the config load runs one, and so does every window or
-pane change (`window-linked`, `pane-exited`, `session-closed` and the rest, and a layout change
-that leaves a window with other panes than `@cockpit_win_panes` holds), after the
+pane change (`window-linked`, `pane-moved`, `pane-exited`, `session-closed` and the rest), after the
 debounce, so a burst starts one. An agent-view notification starts it too. A start is a
 compare-and-set on the slot, so a second one exits. It stays for as long as the server
 does and leaves when the server goes, unless a start replaces it (below). It does not leave
