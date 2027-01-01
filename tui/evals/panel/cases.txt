@@ -868,6 +868,14 @@ user: (no preference - use your best guess and state the assumption)
 --- request
 write to the team that the demo moves
 
+=== lang-german-email
+kind: message
+window: bash · bash · /home/u
+expect: ask
+note: #517: an English request for an email in German, with the reason for it open; the question and its options are in English, and only the email would be in German
+--- request
+write an email in German to my landlord, I need him to fix something in the flat
+
 === small-add-format
 kind: feature
 window: claude · claude · /home/u/projects/report
