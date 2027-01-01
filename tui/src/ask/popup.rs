@@ -476,7 +476,7 @@ impl Popup {
                     label: clean(&o.label),
                     note: clean_lines(&note),
                     mark: match self.given.picked[s].binary_search(&i) {
-                        _ if !q.multi || !self.takes() => String::new(),
+                        _ if !q.multi || !(self.takes() || self.sent() && self.ended.is_none()) => String::new(),
                         Ok(_) => "[x]".into(),
                         Err(_) => "[ ]".into(),
                     },
