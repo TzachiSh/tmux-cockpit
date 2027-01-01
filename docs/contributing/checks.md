@@ -20,7 +20,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | An idle pane gets the review typed, not submitted | `tmux-review --deliver: the composed review lands typed-but-unsent` | tests/run.sh |
 | 1 | Review text reaches only an agent pane (the early guards) | `tmux-review --deliver: guards refuse before anything is pasted` | tests/run.sh |
 | 1 | Review text reaches only its own pane: two deliveries at once do not cross | `tmux-review --deliver: concurrent deliveries do not cross-wire panes` | tests/run.sh |
-| 1 | A review reaches only its own server's pane, though another server has a pane of that number | `tmux-review: two servers with a pane of one number keep their reviews apart (#3357)` | tests/run.sh |
+| 1 | A review reaches only its own server's pane, though another server has a pane of that number, at the same time or after a restart | `tmux-review: two servers with a pane of one number keep their reviews apart (#3357)` | tests/run.sh |
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
 | 1 | Panel text reaches only its own pane, and Put in pane submits nothing when Enter is pressed again or held | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | Send now submits no words that somebody else typed in Claude's box | `Send now sends nothing while words are typed in Claude's box, until a yes, and a suggestion there is no such words` | tests/run.sh, the cockpit-panel block |
