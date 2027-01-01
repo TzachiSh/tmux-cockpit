@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# popup-ask, how cockpit-tui asks a question in a popup: opens WORD... on CLIENT over TARGET through
+# popup_open, the opener of every cockpit popup (lib/fmt.sh), and exits with the status of the
+# popup's command.
+#   popup-ask CLIENT TARGET WIDTH HEIGHT NAME FACT [VAR=VALUE]... -- WORD...
+# NAME and FACT are text: fesc makes them tmux formats here. Each VAR=VALUE goes in with -e,
+# outside the command, so no shell reads one. A refusal is one line on stderr, with status 1: the
+# caller takes any word on stderr as the refusal, whatever the status.
+set -u
+# shellcheck source=lib/fmt.sh
+. "${BASH_SOURCE[0]%/*}/lib/fmt.sh" || exit 1   # fesc, popup_open
+[ $# -ge 8 ] || { echo "popup-ask: usage: popup-ask CLIENT TARGET WIDTH HEIGHT NAME FACT [VAR=VALUE]... -- WORD..." >&2; exit 1; }
+client=$1 target=$2 w=$3 h=$4 name=$(fesc "$5") fact=$(fesc "$6")
+shift 6
+tenv=()
+while [ $# -gt 0 ] && [ "$1" != -- ]; do tenv+=(-e "$1"); shift; done
+[ $# -ge 2 ] || { echo "popup-ask: no words for the popup" >&2; exit 1; }
+shift
+popup_open "$client" "$target" "$w" "$h" "$name" "$fact" ${tenv[@]+"${tenv[@]}"} -- "$@" ||
+    { printf '%s\n' "$REPLY" >&2; exit 1; }
+exit "$POPUP_STATUS"

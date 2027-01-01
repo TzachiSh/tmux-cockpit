@@ -841,7 +841,7 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
 }
 
 /// `a` as tmux takes it whole: tmux reads a `;` at the end of an argument as the end of its command, so a name
-/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] and [`tmux_waits`] pass each
+/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] passes each
 /// argument through here. A `;` alone does end a command, so a value that can be just `;` goes through
 /// [`crate::branch::semi_esc`], whose `\;` stays.
 fn whole(a: &str) -> String {
@@ -881,26 +881,6 @@ fn tmux_on(c: &[String], args: &[&str], input: Stdio) -> Result<String, TmuxErro
         Some(code) => format!("tmux exited {code}"),
         None => "tmux was killed by a signal".into(),
     }))
-}
-
-/// The exit status of a tmux call that waits for the person, as a popup does until it closes, so it has no
-/// [`TMUX_WAIT`]. Any word from tmux is its refusal.
-pub(crate) fn tmux_waits(args: &[&str]) -> Result<i32, String> {
-    let argv = tmux_argv();
-    let (Some(bin), false) = (argv.first(), refuses(&argv)) else {
-        return Err(UNREACHABLE.into());
-    };
-    let ran = Command::new(bin)
-        .args(&argv[1..])
-        .args(args.iter().map(|a| whole(a)))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
-    if !said.is_empty() {
-        return Err(said);
-    }
-    ran.status.code().ok_or("tmux was killed by a signal".into())
 }
 
 pub fn readonly() -> bool {
