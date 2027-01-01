@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# popup-left, the client-detached hook where a popup is a pane of a window (tmux 3.9, #1248):
+# ends each cockpit popup whose client has left. There a popup stays when its client goes, and
+# the next client of that window would find it in front, taking its keys. On an older tmux a
+# popup ends with its client, and cockpit.tmux sets no hook.
+# A popup's command names its client's pid after the mark (popup_open, lib/fmt.sh). A popup
+# whose pid no client in tmux's own list has is ended, so a new client that got the same
+# terminal name keeps its popup. The panes are read first and the clients after them, each
+# through marked_read: a list that tmux cut or did not give ends nothing, as a client whose
+# row came back empty would look gone. tmux then asks again as it kills, in one command: no
+# client has the pid, and the pane is still a popup started with cockpit's mark for it. The
+# clients come first in that format, so a format that tmux cuts there leaves the rest empty,
+# which is a no. kill-pane sends the popup's program a hangup, as a closed terminal does, and
+# the review and the board keep typed words at one.
+set -u
+# shellcheck source=lib/fmt.sh
+. "${BASH_SOURCE[0]%/*}/lib/fmt.sh" || exit 0    # COCKPIT_POPUP_MARK, COCKPIT_POPUP_OF
+# shellcheck source=lib/pane.sh
+. "${BASH_SOURCE[0]%/*}/lib/pane.sh" || exit 0   # marked_read
+panes=$(marked_read list-panes -a -F '#{pane_id} #{pane_modal_flag} #{pane_start_command}') || exit 0
+here=$(marked_read list-clients -F '#{client_pid}') || exit 0
+start="\"$COCKPIT_POPUP_MARK$COCKPIT_POPUP_OF"
+while read -r id popup cmd; do
+    [ "$popup" = 1 ] || continue
+    case $cmd in "$start"*) pid=${cmd#"$start"}; pid=${pid%% *} ;; *) continue ;; esac
+    case $pid in ''|*[!0-9]*) continue ;; esac
+    case $'\n'$here$'\n' in *$'\n'"$pid"$'\n'*) continue ;; esac
+    tmux if-shell -F -t "$id" \
+        "#{?#{m:*:$pid:*,:#{L:#{client_pid}:}},0,#{&&:#{pane_modal_flag},#{m:$start$pid *,#{pane_start_command}}}}" \
+        "kill-pane -t $id"
+done <<< "$panes"
+exit 0

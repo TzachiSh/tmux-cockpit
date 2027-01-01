@@ -3986,6 +3986,30 @@ is "a click on a link of the toolbar, or on a row of the menu that a tap opened,
     "0 0 Mm 0 0 display-message mine off" "$kbs $("$TMUX_REAL" -L "$KB" list-keys -T root -F '#{key_command}' MouseDown1Pane) \
 $("$TMUX_REAL" -L "$KB" show -gv @cockpit_links)"
 unset -f kb_click kb_got
+# #1248: where a popup is a pane of a window (tmux 3.9), it stays when its client leaves. The hook ends it then,
+# and only it: the popup of the client that is still there stays, and so does a pane of the person's own that
+# was started with cockpit's mark for the pid that left.
+if "$TMUX_REAL" -L "$KB" show-options -gw | grep -q '^popup-border-lines '; then
+    skip_ "the popup of a client that left ends, and no other pane: on this tmux a popup ends with its client"
+else
+    KBO2="cockpit-kbo2-$$"; SOCKS="$SOCKS $KBO2"; attach_client "$KBO2" 100 30 "$KB" t
+    kb_of() { "$TMUX_REAL" -L "$KB" list-clients -t "$1" -F "#{$2}"; }   # <session> <client field>
+    kb_pops() { "$TMUX_REAL" -L "$KB" list-panes -a -f '#{pane_modal_flag}' -F '#{pane_start_command}'; }
+    until_out '*?*' kb_of t client_pid
+    for s in two t; do
+        "$TMUX_REAL" -L "$KB" run-shell -b "$(tq "$DIR/scripts/popup-ask") $(tq "$(kb_of "$s" client_name)") $s: 30 5 N F -- sleep 3600"
+    done
+    kbl=$(kb_of two client_pid); kbh=$(kb_of t client_pid)
+    until_out "*COCKPIT_POPUP_OF=$kbl *COCKPIT_POPUP_OF=*" kb_pops; until_out "*COCKPIT_POPUP_OF=$kbh *COCKPIT_POPUP_OF=*" kb_pops
+    KBM=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: "COCKPIT_POPUP=1 COCKPIT_POPUP_OF=$kbl exec sleep 3600")
+    "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
+    kb_left() { kb_pops | grep -c "COCKPIT_POPUP_OF=$kbl "; }
+    until_out 0 kb_left
+    is "the popup of a client that left ends, and no other pane" "0 1 $KBM" \
+        "$(kb_left) $(kb_pops | grep -c "COCKPIT_POPUP_OF=$kbh ") $("$TMUX_REAL" -L "$KB" list-panes -a -f "#{==:#{pane_id},$KBM}" -F '#{pane_id}')"
+    unset -f kb_of kb_pops kb_left
+    "$TMUX_REAL" -L "$KBO2" kill-server >/dev/null 2>&1
+fi
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
