@@ -170,8 +170,9 @@ on another one: the picker names them, and what you typed stays. Cockpit finds t
 folder's `sessions/` files and by what its hooks noted for each pane, also where the account shows as `account ?`. It can't see a
 Claude on another computer that shares your home, nor one in a container whose folder its hooks didn't see.
 
-Nothing moves either while another account uses the folder by a link, such as a shared `projects`, as its agents would lose what
-the link leads to. The picker names the link and where to point it after the rename.
+Nothing moves either while another account uses the folder by a link, such as a shared `projects`, or while another `~/.claude-*` is
+itself a link to it, as the agents there would lose what the link leads to. The picker names the link and where to point it after
+the rename.
 
 With the folder go the account's reading, its token, `@cockpit_pool` in tmux and in cockpit's saved settings, the folder in each
 saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder each whole path that lies under it is corrected in
@@ -179,7 +180,7 @@ saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder each 
 other byte of them. Your login comes along as the file it is, and old conversations aren't touched: they open with
 `--resume` as before.
 
-The picker names what it leaves to you: files of your own in the folder that still have the old path, such as `CLAUDE.md` or a hook's script, each line of your tmux.conf that still says the old name, and each open shell that still
+The picker names what it leaves to you: files of your own in the folder that still have the old path, such as `CLAUDE.md` or a hook's script, a file that a linked folder leads to, as another account's `plugins`, each line of your tmux.conf that still says the old name, and each open shell that still
 points at the old folder. A Claude started there makes that folder again, empty. Only the tmux server you are in is changed. In another one the
 options and the environment keep the old name, and the picker can't see them.
 
@@ -188,7 +189,10 @@ All of it happens or nothing. A step that fails takes the others back, and the p
 was cut off, as by a stop of the computer, is ended by the next start of cockpit or of the picker. It is put back, or finished when every
 step was done. It is finished too when there is another folder with the old name by then. That one stays as it is, and the picker
 names it. When it can go neither way, the picker says what is in the way and which folder has your login and conversations, and the
-account still starts. While a Claude runs on the folder, it waits and says so. A file that has the new name's path before the rename is named, and nothing
+account still starts. While a Claude runs on the folder, it waits and says so. What cockpit
+can't tell ends no rename: when tmux doesn't answer, when the tmux server it was begun in still runs beside yours, or when neither name
+has the folder that was renamed, the picker says that the rename isn't finished, and `rename.json` stays. The folder is known by its
+inode, so one that a backup brought back is another one. Then look at it, and delete `rename.json` to leave everything as it is. A file that has the new name's path before the rename is named, and nothing
 is changed, as the way back could not tell the two apart.
 
 Add account, the picker's `a`, asks for the new account's name under the list. Enter makes

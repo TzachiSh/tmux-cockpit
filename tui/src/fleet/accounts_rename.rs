@@ -4,8 +4,10 @@
 use crate::data::accounts::rename::{End, Kind, LOCK, Note, Place, Step, Tmux, id};
 use crate::data::accounts::runs::{self, Found};
 use crate::data::accounts::{self, shown};
+use crate::data::agents::{proc_mark, proc_root};
 use crate::data::{TmuxError, global_option, slot_listing, tmux_said, tmux_write_said};
 use crate::store::{Held, hold};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,12 +18,20 @@ const ENV: &str = "CLAUDE_CONFIG_DIR";
 /// The tmux server of this process.
 struct Live;
 
+/// What tmux said, or that it said nothing.
+fn said(e: TmuxError) -> String {
+    match e {
+        TmuxError::Failed(words) => format!("tmux: {words}"),
+        e => e.to_string(),
+    }
+}
+
 impl Tmux for Live {
     fn get(&self, place: &Place) -> Result<String, String> {
         let gone = |e: TmuxError| match e {
-            // a variable that is unset, or a session or pane that ended, holds nothing
-            TmuxError::Failed(_) => Ok(String::new()),
-            e => Err(format!("tmux: {e}")),
+            // a variable that is unset, or a session or pane that ended, holds nothing, by a server that answers
+            TmuxError::Failed(_) => self.server().map(|_| String::new()),
+            e => Err(said(e)),
         };
         match place {
             Place::Global(o) => global_option(o),
@@ -59,8 +69,9 @@ impl Tmux for Live {
         }
     }
 
-    fn server(&self) -> String {
-        tmux_said(&["display-message", "-p", "#{pid} #{start_time}"]).map_or(String::new(), |s| s.trim_end().into())
+    fn server(&self) -> Result<String, String> {
+        let pid = tmux_said(&["display-message", "-p", "#{pid}"]).map_err(said)?;
+        proc_mark(&proc_root(), pid.trim_end()).ok_or_else(|| "cockpit can't tell which tmux server this is".into())
     }
 }
 
@@ -90,18 +101,19 @@ fn window_of(pane: &str) -> Option<String> {
 fn called(found: &Found, on: &[String]) -> Vec<String> {
     let server = server_pid();
     let agents = crate::data::agents_paid(&[]).unwrap_or_default();
-    let in_pane = |pane: &str, window: &str| {
+    let in_pane = |pane: &str, window: Option<String>| {
         let name = agents.iter().find(|a| a.id == pane);
-        format!("{} (window {window})", name.map_or("a Claude".into(), crate::data::Pane::called))
+        let at = window.map_or(format!("pane {pane}"), |w| format!("window {w}"));
+        format!("{} ({at})", name.map_or("a Claude".into(), crate::data::Pane::called))
     };
     let mut panes: Vec<&str> = on.iter().map(String::as_str).collect();
-    let mut all: Vec<String> = on.iter().filter_map(|p| Some(in_pane(p, &window_of(p)?))).collect();
+    let mut all: Vec<String> = on.iter().map(|p| in_pane(p, window_of(p))).collect();
     for c in &found.claudes {
         let here = c.pane.as_ref().filter(|(s, _)| Some(*s) == server).map(|(_, p)| p.as_str());
         if let Some((pane, window)) = here.and_then(|p| Some((p, window_of(p)?))) {
             if !panes.contains(&pane) {
                 panes.push(pane);
-                all.push(in_pane(pane, &window));
+                all.push(in_pane(pane, Some(window)));
             }
             continue;
         }
@@ -205,16 +217,16 @@ fn settled(root: &Path) -> Result<Option<String>, String> {
     let home = accounts::home()?;
     let at = |n: &str| accounts::folder_of(&home, n);
     // another folder with the old name stays as it is, whoever runs there
-    let names = if note.taken() {
-        vec![&note.new]
-    } else {
-        vec![&note.old, &note.new]
+    let names = match note.folder() {
+        Ok(own) if own.taken() => vec![&note.new],
+        _ => vec![&note.old, &note.new],
     };
+    let waits = |why: String| format!("a rename of {old} to {new} was cut off and waits. {why}");
     for n in names {
-        free(n, &at(n)).map_err(|why| format!("a rename of {old} to {new} was cut off and waits. {why}"))?;
+        free(n, &at(n)).map_err(waits)?;
     }
-    let _saves = crate::layout::held_saves()?;
-    let _settings = crate::settings::saved::held()?;
+    let _saves = crate::layout::held_saves().map_err(waits)?;
+    let _settings = crate::settings::saved::held().map_err(waits)?;
     Ok(Some(match note.settle(root, &Live)? {
         End::Done => format!("{old} is now {new}"),
         End::Forward => format!(
@@ -228,12 +240,12 @@ fn settled(root: &Path) -> Result<Option<String>, String> {
 
 /// `file`'s text, None when it is not there. A link is not followed: what it leads to is not the account's.
 fn text(file: &Path) -> Result<Option<String>, String> {
-    if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Ok(None);
+    let unread = |e: std::io::Error| format!("{} cannot be read: {e}", short(file));
+    match file.symlink_metadata() {
+        Ok(m) if m.is_file() => std::fs::read_to_string(file).map(Some).map_err(unread),
+        Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Err(unread(e)),
+        _ => Ok(None),
     }
-    std::fs::read_to_string(file)
-        .map(Some)
-        .map_err(|e| format!("{} cannot be read: {e}", short(file)))
 }
 
 /// Every place that keeps the account's name or path, as the steps of `note`, with what the result has to name beside them.
@@ -243,26 +255,21 @@ struct Plan {
 }
 
 impl Plan {
-    fn there(p: &Path) -> bool {
-        p.symlink_metadata().is_ok()
-    }
-
     /// A file of cockpit's own that is named after the account. One that an account of the new name left goes out of the way.
-    fn file(&mut self, from: PathBuf, to: PathBuf) {
-        if Plan::there(&to) {
+    fn file(&mut self, from: PathBuf, to: PathBuf) -> Result<(), String> {
+        if id(&to)?.is_some() {
             let aside = to.with_file_name(format!(".{}.old", to.file_name().unwrap_or_default().to_string_lossy()));
             let _ = std::fs::remove_file(&aside);
             self.note.leftovers.push(aside.clone());
-            let id = None;
             self.note.steps.push(Step::Move {
                 from: to.clone(),
                 to: aside,
-                id,
             });
         }
-        if Plan::there(&from) {
-            self.note.steps.push(Step::Move { from, to, id: None });
+        if id(&from)?.is_some() {
+            self.note.steps.push(Step::Move { from, to });
         }
+        Ok(())
     }
 
     /// Whether `text`, of what `what` names, changes. Err when the new name is in it already: it could not be told from the
@@ -313,7 +320,8 @@ const WRITTEN: [&str; 8] = [
     "workflows",
 ];
 
-/// Each link in `dir`, and each file at its top or in [`WRITTEN`]. Conversations are not looked at, nor is a link followed.
+/// Each link in `dir`, and each file at its top or in [`WRITTEN`]. Of the conversations only the folders of projects are
+/// looked at, for one that is a link, and no link is followed.
 fn inside(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (mut links, mut files) = (vec![], vec![]);
     let mut todo = vec![(dir.to_path_buf(), true)];
@@ -325,7 +333,7 @@ fn inside(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
             let top = d == dir;
             if kind.is_symlink() {
                 links.push(e.path());
-            } else if kind.is_dir() && !(top && name == "projects") {
+            } else if kind.is_dir() && d != dir.join("projects") {
                 let ours = if top { WRITTEN.iter().any(|w| name == *w) } else { written };
                 todo.push((e.path(), ours));
             } else if kind.is_file() && written {
@@ -346,11 +354,22 @@ fn plan_inside(p: &mut Plan, at: &Path, to: &Path) -> Result<(), String> {
         "plugins/installed_plugins.json",
         "plugins/known_marketplaces.json",
     ];
-    for f in corrected {
+    // one that a linked folder leads to is somebody else's, as another account's list of plugins
+    let real = std::fs::canonicalize(at).map_err(|e| format!("{} cannot be read: {e}", short(at)))?;
+    let ours = |f: &Path| {
+        let here = f.parent().and_then(|d| std::fs::canonicalize(d).ok());
+        here.is_none_or(|d| d.starts_with(&real))
+    };
+    let mut strange: Vec<PathBuf> = corrected.iter().map(|f| at.join(f)).filter(|f| !ours(f)).collect();
+    for f in corrected.iter().filter(|f| ours(&at.join(f))) {
         p.text(&at.join(f), to.join(f), Kind::Paths)?;
     }
     for d in std::fs::read_dir(at.join("rm-guard")).into_iter().flatten().flatten() {
         let (now, then) = (d.path().join("rm"), to.join("rm-guard").join(d.file_name()).join("rm"));
+        if !ours(&now) {
+            strange.push(now);
+            continue;
+        }
         let steps = p.note.steps.len();
         p.text(&now, then.clone(), Kind::Guard)?;
         if steps == p.note.steps.len() && text(&now)?.is_some_and(|t| p.names(&t)) {
@@ -370,7 +389,7 @@ fn plan_inside(p: &mut Plan, at: &Path, to: &Path) -> Result<(), String> {
     }
     let skip = |f: &Path| {
         let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        corrected.iter().any(|c| at.join(c) == f && !f.is_symlink()) || name.ends_with(".jsonl") || name.contains("backup")
+        corrected.iter().any(|c| at.join(c) == f && !f.is_symlink() && ours(f)) || name.ends_with(".jsonl") || name.contains("backup")
     };
     // a file that a link leads to belongs to the user, as one in a folder of dotfiles does
     let linked = links.iter().filter(|l| l.parent() == Some(at) && l.is_file());
@@ -378,7 +397,13 @@ fn plan_inside(p: &mut Plan, at: &Path, to: &Path) -> Result<(), String> {
         let small = std::fs::metadata(f).is_ok_and(|m| m.len() <= READ_MAX);
         !skip(f) && small && std::fs::read_to_string(f).is_ok_and(|t| p.names(&t))
     };
-    let mut still: Vec<String> = files.iter().chain(linked).filter(holds).map(|f| short(&moved(f))).collect();
+    let mut still: Vec<String> = files
+        .iter()
+        .chain(linked)
+        .chain(&strange)
+        .filter(holds)
+        .map(|f| short(&moved(f)))
+        .collect();
     still.sort();
     if !still.is_empty() {
         let (names, have) = (listed(&still), if still.len() == 1 { "has" } else { "have" });
@@ -393,23 +418,38 @@ fn plan_inside(p: &mut Plan, at: &Path, to: &Path) -> Result<(), String> {
 fn shared(home: &str, old: &str, new: &str) -> Result<(), String> {
     let (folder, then) = (accounts::folder_of(home, old), accounts::folder_of(home, new));
     let real = std::fs::canonicalize(&folder).map_err(|e| format!("cannot read {}: {e}", short(&folder)))?;
-    for (name, dir) in accounts::read()?.accounts.into_iter().filter(|(n, _)| n != old) {
-        let each = std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten();
-        let links = inside(&dir).0.into_iter().chain(each.map(|e| e.path()).filter(|p| p.is_symlink()));
-        for l in links {
-            let named = std::fs::read_link(&l).is_ok_and(|to| to.components().any(|c| Some(c.as_os_str()) == folder.file_name()));
-            let lands = std::fs::canonicalize(&l).ok();
-            let within = lands.as_deref().and_then(|at| at.strip_prefix(&real).ok());
-            // a folder that is itself a link moves as one, and what it leads to stays
-            if named || (within.is_some() && !folder.is_symlink()) {
-                let to = within.map_or_else(|| then.clone(), |w| then.join(w));
+    // where the link `l` has to lead after the rename, None when it doesn't lead into the folder
+    let leads = |l: &Path| {
+        let named = std::fs::read_link(l).is_ok_and(|to| to.components().any(|c| Some(c.as_os_str()) == folder.file_name()));
+        let lands = std::fs::canonicalize(l).ok();
+        let within = lands.as_deref().and_then(|at| at.strip_prefix(&real).ok());
+        // a folder that is itself a link moves as one, and what it leads to stays
+        (named || (within.is_some() && !folder.is_symlink())).then(|| match within {
+            Some(w) if w != Path::new("") => then.join(w),
+            _ => then.clone(),
+        })
+    };
+    let known = accounts::read()?;
+    for (name, dir) in known.accounts.iter().filter(|(n, _)| n != old) {
+        for l in inside(dir).0 {
+            if let Some(to) = leads(&l) {
                 return Err(format!(
                     "{} uses this folder by the link {}. End its agents, remove the link, rename, then link again to {}",
-                    shown(&name),
+                    shown(name),
                     short(&l),
                     short(&to)
                 ));
             }
+        }
+    }
+    // one that is itself a link to the folder is no account of its own, so the list has passed it over
+    for (l, _) in &known.skipped {
+        if let Some(to) = l.is_symlink().then(|| leads(l)).flatten() {
+            return Err(format!(
+                "{} is a link to this folder. End the agents that use it, remove the link, rename, then link again to {}",
+                short(l),
+                short(&to)
+            ));
         }
     }
     Ok(())
@@ -433,11 +473,11 @@ fn plan(root: &Path, home: &str, old: &str, new: &str, settings: Option<&Path>, 
             old: old.into(),
             new: new.into(),
             spelled,
-            server: Live.server(),
-            steps: vec![Step::Move {
+            server: Live.server()?,
+            steps: vec![Step::Folder {
                 from: from.clone(),
                 to: to.clone(),
-                id: id(&from),
+                id: id(&from)?.ok_or_else(|| format!("{} is gone", short(&from)))?,
             }],
             leftovers: vec![],
         },
@@ -446,12 +486,12 @@ fn plan(root: &Path, home: &str, old: &str, new: &str, settings: Option<&Path>, 
     plan_inside(&mut p, &from, &to)?;
     let kept = root.join(accounts::DIR);
     for end in ["", ".closed", ".model"] {
-        p.file(kept.join(format!("{old}{end}")), kept.join(format!("{new}{end}")));
+        p.file(kept.join(format!("{old}{end}")), kept.join(format!("{new}{end}")))?;
     }
     for (n, end) in [(old, "due"), (old, "ask"), (new, "due"), (new, "ask")] {
         p.note.leftovers.push(kept.join(format!("{n}.{end}")));
     }
-    p.file(super::accounts_token::path_for(old)?, super::accounts_token::path_for(new)?);
+    p.file(super::accounts_token::path_for(old)?, super::accounts_token::path_for(new)?)?;
     for f in saves {
         p.text(f, f.clone(), Kind::Paths)?;
     }

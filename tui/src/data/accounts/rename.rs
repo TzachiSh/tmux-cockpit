@@ -43,11 +43,16 @@ pub(crate) enum Kind {
 /// ([`Note::turned`]), so a step can be taken again and taken back whatever was done before.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Step {
-    /// `id` is the device and inode of the account's folder: another one can have either name by now. None for a file.
+    /// The account's folder. `id` is its inode ([`id`]), as another folder can have either name by now.
+    Folder {
+        from: PathBuf,
+        to: PathBuf,
+        id: u64,
+    },
+    /// A file of cockpit's own.
     Move {
         from: PathBuf,
         to: PathBuf,
-        id: Option<(u64, u64)>,
     },
     Text {
         file: PathBuf,
@@ -69,11 +74,26 @@ pub(crate) struct Note {
     pub(crate) new: String,
     /// The folder before and after, in each way its full path is spelled.
     pub(crate) spelled: Vec<(String, String)>,
-    /// The tmux server that the steps are about. Another one was started since with what the files say.
+    /// The tmux server that the steps are about, by [`proc_mark`](crate::data::agents::proc_mark).
     pub(crate) server: String,
     pub(crate) steps: Vec<Step>,
     /// Files of an account that had the new name once and is gone. They are deleted once the rename is done.
     pub(crate) leftovers: Vec<PathBuf>,
+}
+
+/// The account's folder, as it is now.
+pub(crate) struct Own<'a> {
+    at: &'a Path,
+    /// The folder that has the other of the two names. It was made since.
+    other: Option<&'a Path>,
+    moved: bool,
+}
+
+impl Own<'_> {
+    /// Whether it has its new name while another folder has the old one, so that it can't go back.
+    pub(crate) fn taken(&self) -> bool {
+        self.moved && self.other.is_some()
+    }
 }
 
 /// How a rename that was cut off ended.
@@ -88,8 +108,12 @@ pub(crate) enum End {
 pub(crate) trait Tmux {
     fn get(&self, place: &Place) -> Result<String, String>;
     fn set(&self, place: &Place, value: &str) -> Result<(), String>;
-    /// Which server this is, by its pid and start.
-    fn server(&self) -> String;
+    /// Which server this is, by its pid and start. Err when it gives no answer, as that is no sign that it has ended.
+    fn server(&self) -> Result<String, String>;
+}
+
+fn short(p: &Path) -> String {
+    crate::store::home_path(&crate::store::shown(p))
 }
 
 fn said(at: &Path, e: std::io::Error) -> String {
@@ -98,7 +122,7 @@ fn said(at: &Path, e: std::io::Error) -> String {
         Some(libc::EACCES | libc::EPERM | libc::EROFS) => "you have no right to write there".into(),
         _ => e.to_string(),
     };
-    format!("{} cannot be changed: {why}", crate::store::home_path(&crate::store::shown(at)))
+    format!("{} cannot be changed: {why}", short(at))
 }
 
 /// Moves `from` to `to`, and never onto something that is there.
@@ -123,9 +147,9 @@ fn shift(from: &Path, to: &Path) -> Result<(), String> {
         return Err(match e.raw_os_error() {
             Some(libc::ENOSYS | libc::EINVAL) => format!(
                 "{} can't be moved safely: this system has no move that never replaces another folder",
-                crate::store::home_path(&crate::store::shown(from))
+                short(from)
             ),
-            Some(libc::EEXIST) => format!("{} is there already", crate::store::home_path(&crate::store::shown(to))),
+            Some(libc::EEXIST) => format!("{} is there already", short(to)),
             _ => said(from, e),
         });
     }
@@ -160,9 +184,14 @@ fn rewrite(file: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// The device and inode of what has the name `p`, a link not followed.
-pub(crate) fn id(p: &Path) -> Option<(u64, u64)> {
-    p.symlink_metadata().ok().map(|m| (m.dev(), m.ino()))
+/// The inode of what has the name `p`, a link not followed, None when nothing has it. Its device says no more here, as both
+/// names are in the home folder, and the system can give that another number after a restart.
+pub(crate) fn id(p: &Path) -> Result<Option<u64>, String> {
+    match p.symlink_metadata() {
+        Ok(m) => Ok(Some(m.ino())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} cannot be read: {e}", short(p))),
+    }
 }
 
 /// Why no claude starts in `dir` now. Every start of cockpit's asks it, as a claude would make the folder that is being renamed
@@ -239,46 +268,46 @@ impl Note {
         }
     }
 
-    /// The folder that is the account's own, by whichever name it has now.
-    pub(crate) fn whole(&self) -> Option<&Path> {
+    /// The account's folder, by whichever name it has now. Err when neither has it or nobody can tell, and no rename ends then.
+    pub(crate) fn folder(&self) -> Result<Own<'_>, String> {
         let own = self.steps.iter().find_map(|s| match s {
-            Step::Move { from, to, id: Some(i) } => Some((from, to, *i)),
+            Step::Folder { from, to, id } => Some((from, to, *id)),
             _ => None,
         });
-        let (from, to, i) = own?;
-        [from, to].into_iter().find(|p| id(p) == Some(i)).map(PathBuf::as_path)
-    }
-
-    /// The other folder, when both names have one. It was made since.
-    pub(crate) fn other(&self) -> Option<&Path> {
-        let whole = self.whole()?;
-        self.steps.iter().find_map(|s| match s {
-            Step::Move { from, to, id: Some(_) } => [from, to]
-                .into_iter()
-                .find(|p| *p != whole && id(p).is_some())
-                .map(PathBuf::as_path),
-            _ => None,
-        })
-    }
-
-    /// Whether the account's folder has its new name while another one has the old, so that it can't go back.
-    pub(crate) fn taken(&self) -> bool {
-        let moved = |s: &Step| matches!(s, Step::Move { to, id: Some(i), .. } if id(to) == Some(*i));
-        self.other().is_some() && self.steps.iter().any(moved)
+        let (from, to, own) = own.ok_or("its note names no folder")?;
+        let (old, new) = (id(from)?, id(to)?);
+        match (old == Some(own), new == Some(own)) {
+            (true, false) => Ok(Own {
+                at: from,
+                other: new.map(|_| to.as_path()),
+                moved: false,
+            }),
+            (false, true) => Ok(Own {
+                at: to,
+                other: old.map(|_| from.as_path()),
+                moved: true,
+            }),
+            _ => Err(match (old, new) {
+                (None, None) => format!("neither {} nor {} is there", short(from), short(to)),
+                (Some(_), Some(_)) => format!("cockpit can't tell if {} or {} is the account's folder", short(from), short(to)),
+                (Some(_), None) => format!("cockpit can't tell if {} is the account's folder", short(from)),
+                (None, Some(_)) => format!("cockpit can't tell if {} is the account's folder", short(to)),
+            }),
+        }
     }
 
     /// What `step` has to change now to go its way, or `back`. None when there is nothing, as it is done, or its place is gone.
     fn change(&self, step: &Step, tmux: Option<&dyn Tmux>, back: bool) -> Result<Option<String>, String> {
         let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        let own = self.folder()?;
         Ok(match step {
-            Step::Move { from, to, id: own } => {
+            Step::Folder { .. } => (own.moved == back).then(String::new),
+            Step::Move { from, to } => {
                 let (from, to) = if back { (to, from) } else { (from, to) };
-                let there = match own {
-                    Some(_) => id(from) == *own,
-                    None => id(from).is_some() && id(to).is_none(),
-                };
-                there.then(String::new)
+                (id(from)?.is_some() && id(to)?.is_none()).then(String::new)
             }
+            // before the folder moved, one that is there by the new name is another one
+            Step::Text { file: at, .. } | Step::Link { at } if !own.moved && own.other.is_some_and(|o| at.starts_with(o)) => None,
             Step::Text { file, kind } => match std::fs::read_to_string(file) {
                 Ok(t) => self.turned(*kind, &t, back),
                 Err(e) if gone(&e) => None,
@@ -305,8 +334,8 @@ impl Note {
             return Ok(());
         };
         match (step, tmux) {
-            (Step::Move { from, to, .. }, _) if back => shift(to, from),
-            (Step::Move { from, to, .. }, _) => shift(from, to),
+            (Step::Folder { from, to, .. } | Step::Move { from, to }, _) if back => shift(to, from),
+            (Step::Folder { from, to, .. } | Step::Move { from, to }, _) => shift(from, to),
             (Step::Text { file, .. }, _) => rewrite(file, &now),
             (Step::Link { at }, _) => {
                 let tmp = beside(at);
@@ -329,13 +358,17 @@ impl Note {
     /// Ends the rename from wherever it is: done when every step is, else back. Where another folder has the old name it can't go
     /// back, so the rest is done.
     fn end(&self, root: &Path, tmux: &dyn Tmux) -> Result<End, String> {
-        let tmux = (tmux.server() == self.server).then_some(tmux);
+        // one that ended took its values with it, and another was started since with what the files say
+        let tmux = match tmux.server()? {
+            now if now == self.server => Some(tmux),
+            _ if crate::data::agents::ended(&self.server) => None,
+            _ => return Err("it was begun in another tmux server that still runs. Open the accounts there, or end that server".into()),
+        };
         let mut left = false;
         for s in &self.steps {
             left |= self.change(s, tmux, false)?.is_some();
         }
-        let end = match (left, self.taken()) {
-            _ if self.whole().is_none() => End::Back,
+        let end = match (left, self.folder()?.taken()) {
             (false, _) => End::Done,
             (true, true) => End::Forward,
             (true, false) => End::Back,
@@ -358,39 +391,40 @@ impl Note {
     /// note is what keeps cockpit's own starts off the folder. A step that fails takes the others back.
     pub(crate) fn run(&self, root: &Path, tmux: &dyn Tmux, held: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         self.write(root)?;
-        let went = held().and_then(|()| {
-            self.steps.iter().try_for_each(|s| self.take(s, Some(tmux), false))?;
-            self.whole().map(drop).ok_or("the account's folder is gone".to_string())
-        });
+        let went = held().and_then(|()| self.steps.iter().try_for_each(|s| self.take(s, Some(tmux), false)));
         match (self.end(root, tmux), went) {
             (Ok(End::Back), Err(why)) => Err(format!("Everything is as before: {why}")),
             (Ok(End::Back), Ok(())) => Err("Everything is as before: something was changed back meanwhile".into()),
             (Ok(End::Done | End::Forward), _) => Ok(()),
-            (Err(why), _) => Err(self.stuck(&why)),
+            (Err(why), _) => Err(self.stuck(root, &why)),
         }
     }
 
     /// Ends a rename that was cut off.
     pub(crate) fn settle(&self, root: &Path, tmux: &dyn Tmux) -> Result<End, String> {
-        self.end(root, tmux).map_err(|why| self.stuck(&why))
+        self.end(root, tmux).map_err(|why| self.stuck(root, &why))
     }
 
     /// What to say of a rename that can go neither way now.
-    fn stuck(&self, why: &str) -> String {
-        let short = |p: &Path| crate::store::home_path(&crate::store::shown(p));
-        let whole = self.whole().map_or(String::new(), |p| {
-            let other = self
-                .other()
-                .map_or(String::new(), |o| format!(" {} is a new folder that was made since.", short(o)));
-            format!(
-                " The account with its login and conversations is in {}, and you can start it.{other}",
-                short(p)
-            )
-        });
-        format!(
-            "The rename of account {} to {} isn't finished: {why}.{whole} Put right what stopped it, then open the accounts again",
-            self.old, self.new
-        )
+    fn stuck(&self, root: &Path, why: &str) -> String {
+        let head = format!("The rename of account {} to {} isn't finished", self.old, self.new);
+        match self.folder() {
+            Ok(own) => {
+                let other = own
+                    .other
+                    .map_or(String::new(), |o| format!(" {} is a new folder that was made since.", short(o)));
+                format!(
+                    "{head}: {why}. The account with its login and conversations is in {}, and you can start it.{other} \
+                     Put right what stopped it, then open the accounts again",
+                    short(own.at)
+                )
+            }
+            Err(why) => format!(
+                "{head}: {why}. Bring the folder back as it was, then open the accounts again. To leave everything as it is now, \
+                 delete {}",
+                short(&root.join(NOTE))
+            ),
+        }
     }
 }
 
