@@ -186,13 +186,19 @@ fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Li
     Line::from(left)
 }
 
-/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: its folder, what it changed, its
+/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: messages that wait, its folder, what it changed, its
 /// newest commit where `plan` has it, its task, and its last words where the frame doesn't `say` them.
 fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &Theme) -> Vec<Line<'static>> {
     let meta = Style::new().fg(th.meta);
     let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
     let room = w.saturating_sub(NAMES);
     let mut out = vec![];
+    if let Some(text) = super::mail(p) {
+        out.push(Line::from(vec![
+            name("Unread"),
+            Span::styled(th.g.trunc(&text, room), Style::new().fg(th.behind)),
+        ]));
+    }
     let dir = if p.root.is_empty() { &p.dir } else { &p.root };
     if !dir.is_empty() {
         let tree = if fleet::worktree(&p.loc).is_empty() { "" } else { "  worktree" };

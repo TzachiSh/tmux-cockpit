@@ -413,7 +413,14 @@ fn tok(b: u8) -> bool {
 
 /// `\bPREFIX[class]{min,}`
 fn prefixed(s: &str, i: usize, prefix: &str, class: fn(u8) -> bool, min: usize) -> Option<(usize, usize)> {
-    if !s[i..].starts_with(prefix) || !boundary_before(s, i) {
+    let starts = |i: usize| s[i..].starts_with(prefix) && boundary_before(s, i);
+    // a start before this one in the same run read to the same end and found nothing. So each run is read once. This needs
+    // every rule that refuses the first start of a run to refuse the later ones too, or a secret would show
+    let again = || {
+        let mut run = s[..i].char_indices().rev().take_while(|(_, c)| c.is_ascii() && class(*c as u8));
+        run.any(|(k, _)| starts(k))
+    };
+    if !starts(i) || again() {
         return None;
     }
     let j = i + prefix.len();
@@ -531,9 +538,9 @@ fn placed(s: &str, i: usize) -> Option<(usize, usize)> {
 fn variable(s: &str, i: usize) -> Option<(usize, usize)> {
     let name = ["PGPASSWORD=", "SSHPASS=", "REDISCLI_AUTH="]
         .iter()
-        .find(|n| s[i..].starts_with(**n))?;
+        .find(|n| s[i..].starts_with(**n) && boundary_before(s, i))?;
     let (from, to) = word_at(s, i + name.len());
-    (boundary_before(s, i) && from < to && &s[from..to] != HIDDEN).then_some((from, to))
+    (from < to && &s[from..to] != HIDDEN).then_some((from, to))
 }
 
 /// How far back a program's name is looked for, and how far on the end of a user's name or of an address. Without an

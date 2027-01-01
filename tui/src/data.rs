@@ -1476,6 +1476,9 @@ pub struct Pane {
     pub quiet_at: Option<u64>,
     /// When a client last opened the pane while something still ran behind its turn ([`crate::behind::OPENED`])
     pub opened: Option<u64>,
+    /// How many messages of other agents it has not read, and whether its mod is the one that wakes it for them
+    pub unread: usize,
+    pub wakes: bool,
     /// The board was opened from this pane. Set by the board
     pub here: bool,
     /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
@@ -1838,6 +1841,8 @@ impl Hash for Pane {
             behind,
             quiet_at,
             opened,
+            unread,
+            wakes,
             here,
             spent,
             ask,
@@ -1852,7 +1857,7 @@ impl Hash for Pane {
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
-        (turn, behind, quiet_at, opened, here).hash(h);
+        (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`.
@@ -3026,6 +3031,9 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_behind")),
     concat!("\u{1f}", clean_option!("@cockpit_quiet")),
     concat!("\u{1f}", clean_option!("@cockpit_opened")),
+    // how many messages of other agents wait unread, and whether the claude there now has a mod that takes wakes (crate::msg)
+    concat!("\u{1f}", clean_option!("@cockpit_unread")),
+    "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3092,6 +3100,8 @@ pub enum Field {
     Behind,
     Quiet,
     Opened,
+    Unread,
+    Mail,
 }
 
 impl Field {
@@ -3101,7 +3111,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Opened.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Mail.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3401,6 +3411,8 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
         opened: f[Field::Opened.i()].parse().ok(),
+        unread: f[Field::Unread.i()].parse().unwrap_or(0),
+        wakes: f[Field::Mail.i()] == "1",
         other,
         ..Default::default()
     };
@@ -3823,7 +3835,8 @@ pub struct LayoutPane {
     pub claude_session: Option<String>,
     /// #2974: `claude_session`, `cfg` and `resume_dir` are not those of the claude whose argv `runs`
     /// holds ([`others_session`]), as with two claudes in one shell and the older one back in front,
-    /// until its next prompt. An argv that resumes that session is its own.
+    /// until its next prompt. An argv that resumes that session is its own. Never for a pane that holds no
+    /// session id, as there is none to take for another agent's.
     pub other_named: bool,
     /// #3037: its claude runs in a sandbox ([`agents::apart`]), which a resume starts it without
     pub apart: bool,
@@ -3947,7 +3960,8 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     let id = unsentinel(f[Field::Sess.i()]);
     let resumes = matches!(&runs, Runs::Claude(Some(argv)) if !id.is_empty() && argv.contains(&id));
     let apart = read.as_ref().is_some_and(|pid| agents::apart(pid, f[Field::Pid.i()]));
-    let other_named = !resumes && read.is_some_and(|pid| others_session(f, &pid));
+    // a pane that holds no session id has none of another agent's: its save says that no id was saved
+    let other_named = !id.is_empty() && !resumes && read.is_some_and(|pid| others_session(f, &pid));
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
     let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
     Some(LayoutPane {
