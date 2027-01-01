@@ -2252,7 +2252,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
     }
-    p.ask_in = fa.ask.is_some().then_some(t);
+    p.ask_in = fa.ask.is_some().then(|| t.clone());
     (p.ask, p.question) = (fa.ask, fa.question);
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
