@@ -337,10 +337,10 @@ buffer, as after cuts on both unsets, cannot be told either (#2774). These stay 
 - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
   again.
 - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
-- The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src` and
-  `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
-  menu still opens, and a pick moves that older window, or starts its new session in that older
-  pane's folder. A fix would need a client in its test, and the cut is rare.
+- The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src`,
+  `@cockpit_move_pane` and `@cockpit_move_client`: it runs each line alone, so a cut set keeps the
+  last move's value, the menu still opens, and a pick moves that older window, or starts its new
+  session in that older pane's folder. A fix would need a client in its test, and the cut is rare.
 - In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
   `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves

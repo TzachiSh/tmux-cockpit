@@ -984,8 +984,9 @@ if [ -n "$mk" ]; then
         cat <<'EOF'
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
+    set -gF @cockpit_move_client "#{client_name}"
     set -gu @cockpit_move_cwd
-    set -gF @cockpit_act "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    set -gF @cockpit_act "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} ####{q:@cockpit_move_client}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
     set-hook -R @cockpit_act
     set -gu @cockpit_move_tap
 }
