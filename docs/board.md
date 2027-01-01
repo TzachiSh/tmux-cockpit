@@ -73,7 +73,7 @@ The list, shown here 97 columns wide, with the first agent selected:
 │  ● Builder · shop            Card form: labels for screen readers             Search      9s  │
 │  ● Builder · infra           Moves the DNS records                 quiet 14m  Run        41m  │
 │                                                                                               │
-│  ◑ Site                      Builds the new start page                                    1h  │
+│  ◑ Site                      Builds the new start page                                    4h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -172,10 +172,13 @@ claude that still waits there stays: the row has its red word, and the part over
 with no room is cut at its end, with `…`.
 
 **What blinks.** A sign blinks between the bright and the dim shade of its color, and never goes away. A red `!` changes
-each second until you answer. A yellow circle is steady for its first hour. From 1 hour on it dims for a second every 6
-seconds, and from 3 hours on it blinks like the `!`, as the work may be stuck. That stops when the work ends, or when you
-open the agent's pane in any terminal. If you opened it before the 3 hours, it blinks again when they pass. Nothing else
-blinks. With 16 colors or `NO_COLOR` the dim shade is the terminal's own.
+each second until you answer. A green circle works and a yellow one still runs something after its turn, both full at
+first. The yellow one is steady for 3 hours. From then on it is half, `◑`, and dims for a second every 6 seconds. From 5
+hours on it is empty, `○`, and blinks like the `!`, as the work may be stuck. That stops when the work ends, or when you open
+the agent's pane in any terminal. If you opened it at 4 hours, it blinks again at 5. In the tabs and the pane borders the
+half circle is steady and the empty one blinks, where the terminal shows blinking text. Where cockpit does not know when the
+work began, the hours count from the end of the turn, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim
+shade is the terminal's own.
 
 **How a pane is named.** In a window of 120 columns or more a row has the agent's tmux session after its name, dim, as in
 `Builder · shop`. In a narrower one it has the name alone, and the session only where two agents have the same name. Two of one
@@ -815,8 +818,10 @@ signs
 !         waiting for you
 ✕         failed
 ●         works
-●         the turn ended and something still runs. It empties at 30m, 1h, 3h and 5h,
-          and blinks from 1h until you open it
+●         the turn ended and something still runs
+◑         the same for 3 hours or more. It blinks gently until you open the pane
+○         the same for 5 hours or more. It blinks like the ! until you open the pane,
+          in the tabs and borders too
 ✓         done
 ·         idle
 82%       in a tab: the agent's context is that full, from 80%

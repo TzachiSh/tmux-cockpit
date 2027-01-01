@@ -716,6 +716,9 @@ pub enum TmuxError {
     Unreachable,
     /// A tmux that ran and failed, in its words: tmux's own, or how it exited.
     Failed(String),
+    /// tmux's format time limit cut each try of a call of [`tmux_owned`]'s, in [`cut_words`]. What
+    /// the call was to do is not done, and it says nothing of a pane or a buffer.
+    Cut(String),
 }
 
 impl std::fmt::Display for TmuxError {
@@ -723,7 +726,7 @@ impl std::fmt::Display for TmuxError {
         match self {
             TmuxError::NoAnswer => f.write_str(&no_answer(None)),
             TmuxError::Unreachable => f.write_str(UNREACHABLE),
-            TmuxError::Failed(said) => f.write_str(said),
+            TmuxError::Failed(said) | TmuxError::Cut(said) => f.write_str(said),
         }
     }
 }
@@ -745,7 +748,7 @@ impl std::fmt::Display for ReadFail {
             ReadFail::Call { word, err } => match err {
                 TmuxError::NoAnswer => f.write_str(&no_answer(Some(word))),
                 TmuxError::Unreachable => write!(f, "tmux {word} failed: {UNREACHABLE}"),
-                TmuxError::Failed(said) => write!(f, "tmux {word} failed: {said}"),
+                TmuxError::Failed(said) | TmuxError::Cut(said) => write!(f, "tmux {word} failed: {said}"),
             },
             ReadFail::Listing(why) => f.write_str(why),
         }
@@ -986,14 +989,17 @@ fn replaced_test(pane: &str, up: &[String]) -> String {
 /// `args` in one tmux call, behind this process's test when it has one ([`speaks_for`]). The test
 /// is an unset of the option it names, first in the call and without `-q`: tmux fails on `refused`
 /// and drops the rest of the call (cmd-queue.c, `cmdq_remove_group`). A name that tmux's format time
-/// limit cut is empty, which is no refusal: the call goes again, and the last of [`READ_TRIES`]
-/// goes without the test. A name cut later in the call reads the same, and is sent again too.
+/// limit cut is empty, which is no refusal: the call goes again, [`READ_TRIES`] times in all and
+/// each behind the test, then fails ([`TmuxError::Cut`]). A name cut later in the call reads the same, and
+/// is sent again too. Only the name after `option:` tells the two apart, as tmux calls an empty one
+/// ambiguous or invalid by its version (#3446). `am_tmux` in scripts/agent-state is this rule for a
+/// script.
 pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
     let Some((pane, test)) = SPEAKS.get() else { return tmux_said(args) };
     let call = [&["set-option", "-gu", "-t", pane, test, ";"], args].concat();
-    for n in 1..READ_TRIES {
+    for n in 1..=READ_TRIES {
         match tmux_said(&call) {
-            Err(TmuxError::Failed(said)) if said.starts_with("ambiguous option:") => cut_line("claude test", Some(pane), n),
+            Err(TmuxError::Failed(said)) if said.ends_with("option:") => cut_line("claude test", Some(pane), n),
             Err(TmuxError::Failed(said)) if said == "invalid option: refused" => {
                 REPLACED.store(true, Ordering::Relaxed);
                 return Err(TmuxError::Failed(said));
@@ -1001,7 +1007,7 @@ pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
             r => return r,
         }
     }
-    tmux_said(args)
+    Err(TmuxError::Cut(cut_words(&format!("claude test {pane}"))))
 }
 
 /// `text` in a file in memory, for a tmux call to read: as an argument it shows in `ps`.

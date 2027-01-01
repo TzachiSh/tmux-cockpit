@@ -1553,8 +1553,9 @@ old one's last hooks can come after the new one's first (#3070). So the respawn'
 process it started in `@cockpit_started`, and every tmux write of a hook, of the status line, of a
 request from the pane's own process and of `account-mod` starts with a test in the same call
 (`tmux_owned`, `tui/src/data.rs`): while that process is the pane's, it must be one of the writer's
-parents. If it is not, tmux drops the call. A hook's verb and the status line then exit 4, and
-`account-mod` exits 3. A pane with no such mark, as one
+parents. If it is not, tmux drops the call. A test that tmux's format time limit cut is sent again,
+three times in all, and then the write fails as any other does (#3446). After a refusal a hook's
+verb and the status line exit 4, and `account-mod` exits 3. A pane with no such mark, as one
 respawned by hand or before this version, tests nothing.
 
 `agent-context`, the status line, asks the same question before it writes on the pane, in the
