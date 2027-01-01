@@ -2906,7 +2906,7 @@ pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list,
 /// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
 /// an agent's, so a claude whose hooks set no @panestate, and whose pane shows no version-shaped
 /// name, is not seen. An unread list is [`agents_read`]'s to refuse, which its caller asks first.
-/// [`agents_on`]'s, the layout save's ([`layout_panes`]) and `cockpit-tui resume`'s (#2066). The
+/// [`agents_paid`]'s, the layout save's ([`layout_panes`]) and `cockpit-tui resume`'s (#2066). The
 /// refusal names the fix, the plugin's load: cockpit.tmux sets the list whenever it is empty.
 pub(crate) fn agents_named() -> Result<(), &'static str> {
     match agents_listed() {
@@ -5372,29 +5372,20 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Refus
     Ok(())
 }
 
-/// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
-/// runs, not ended, by its own read and agent test ([`row_pane`]), off the one pane listing
-/// ([`pane_listing`]). A claude started outside tmux, or one whose hooks have not run or saw no
-/// dir, is no such pane. `Err` when the board cannot name panes for the account: tmux gives no
-/// list, or cut it at each read ([`listing_why`], #2718), the agent list is unread
-/// ([`agents_read`]) or empty ([`agents_named`], #2056), the accounts cannot be read
-/// ([`accounts::read`]), or `name` is not among them.
-pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+/// The panes whose agent runs, not ended, by the board's own read and agent test ([`row_pane`]), each with the account of
+/// `listed` that pays ([`account_of`]), off the one pane listing ([`pane_listing`]). It looks up no session and reads no
+/// transcript, so it never waits for a `claude agents`. A claude started outside tmux is no such pane. `Err` when the
+/// board cannot name panes: tmux gives no list, or cut it at each read ([`listing_why`], #2718), or the agent list is
+/// unread ([`agents_read`]) or empty ([`agents_named`], #2056).
+pub(crate) fn agents_paid(listed: &[(String, std::path::PathBuf)]) -> Result<Vec<Pane>, String> {
     let rows = pane_listing("account panes", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(e) => format!("tmux gave no list of panes: {e}"),
         e => listing_why(e),
     })?;
     agents_read()?;
     agents_named()?;
-    let found = accounts::read()?;
-    let listed = &found.accounts;
-    if !listed.iter().any(|(n, _)| n == name) {
-        return Err(found.with_pool_note(format!(
-            "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
-        )));
-    }
     let (mut procs_t, mut skipped) = (None, 0);
-    let on: Vec<String> = rows
+    let on = rows
         .iter()
         .filter_map(|l| {
             let f: Vec<&str> = l.split(SEP).collect();
@@ -5403,12 +5394,26 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
                 skipped += 1;
                 return None;
             }
-            let (p, _) = row_pane(&f, &mut procs_t, true)?;
-            (!p.ended && account_of(&f, listed).as_deref() == Some(name)).then_some(p.id)
+            let (mut p, _) = row_pane(&f, &mut procs_t, true)?;
+            p.account = account_of(&f, listed);
+            (!p.ended).then_some(p)
         })
         .collect();
     skipped_rows("accounts list-panes", skipped);
     Ok(on)
+}
+
+/// #1815: the panes of [`agents_paid`] that account `name` pays for. One whose hooks have not run or saw no dir is none
+/// of them. `Err` also when the accounts cannot be read ([`accounts::read`]), or `name` is not among them.
+pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+    let found = accounts::read()?;
+    if !found.accounts.iter().any(|(n, _)| n == name) {
+        return Err(found.with_pool_note(format!(
+            "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
+        )));
+    }
+    let on = agents_paid(&found.accounts)?.into_iter();
+    Ok(on.filter(|p| p.account.as_deref() == Some(name)).map(|p| p.id).collect())
 }
 
 /// A name the board shows, an agent's as Field::AgentName holds it or a folder's as the session
