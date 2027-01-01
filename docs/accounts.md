@@ -168,8 +168,9 @@ and `install.sh --check` names each folder (#2062).
 
 Before that, the window offers a setup-token for the new account, for a switch through the account
 mod ([An account's setup-token](#an-accounts-setup-token)). Enter skips it, the default, and says
-how to keep one later. The answer is read with echo off, as the paste is, so a token pasted there by
-mistake is not drawn, and a long line is read to its end and dropped. `y` names the login to sign in
+how to keep one later. The answer shows as you type it. Any other answer than `y` or `n` is asked once
+more. It may be a token pasted there by mistake, so the window clears its screen and the pane's tmux
+history at once, also after Ctrl-C, and keeps nothing of it. `y` names the login to sign in
 as, runs `claude setup-token` under the new folder, then asks for the paste as `cockpit-tui accounts
 token` does, with echo off, into the same file. A paste that is not one setup-token is asked once
 more. `claude setup-token` draws the token on the window's screen, so once it has run the window
