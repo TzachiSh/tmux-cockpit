@@ -4,6 +4,7 @@
 use crate::data::{State, clean_option_of, log, tmux_said};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
+use std::sync::LazyLock;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,9 +66,16 @@ const ROLES: [&str; 18] = [
     "@thm_behind", // behind
 ];
 
-/// The seconds after which the circle of what still runs is half, and then empty: 3 and 5 hours. `@cockpit_half_from` and
-/// `@cockpit_empty_from` in scripts/lib/statusbar.conf are the same for the tabs and borders, and a test holds them together.
-pub const SINCE: [u64; 2] = [3 * 3600, 5 * 3600];
+/// The seconds after which the circle of what still runs is half, and then empty, from the lines of
+/// scripts/lib/statusbar.conf that the tabs and borders go by.
+pub static SINCE: LazyLock<[u64; 2]> = LazyLock::new(|| {
+    let conf = include_str!("../../scripts/lib/statusbar.conf");
+    ["half", "empty"].map(|step| {
+        let line = format!("set -g @cockpit_{step}_from ");
+        let secs = conf.lines().find_map(|l| l.strip_prefix(&line)?.parse().ok());
+        secs.expect("statusbar.conf has the seconds of each circle")
+    })
+});
 
 /// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
 const LIGHT: &str = "light=#{E:@cockpit_light}";

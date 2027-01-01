@@ -97,7 +97,7 @@ reads the icons when it opens.
 |---|---|
 | `@cockpit_statusbar` | `off` leaves your status line, borders and window names alone. After a change, a reload puts back what each option held before cockpit set it, but for one you set since (#3114). When an older cockpit drew the bar, or a first load was killed midway, there is no record of the old values, and `off` needs a tmux restart |
 | `@cockpit_touch` | `on`, `off`, or unset (auto: under 100 columns) |
-| `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. It sets the signs and borders of the board, the panel and the popups too. The state signs have letters and marks of their own under `ascii`: `!` `x` `>` `=` `.` `:` `o` `O` `@` `+` `-`, and `*` for a review |
+| `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. It sets the signs and borders of the board, the panel and the popups too. The state signs have letters and marks of their own under `ascii`: `!` `x` `@` `o` `.` `+` `-`, and `*` for a review |
 | `@cockpit_menu_key` | the menu's key, `a` by default. `off` binds none |
 
 ## Colours

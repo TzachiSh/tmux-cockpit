@@ -501,7 +501,7 @@ fn a_circle_is_half_from_3_hours_and_empty_from_5() {
                     board::render(f, f.area(), &v);
                 })
                 .unwrap();
-                let circle = |c: &&ratatui::buffer::Cell| ["●", "◕", "◑", "◔", "○"].contains(&c.symbol());
+                let circle = |c: &&ratatui::buffer::Cell| ["●", "◑", "○"].contains(&c.symbol());
                 let c = t.backend().buffer().content().iter().rfind(circle).expect("a circle").clone();
                 (c.symbol().to_string(), c.fg)
             })
@@ -521,10 +521,5 @@ fn a_circle_is_half_from_3_hours_and_empty_from_5() {
     ];
     for (age, opened, sign, dim) in all {
         assert_eq!(drawn(age, opened), (sign.to_string(), dim), "{age} s, opened at {opened:?}");
-    }
-    // the tabs and borders go by the same two times
-    let conf = include_str!("../../scripts/lib/statusbar.conf");
-    for (option, at) in ["@cockpit_half_from", "@cockpit_empty_from"].iter().zip(cockpit_tui::theme::SINCE) {
-        assert!(conf.contains(&format!("\nset -g {option} {at}\n")), "{option} is not {at}");
     }
 }
