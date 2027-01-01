@@ -1045,6 +1045,14 @@ pub(crate) fn tmux_keep(text: &str, pane: &str) -> Result<String, WriteError> {
     Ok(name)
 }
 
+/// The newest text that [`tmux_keep`] put into a buffer for `pane`.
+pub(crate) fn last_kept(pane: &str) -> Option<String> {
+    let its = format!("cockpit-unsent-{}-", pane.trim_start_matches('%'));
+    let all = tmux(&["list-buffers", "-F", "#{buffer_name}"])?;
+    let name = all.lines().filter(|n| n.starts_with(&its)).max()?;
+    tmux(&["show-buffer", "-b", name])
+}
+
 /// Starts the sh command `cmd` in the background of a tmux job, outside this process's tree, so it
 /// outlives this process and a claude above it. tmux expands a run-shell's text as a format, and
 /// past its 100 ms limit it runs nothing with no error (#2955). So the job's shell answers:
@@ -1477,6 +1485,8 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// #1507: the transcript [`Pane::ask`] was read from, which names the session its answer goes to
+    pub ask_in: Option<std::path::PathBuf>,
     /// The first question of `ask`, as it may be shown
     pub question: Option<words::Asked>,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
@@ -1840,6 +1850,8 @@ impl Hash for Pane {
             here,
             spent,
             ask,
+            // where the ask is read from is never drawn
+            ask_in: _,
             // it goes with the id of `ask`
             question: _,
             other,
@@ -2274,6 +2286,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
     }
+    p.ask_in = fa.ask.is_some().then(|| t.clone());
     (p.ask, p.question) = (fa.ask, fa.question);
     if p.state == State::Running {
         p.commands = fa.commands;
@@ -5670,7 +5683,8 @@ fn cap(text: &str) -> String {
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
 /// one tmux command, so the two describe the same moment. `None` when it fails. A pane wider
 /// than `w` has the lines that its program broke in one piece first ([`whole_lines`]).
-pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
+/// `asked`: the questions that the board shows itself, whose dialog is left out ([`crate::panel::last::without_question`]).
+pub fn screen(id: &str, n: usize, w: usize, asked: &[String]) -> Option<String> {
     if n == 0 {
         return Some(String::new());
     }
@@ -5693,6 +5707,7 @@ pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
     let (body, cursor, pane) = split_cursor(&out)?;
     // the board has a box of its own under it (#3281)
     let body = crate::panel::last::without_empty_box(body);
+    let body = crate::panel::last::without_question(body, asked);
     let cursor = cursor.filter(|y| *y < body.split('\n').count());
     let (body, cursor) = match pane > w {
         true => whole_lines(body, cursor, pane),

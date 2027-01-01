@@ -262,12 +262,16 @@ fn wrapped(line: &str, w: usize) -> Vec<String> {
     rows.map(|(i, row)| " ".repeat(if i == 0 { first } else { rest }) + &row).collect()
 }
 
+/// Whether a row is a line that Claude Code draws across its screen.
+fn across(l: &str) -> bool {
+    l.chars().count() > 9 && l.starts_with('─') && l.ends_with('─')
+}
+
 /// Where Claude Code's box is: the rows of the line drawn across over its prompt and of the one under it. The hints
 /// come after that.
 fn box_at(lines: &[&str]) -> Option<(usize, usize)> {
-    let across = |l: &&str| l.chars().count() > 9 && l.starts_with('─') && l.ends_with('─');
-    let low = lines.iter().rposition(across)?;
-    let top = lines[..low].iter().rposition(across)?;
+    let low = lines.iter().rposition(|l| across(l))?;
+    let top = lines[..low].iter().rposition(|l| across(l))?;
     let prompt = lines[top + 1..low].first()?;
     prompt.starts_with(['❯', '>', '!']).then_some((top, low))
 }
@@ -309,8 +313,28 @@ pub fn typed(screen: &str) -> bool {
 /// somebody typed.
 pub fn without_empty_box(screen: &str) -> &str {
     match boxed(screen) {
-        Some((0, false)) => "",
-        Some((top, false)) => screen.match_indices('\n').nth(top - 1).map_or(screen, |(at, _)| &screen[..at]),
+        Some((top, false)) => first_rows(screen, top),
         _ => screen,
+    }
+}
+
+/// A `screen` with its color codes without the dialog that Claude Code draws at its end for one of `questions`: a line
+/// across, a title, and then the question. The whole of it while no such dialog is there.
+pub fn without_question<'a>(screen: &'a str, questions: &[String]) -> &'a str {
+    let text = screen.as_bytes().into_text().unwrap_or_default();
+    let rows: Vec<String> = text.lines.iter().map(|l| l.to_string().trim().to_string()).collect();
+    // a long question goes on in the next rows, so its first row is its beginning
+    let asks = |l: &String| !l.is_empty() && questions.iter().any(|q| q.trim_start().starts_with(l.as_str()));
+    let top = rows
+        .iter()
+        .rposition(|l| across(l))
+        .filter(|top| rows[top + 1..].iter().take(4).any(asks));
+    top.map_or(screen, |top| first_rows(screen, top))
+}
+
+fn first_rows(screen: &str, n: usize) -> &str {
+    match n {
+        0 => "",
+        _ => screen.match_indices('\n').nth(n - 1).map_or(screen, |(at, _)| &screen[..at]),
     }
 }

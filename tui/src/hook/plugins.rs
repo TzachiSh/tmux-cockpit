@@ -3,6 +3,7 @@
 //! `@cockpit_plugin_<name>`, turns it off or has it observe ([`super::plugin::Switch`]). The
 //! `hook-canary` feature puts the release canary first (#2119), so a plugin still runs after one
 //! that panicked.
+mod ask;
 #[cfg(feature = "hook-canary")]
 mod canary;
 mod pane_state;
@@ -24,6 +25,7 @@ pub static ALL: &[&dyn super::plugin::Plugin] = &[
     &review_gate::ReviewGate,
     &writes::Writes,
     &used::Used,
+    &ask::Ask,
 ];
 
 /// The plugins a Stop runs when the walk to the claude above the hook faults: review-gate alone,
