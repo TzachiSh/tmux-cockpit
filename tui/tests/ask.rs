@@ -151,6 +151,10 @@ fn a_question_that_ends_under_the_typing_keeps_the_keys_until_esc() {
         }
         // another line may follow, so it opens no pane and does not leave
         assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Chose);
+        // the risks cover the words
+        for code in [KeyCode::F(2), KeyCode::Enter, KeyCode::F(2)] {
+            assert_eq!(window.key(&th, code.into(), area, None), Step::Stay);
+        }
     }
     let mut drawn = ratatui::Terminal::new(ratatui::backend::TestBackend::new(97, 48)).unwrap();
     drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();

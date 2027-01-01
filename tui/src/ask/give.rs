@@ -18,6 +18,20 @@ use std::time::{Duration, Instant};
 /// How long a hook and Claude Code have to take an answer. The hook looks twice a second.
 const TAKEN: Duration = Duration::from_secs(10);
 
+/// What an Enter does now ([`Popup::enters`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Enters {
+    /// a new line in the own words
+    Line,
+    Nothing,
+    /// back to the board
+    Back,
+    /// opens the agent's pane
+    Opens,
+    /// gives the answer
+    Gives,
+}
+
 /// What Enter does with no words where nobody takes an answer.
 const OPENS: &str = ". Enter opens it";
 
@@ -138,25 +152,43 @@ impl Popup {
     }
 
     /// Whether an answer given here reaches the agent.
-    pub fn takes(&self) -> bool {
+    pub(super) fn takes(&self) -> bool {
         self.open == Open::Yes && self.ended.is_none()
     }
 
     /// Whether own words can be typed: an answer begun goes on as text also once nobody takes it, and so does what comes
     /// after a send or the end, as a person who types does not see those at once.
     pub(super) fn writes(&self) -> bool {
-        self.takes() || self.past() || !self.given.own[self.step].is_empty()
+        self.takes() || self.past()
     }
 
-    /// Whether the answer is on its way, or the question ended. Every letter is text then.
-    pub(super) fn past(&self) -> bool {
-        self.sending() || self.ended.is_some()
+    /// Whether the answer is on its way, the question ended, or nobody takes the words that stand there. Every letter is
+    /// text then.
+    fn past(&self) -> bool {
+        self.sending() || self.ended.is_some() || self.lines()
     }
 
     /// Whether `Enter` is a new line: once the answer went out or nobody takes one, and while words stand there. A person
     /// who types several lines would else leave with one, and the next line would be keys of the board or of the pane.
     pub(super) fn lines(&self) -> bool {
-        (self.sending() || !self.takes()) && !self.given.words().is_empty()
+        (self.sending() || !self.takes()) && self.typed()
+    }
+
+    /// Whether own words stand at any question.
+    fn typed(&self) -> bool {
+        self.given.own.iter().any(|o| !o.is_empty())
+    }
+
+    /// What an Enter does, the one place that says so.
+    pub fn enters(&self) -> Enters {
+        match () {
+            _ if self.lines() && self.risks.is_none() => Enters::Line,
+            _ if self.lines() || self.sending() => Enters::Nothing,
+            _ if self.ended.is_some() => Enters::Back,
+            _ if !self.takes() => Enters::Opens,
+            _ if self.risks.is_some() => Enters::Nothing,
+            _ => Enters::Gives,
+        }
     }
 
     /// Whether the row for own words has the cursor.
@@ -215,7 +247,7 @@ impl Popup {
             answer::clear(&store, at, &self.ask.use_id);
         }
         // typed: an Enter in the middle of it may have been meant for a new line
-        let typed = self.given.own.iter().any(|o| !o.is_empty());
+        let typed = self.typed();
         let (long, s) = (self.given.own[self.step].len(), self.step);
         self.given.taken(took.as_ref());
         self.caret = self.caret.saturating_sub(long - self.given.own[s].len());
@@ -251,11 +283,11 @@ impl Popup {
         }
     }
 
-    /// The person goes back to the board. What to say when the question had ended, or has words that nobody takes, which
-    /// closes it.
+    /// The person goes back to the board. What to say when the question had ended, or has words that were not sent and that
+    /// nobody takes, which closes it.
     pub fn leave(&mut self) -> Option<String> {
         self.on = false;
-        let late = self.lines() && !self.sending();
+        let late = self.lines() && !self.sent();
         if self.ended.take().is_none() && !late {
             return None;
         }
@@ -345,25 +377,11 @@ impl Popup {
     /// A key that gives an answer, with `w` columns for own words. None for one that is not for that.
     pub(super) fn give(&mut self, k: KeyEvent, w: usize) -> Option<Step> {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        if k.code == KeyCode::Enter && k.modifiers.is_empty() && self.lines() {
-            if !self.on_own() {
-                self.point_own();
-            }
-            self.change(|text, cur| put(text, cur, "\n"));
-            return Some(Step::Chose);
-        }
-        if self.past() {
-            match k.code {
-                KeyCode::Enter if k.modifiers.is_empty() => return self.sending().then_some(Step::Stay),
-                KeyCode::Char(_) if !ctrl && !self.on_own() => self.point_own(),
-                _ => {}
-            }
-        } else if !self.takes() && (!self.on_own() || k.code == KeyCode::Enter && k.modifiers.is_empty()) {
-            return None;
+        if self.past() && !ctrl && matches!(k.code, KeyCode::Char(_)) && !self.on_own() {
+            self.point_own();
         }
         let options = self.ask.questions[self.step].options.len();
         match k.code {
-            KeyCode::Enter if k.modifiers.is_empty() => return Some(self.enter()),
             KeyCode::Esc | KeyCode::F(_) | KeyCode::Tab | KeyCode::BackTab => return None,
             KeyCode::Up | KeyCode::Down if self.on_own() => {
                 let own = &self.given.own[self.step];
@@ -397,6 +415,15 @@ impl Popup {
             _ => return None,
         }
         Some(Step::Stay)
+    }
+
+    /// A new line in the own words.
+    pub(super) fn line(&mut self) -> Step {
+        if !self.on_own() {
+            self.point_own();
+        }
+        self.change(|text, cur| put(text, cur, "\n"));
+        Step::Chose
     }
 
     /// Takes the answer of the question on screen, and goes to the next one without, or sends them all.

@@ -5540,10 +5540,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         dirty = true;
                     } else {
                         dirty |= was != *a;
-                        // an Enter on its way was to send, not to open the pane
-                        if was.on && was.takes() && !a.takes() {
-                            wait.start(ms());
-                        }
+                    }
+                    // an Enter on its way was for what it did until now
+                    if was.on && nav.ask.as_ref().map(|a| a.enters()) != Some(was.enters()) {
+                        wait.start(ms());
                     }
                 }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));

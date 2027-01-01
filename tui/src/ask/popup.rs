@@ -2,7 +2,7 @@
 //! in place of the board, and takes the answer while a hook waits for it (`give.rs`, #1507). Else the pane does, which
 //! Enter opens. A question that fits stands in the box beside the agent's screen instead ([`Popup::boxed`]).
 use crate::ask::answer::Open;
-use crate::ask::give::{Given, Went};
+use crate::ask::give::{Enters, Given, Went};
 use crate::ask::model::Ask;
 use crate::ask::rules::ActionKind;
 use crate::ask::tags::{self, Action, Risk, Tags};
@@ -268,9 +268,26 @@ impl Popup {
         if small {
             return Step::Stay;
         }
+        // one with a modifier is a new line in the words, or nothing
+        let enters = match self.enters() {
+            _ if code != KeyCode::Enter => None,
+            Enters::Line => Some(Enters::Line),
+            does => k.modifiers.is_empty().then_some(does),
+        };
+        match enters {
+            Some(Enters::Nothing) => return Step::Stay,
+            Some(Enters::Back) => return Step::Close,
+            Some(Enters::Opens) => return Step::Jump,
+            Some(Enters::Line | Enters::Gives) | None => {}
+        }
         if self.writes() && self.risks.is_none() {
             let was = (self.step, self.cur[self.step], self.given.own[self.step].len());
-            if let Some(step) = self.give(k, boxed.unwrap_or_else(|| Self::own_w(area))) {
+            let step = match enters {
+                Some(Enters::Line) => Some(self.line()),
+                Some(_) => Some(self.enter()),
+                None => self.give(k, boxed.unwrap_or_else(|| Self::own_w(area))),
+            };
+            if let Some(step) = step {
                 if boxed.is_none() && was.0 == self.step && was != (self.step, self.cur[self.step], self.given.own[self.step].len()) {
                     let top = self.top[self.step];
                     self.light(th, area, self.cur[self.step], top);
@@ -279,8 +296,6 @@ impl Popup {
             }
         }
         match code {
-            KeyCode::Enter if self.ended.is_some() => return Step::Close,
-            KeyCode::Enter if !self.takes() => return Step::Jump,
             KeyCode::F(1) => self.help = Some(0),
             KeyCode::F(2) => self.risks = Some(0),
             KeyCode::Left | KeyCode::BackTab => self.go(self.step.saturating_sub(1)),
@@ -580,6 +595,7 @@ impl Popup {
                 &gives[..],
                 "move to an answer or show a question; a second click on the answer gives it",
             ),
+            false if self.lines() => (&reads[..], "move to an answer or show a question"),
             false => (
                 &reads[..],
                 "move to an answer or show a question; a second click on the answer opens the pane",
@@ -620,12 +636,12 @@ impl Popup {
         let back = if boxed { "to the board" } else { "back" };
         let one = self.ask.questions.len() == 1;
         let digits = format!("1-{}", q.options.len().min(9));
-        let enter = match () {
-            _ if self.lines() => "new line",
-            _ if self.ended.is_some() => "",
-            _ if !self.takes() => "open",
-            _ if self.last() => "send",
-            _ => "next",
+        let enter = match self.enters() {
+            Enters::Line => "new line",
+            Enters::Nothing | Enters::Back => "",
+            Enters::Opens => "open",
+            Enters::Gives if self.last() => "send",
+            Enters::Gives => "next",
         };
         let mut hints = if self.risks.is_some() {
             vec![("F2", "answers"), (updown, "move"), ("esc", "back")]
