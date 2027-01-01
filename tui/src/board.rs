@@ -2799,8 +2799,9 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let left = w.saturating_sub(SIGN_W + name_w + account_w + action_w + time_w);
     // a word that only some rows have takes its cells off the end of this one's text, so no column keeps room for it
     let (word, word_c) = match p.quiet_at.filter(|_| p.works()) {
-        _ if urgent(p) => (format!("{}  ", urgent_word(p)), th.needs),
+        // before `Failed`, as a turn that failed on its account's limit is both, and its sign says that it failed
         _ if spent_shown(p) => (format!("{SPENT_WORD}  "), th.needs),
+        _ if urgent(p) => (format!("{}  ", urgent_word(p)), th.needs),
         Some(t) => (format!("quiet {}  ", fmt_age(look.now.saturating_sub(t))), th.behind),
         None => (String::new(), th.meta),
     };
@@ -2842,12 +2843,13 @@ fn mail(p: &Pane) -> Option<(usize, &'static str)> {
     (shown && p.unread > 0).then_some((p.unread, by))
 }
 
-/// The word for an agent that waits for you or failed, as the frame over the list and its row have it.
+/// The word for an agent that waits for you or failed, as the frame over the list and its row have it. It is `Allow?` only
+/// where the hooks named the call that waits for a yes, a plan's too, and no question is open.
 fn urgent_word(p: &Pane) -> &'static str {
     match p.state {
         State::Error => "Failed",
-        _ if p.question.is_some() => "Asks",
-        _ => "Allow?",
+        _ if p.permit && p.question.is_none() => "Allow?",
+        _ => "Asks",
     }
 }
 
