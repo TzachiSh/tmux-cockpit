@@ -664,41 +664,73 @@ fn picker(managed: &Path) -> i32 {
             Ok(set.map(std::path::PathBuf::from))
         })
         .collect();
-    let ask = move || {
+    let names: Vec<String> = found.accounts.iter().map(|(name, _)| name.clone()).collect();
+    let limits_of = |a: &mut accounts_pick::Account| {
+        a.reading = accounts::reading(&root, &a.name);
+        a.model = accounts::usage::model(&root, &a.name, crate::data::sessions::now());
+    };
+    let ask = |due: Vec<bool>, ended: std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        use accounts_pick::Answer;
         let (tx, answers) = std::sync::mpsc::channel();
-        for (i, set) in dirs.into_iter().enumerate() {
-            let (tx, claude, none) = (tx.clone(), claude.clone(), none.clone());
+        let account = |(i, (set, name)): (usize, (&Result<Option<std::path::PathBuf>, String>, &String))| {
+            let (tx, claude, none, root) = (tx.clone(), claude.clone(), none.clone(), root.clone());
+            let (set, name, due, ended) = (set.clone(), name.clone(), due[i], ended.clone());
             std::thread::spawn(move || {
-                let said = set.and_then(|set| {
+                let go = || !ended.load(std::sync::atomic::Ordering::SeqCst);
+                let said = set.clone().and_then(|set| {
                     let status = accounts::auth_status(set.as_deref(), &claude, &none?);
-                    accounts::auth_said(status, accounts::PICK_WAIT, || true)
+                    accounts::auth_said(status, accounts::PICK_WAIT, go)
                 });
-                let _ = tx.send((i, said));
-            });
-        }
-        answers
+                let asks = due && said == Ok(true);
+                let _ = tx.send(Answer::Login(i, said));
+                if let Ok(dir) = set.as_ref().map(Option::as_deref).map_err(drop)
+                    && asks
+                {
+                    let said = accounts::usage::ask(&root, &name, dir, &claude, go);
+                    let _ = tx.send(Answer::Limits(i, said));
+                }
+            })
+        };
+        let threads = dirs.iter().zip(&names).enumerate().map(account).collect();
+        accounts_pick::Round { answers, threads }
     };
     let rows = found
         .accounts
-        .into_iter()
+        .iter()
         .map(|(name, dir)| {
-            let reading = accounts::reading(&root, &name);
-            let limit = accounts::limit::left(&root, &name, crate::data::sessions::now(), || accounts::login_at(&name, &dir));
-            let email = accounts::login_at(&name, &dir).map(|l| l.map(|l| l.email));
+            let limit = accounts::limit::left(&root, name, crate::data::sessions::now(), || accounts::login_at(name, dir));
+            let email = accounts::login_at(name, dir).map(|l| l.map(|l| l.email));
             // #1817: a row has no room for why its config cannot be read, so the log has it
             if let Err(why) = &email {
                 crate::data::log(&format!("accounts pick: {name}: email unknown: {why}"));
             }
-            accounts_pick::Account {
-                name,
+            let mut a = accounts_pick::Account {
+                name: name.clone(),
                 email,
-                reading,
+                reading: Ok(None),
                 limit,
                 login: None,
-            }
+                model: None,
+                asking: false,
+                why: None,
+            };
+            limits_of(&mut a);
+            a.asking = accounts::usage::stale(&root, name, &a.reading, crate::data::sessions::now());
+            a
         })
         .collect();
-    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask)
+    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask, limits_of)
+}
+
+/// The columns and rows of the accounts picker's popup on a terminal of `w` columns ([`accounts_pick::wants`]). None of it when there is no
+/// account: the picker says why in any size.
+pub(crate) fn picker_wants(w: u32) -> (u32, u32) {
+    let found = crate::data::accounts::read().map_or(vec![], |f| f.accounts);
+    let email = |(name, dir): (String, std::path::PathBuf)| {
+        let login = crate::data::accounts::login_at(&name, &dir);
+        (name, login.ok().flatten().map(|l| l.email))
+    };
+    accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>(), w)
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
@@ -2400,8 +2432,8 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 /// and its process group, so Ctrl-C reaches claude while this process, which catches SIGINT and
 /// SIGHUP ([`on_login_signal`]), outlives it. Then each step's line ([`added_steps`]), then
 /// `Enter closes this window` and a wait for it, so the window stays to be read. A logged-in
-/// account's steps end with the setup-token offer ([`setup_token`]). SIGINT is back at
-/// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed
+/// account's steps end with the setup-token offer ([`setup_token`]). Ctrl-C closes the window
+/// too ([`wait_enter`]). The claude that reads the limits beside the steps ([`limits_once`]) is ended before the window goes. After a SIGHUP, the window closed
 /// during the login or during the steps, the steps still run to their end, their lines on
 /// /dev/null ([`NULL_FD`]), and the Enter wait ends at once, as stdin on /dev/null gives end of
 /// file. /dev/null is opened first, while the terminal works: when it cannot be, the window says
@@ -2420,12 +2452,37 @@ fn accounts_login(dir: &str, mark: Option<&str>, managed: &Path) -> i32 {
         stderr_note(&e);
     }
     LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
-    let failed = added_steps(dir, mark, managed);
-    // SAFETY: SIG_DFL, no handler. Ctrl-C at the prompt closes the window, as the login is over.
-    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
-    crate::out::line("Enter closes this window");
-    let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none, closes it
+    let over = std::sync::atomic::AtomicBool::new(false);
+    let failed = std::thread::scope(|s| {
+        let failed = added_steps(dir, mark, managed, &|name, dir| {
+            let (name, dir, over) = (name.to_string(), dir.to_path_buf(), &over);
+            s.spawn(move || limits_once(&name, &dir, over));
+        });
+        crate::out::line("Enter closes this window");
+        wait_enter();
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        failed
+    });
     i32::from(failed)
+}
+
+/// Waits for a line on stdin, its end, or a Ctrl-C ([`CTRL_C_AFTER_LOGIN`]).
+fn wait_enter() {
+    use std::sync::atomic::Ordering::SeqCst;
+    CTRL_C_AFTER_LOGIN.store(false, SeqCst); // one from a step before is not for this wait
+    let mut fd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    while !CTRL_C_AFTER_LOGIN.load(SeqCst) {
+        // SAFETY: poll writes only into fd. A signal that came just before it is seen 100 ms later.
+        let ready = unsafe { libc::poll(&mut fd, 1, 100) };
+        if ready > 0 || (ready < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted) {
+            let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none
+            return;
+        }
+    }
 }
 
 /// #1817: `claude <verb>` under `dir` by [`run_under`](crate::data::accounts::run_under)'s
@@ -2484,8 +2541,8 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
 /// ([`same_login`]), removing neither. A config of its own, or another account's, that cannot be
 /// read is said, and is a failed step, as the same-login check could not be made. Then it gets
 /// the plugin's hooks, then main's trust values
-/// ([`trust_from_main`]), with each line that says what that did.
-fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
+/// ([`trust_from_main`]), with each line that says what that did, and `limits` starts the read of its limits.
+fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&str, &Path)) -> bool {
     use crate::data::accounts;
     let say = |e: &str| crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
     let shown = crate::store::shown(std::path::Path::new(dir));
@@ -2599,8 +2656,21 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
             failed = true;
         }
     }
+    // after the trust's copy, as this claude writes the same .claude.json
+    limits(&name, d);
     setup_token(&name, dir, who.as_deref());
     failed
+}
+
+/// Reads the limits of the new account `name` once, beside the window's other steps, so that the accounts picker has
+/// them. It says nothing: the picker asks again and says why. It ends its claude once `over` is set or the window hung up.
+fn limits_once(name: &str, dir: &Path, over: &std::sync::atomic::AtomicBool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let var = |k: &str| std::env::var(k).ok();
+    if let Ok(root) = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()) {
+        let go = || !over.load(SeqCst) && !HUNG_UP.load(SeqCst);
+        let _ = crate::data::accounts::usage::ask(&root, name, Some(dir), &crate::panel::request::claude_path(), go);
+    }
 }
 
 /// #1817: the setup-token step of a window whose account is logged in, offered and skipped by

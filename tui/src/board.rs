@@ -1161,7 +1161,7 @@ pub(crate) fn allow_parts(a: &Allowance, say: Limits) -> Vec<(String, Tone)> {
             s += ", ahead";
         }
         if w.low() || say == Limits::All {
-            s += &format!(", resets in {}", fmt_dur(w.left));
+            s += &w.left.map_or(String::new(), |l| format!(", resets in {}", fmt_dur(l)));
         }
         let tone = match w.low() {
             true if w.used == 100 => Tone::UsedUp,

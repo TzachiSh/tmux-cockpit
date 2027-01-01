@@ -569,9 +569,10 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     --layouts) words+=(-r) name='Layout saves' ;;
     --accounts) words+=(--accounts) name=Accounts fact='start Claude as' ;;
   esac
-  # Under 14 lines a list has no room in a popup and its border: a window of the client's
+  # On a client of under 14 rows a list has no room in a popup and its border: a window of the client's
   # session has no border.
-  if [ "$h" -lt 14 ]; then
+  # shellcheck disable=SC2154  # popup_fit sets free
+  if [ "$free" -lt 14 ]; then
     # new-window returns once the window is there and prints nothing without -P, so a failure
     # is its status, with tmux's words (#2552)
     said=$(tmux new-window -t "$sid:" -n "$screen" "${tenv[@]}" "$(shq_words "${words[@]}")" 2>&1) ||

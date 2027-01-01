@@ -316,10 +316,10 @@ past it are never content, and a row of colour only counts as blank. A used
 part that fits the pane is drawn whole from the top, as the pane itself looks
 (a cleared terminal, a short shell). A taller one:
 
-- with the cursor shown (vim, less, a shell): the cursor sits a third of the way down, as in tmux's
+- with the cursor shown (Claude Code, vim, a shell): the cursor sits a third of the way down, as in tmux's
   `choose-tree` preview (`screen_write_preview` in `screen-write.c`), or lower when the used part ends
   before the rows do.
-- with the cursor hidden (Claude Code, htop): the view ends at the last row
+- with the cursor hidden (htop): the view ends at the last row
   with text, which keeps the newest output in view.
 
 Claude Code's own box and the hints under it are left out while the box is empty or has only Claude's grey suggestion, as the
@@ -335,6 +335,11 @@ dropped before the colours are read, as the parser loses the rest of a line
 after a link that ends in `ESC \`. When the 64 KB cap cuts inside a line,
 the screen starts at the next one, so no escape is cut in half (one line
 longer than the cap keeps the cut). Both apply to the tiles' previews too.
+Claude Code breaks its text at the width of its own pane. In a narrower board the rows of one text are put together
+first (`data::whole_lines`), so that no row is broken twice. A row goes on in the next one when that one's first word did
+not fit behind it and stands under the start of the text. An empty row, a list's sign, a frame and a table end the text,
+and the cursor's row stays a line of its own. Rows also stay apart where the break can be inside a word: beside a
+character of two cells, as in Chinese, and between two words that are together too long for a row, as in an address.
 A line too long for the board goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
 breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
 lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
