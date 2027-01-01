@@ -5497,6 +5497,9 @@ pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
     ])?;
     let out = strip_osc(&out);
     let (body, cursor) = split_cursor(&out)?;
+    // the board has a box of its own under it (#3281)
+    let body = crate::panel::last::without_empty_box(body);
+    let cursor = cursor.filter(|y| *y < body.split('\n').count());
     let v = view(body, cursor, n, w);
     // the rows the cap took come back blank, so the newest stays where it was
     let kept = cap(&v);

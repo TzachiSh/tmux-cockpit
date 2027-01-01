@@ -828,7 +828,7 @@ pub fn main(args: &[String]) -> i32 {
                 Step::Continue
             }
             Input::Answer(i) => v.answered(i, area),
-            Input::Nothing => Step::Continue,
+            Input::Nothing | Input::Paste(_) => Step::Continue,
         };
         match s {
             Step::Continue => {}

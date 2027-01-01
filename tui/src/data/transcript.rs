@@ -407,6 +407,73 @@ pub fn ended_tasks(roots: &[PathBuf], opt: &str, since: u64) -> Vec<String> {
     ids().unwrap_or_default()
 }
 
+/// How claude took a message ([`took`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// as the next turn
+    Turn,
+    /// it works, and the message waits
+    Queued,
+}
+
+/// `t` cut at its paste blocks: each piece with whether it is a paste's inside. A block runs from an opening tag that
+/// begins its line, blanks aside, to the closing tag with the same words in it: Claude Code 2.1.358 repeats the id there.
+/// An unclosed one runs to the end.
+fn pieces(t: &str) -> Vec<(bool, &str)> {
+    let (mut out, mut from, mut at) = (Vec::new(), 0, 0);
+    while let Some(i) = paste_at(t, at) {
+        let words = i + PASTE.len();
+        at = words;
+        let Some(end) = t[words..].find('>').map(|j| words + j) else {
+            break;
+        };
+        let tag = &t[words..end];
+        if !(tag.is_empty() || tag.starts_with(' ')) || tag.contains('\n') {
+            continue;
+        }
+        let close = format!("</{}{tag}>", &PASTE[1..]);
+        let (stop, next) = t[end..]
+            .find(&close)
+            .map_or((t.len(), t.len()), |j| (end + j, end + j + close.len()));
+        out.push((false, &t[from..i]));
+        out.push((true, &t[end + 1..stop]));
+        (from, at) = (next, next);
+    }
+    out.push((false, &t[from..]));
+    out
+}
+
+/// Whether the transcript `path` has `text` as a message of the unix second `since` or later. Measured on 2.1.358: a
+/// message to a claude that rests is a row of type `user` with the text as its content, and one to a claude that works is
+/// a `queue-operation` `enqueue` with it. They are compared without the blanks: claude makes
+/// spaces of a tab, and sets a paste that its box folds between tags on lines of their own ([`pieces`]).
+pub fn took(path: &Path, since: u64, text: &str) -> Option<Took> {
+    let is = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .eq(text.chars().filter(|c| !c.is_whitespace()))
+    };
+    let same = |s: &str| is(s) || is(&pieces(s).iter().map(|p| p.1).collect::<String>());
+    let of = |l: &str| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let said = |c: &Value| match c {
+            Value::String(s) => same(s),
+            Value::Array(all) => all.iter().any(|part| part["text"].as_str().is_some_and(same)),
+            _ => false,
+        };
+        match v["type"].as_str()? {
+            "user" if said(&v["message"]["content"]) => Some(Took::Turn),
+            "queue-operation" if v["operation"] == "enqueue" && said(&v["content"]) => Some(Took::Queued),
+            _ => None,
+        }
+    };
+    last_lines(path)?
+        .lines()
+        .rev()
+        .take_while(|l| row_second(l).is_none_or(|t| t >= since))
+        .find_map(of)
+}
+
 /// The unix second of a transcript row's `timestamp`.
 fn row_second(row: &str) -> Option<u64> {
     let v: Value = serde_json::from_str(row).ok()?;

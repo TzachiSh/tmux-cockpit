@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# cockpit-send <file> <at>: sends the message that a person wrote on the board. The board starts it as a job of the
+# tmux server, so it goes on when the board closes. tui/src/board/message.rs writes <file>: the pane, its claude or
+# nothing, its command, its folder, the time of the send and the message, each with a NUL after it, then its name and the
+# text that is still in the box. How it went goes to <file>.said, as `<at> <word> [<why>]`, which the board reads:
+#   sent     the Enter went. Of a claude one more follows:
+#   arrived  its transcript has the message as a turn, `queued` as one that waits, `unseen` not in time
+#   gone, asks, typed   nothing was pasted: the pane is closed, claude asks something, its box holds text
+#   text     the message is in the pane, and no Enter went
+#   no       nothing was pasted, for <why>
+set -u
+
+me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
+[ -L "$me" ] && me=$(n=0
+    while [ -L "$me" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$me"); do
+        case $t in (/*) me=$t ;; (*) me=${me%/*}/$t ;; esac; done; printf %s "$me")
+DIR="$(cd -P "$(dirname "$me")/.." && pwd)" || exit 1
+# shellcheck source=lib/xdg.sh
+. "$DIR/scripts/lib/xdg.sh" || exit 1
+# shellcheck source=lib/pane.sh
+. "$DIR/scripts/lib/pane.sh" || exit 1
+# shellcheck source=lib/tui.sh
+. "$DIR/scripts/lib/tui.sh" || exit 1
+# shellcheck source=lib/fmt.sh
+. "$DIR/scripts/lib/fmt.sh" || exit 1
+# shellcheck source=lib/workdir.sh
+. "$DIR/scripts/lib/workdir.sh" || exit 1
+# shellcheck source=lib/send.sh
+. "$DIR/scripts/lib/send.sh" || exit 1
+
+[ $# -eq 2 ] || { printf 'usage: cockpit-send <file> <at>\n' >&2; exit 2; }
+file=$1 at=$2 job=$1.$2.job
+umask 077
+LOG=''
+! tui_log || { LOG=$REPLY; log_dir "$LOG"; }
+
+# In one step, so that the board never reads half of it.
+say() {                       # <word> [<why>]
+    [ -z "$LOG" ] || log_line "$LOG" "cockpit-send: ${pane:-?}: $*"
+    printf '%s %s\n' "$at" "$*" > "$job.said" && mv -f -- "$job.said" "$file.said"
+}
+no() { say no "$1"; exit 0; }
+
+# start_job may start a job twice, and a message goes once. The file it is claimed with holds the message for tmux, and
+# the board removes it.
+(set -C; : > "$job") 2>/dev/null || exit 0
+{ IFS= read -r -d '' pane && IFS= read -r -d '' claude && IFS= read -r -d '' cmd && IFS= read -r -d '' folder &&
+    IFS= read -r -d '' when && IFS= read -r -d '' text; } < "$file" || no "cockpit could not read the message back"
+is_pane "$pane" && [ "$when" = "$at" ] || no "cockpit could not read the message back"
+[ -z "${COCKPIT_READONLY:-}" ] || no "COCKPIT_READONLY is set"
+printf '%s' "$text" > "$job" || no "your state folder took no file"
+
+# send_check and send_typed set these
+# shellcheck disable=SC2034  # logs and how are for the panel's log
+reasons=() logs=() front='' paneless='' how='' key='' typed=''
+send_check "$pane" "$claude" "$cmd" "$folder"
+send_typed "$pane"
+[ -z "$paneless" ] || { say gone; exit 0; }
+[ -z "$typed" ] || { say typed; exit 0; }
+# with no claude that its hooks named, a shell there would run the message
+[ "${#reasons[@]}" -gt 0 ] || [ -n "$claude" ] ||
+    [ "$(tmux display -p -t "$pane" '#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}}')" = 1 ] ||
+    reasons=("no agent runs in front there")
+[ "${#reasons[@]}" -eq 0 ] || no "$(IFS=';'; printf '%s' "${reasons[*]}")"
+
+buf="cockpit-message-${pane#%}-$at"
+send_load "$job" "$buf" || no "${REPLY:-tmux took no text}"
+before=$(tmux capture-pane -p -t "$pane" 2>/dev/null)
+# The board gives up after 30 s and lets the person send again. Ahead of that this one stops, as after a stalled tmux.
+[ $(($(date +%s) - at / 1000)) -lt 20 ] || no "tmux or this machine stood still for too long"
+send_paste "$pane" "$buf" calm
+case $? in
+    0) ;;
+    1) say asks; exit 0 ;;
+    2) no "tmux did not say whether it asks something" ;;
+    *) no "${REPLY:-the paste failed}" ;;
+esac
+send_shown "$pane" "$before"
+send_enter "$pane" "$buf" || { say text; exit 0; }
+say sent
+# a command of claude's own is no turn of its transcript, and another agent has none that cockpit reads
+[ -n "$claude" ] || exit 0
+case $text in [/!]*) exit 0 ;; esac
+"$COCKPIT_TUI_BIN" message-arrived "$pane" "$at" < "$job" 2>/dev/null
+case $? in
+    0) say arrived ;;
+    1) say queued ;;
+    *) say unseen ;;
+esac
