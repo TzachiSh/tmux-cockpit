@@ -5,6 +5,7 @@
 
 use super::{age_text, dimmed, left_running, needs, pane_word, row_sign, runs, time_of};
 use crate::behind::Kind;
+use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
 use crate::data::{Pane, State, fleet, fmt_age};
@@ -135,8 +136,10 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
 /// What the frame says of `p` where the last action has no words: in grey, what it said last in this turn, else why there is
 /// nothing.
 fn unsaid(p: &Pane) -> &str {
+    // a claude that was just started has no state yet either
+    let claude = claude_cmd(&p.cmd) || !p.claude.is_empty();
     match () {
-        _ if p.other || p.state == State::Unknown => "Cockpit can't see what it does.",
+        _ if p.other || p.state == State::Unknown && !claude => "Cockpit can't see what it does.",
         _ if p.said_now => &p.said_all,
         _ => "It has said nothing yet.",
     }
