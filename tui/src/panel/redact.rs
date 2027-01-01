@@ -414,7 +414,8 @@ fn tok(b: u8) -> bool {
 /// `\bPREFIX[class]{min,}`
 fn prefixed(s: &str, i: usize, prefix: &str, class: fn(u8) -> bool, min: usize) -> Option<(usize, usize)> {
     let starts = |i: usize| s[i..].starts_with(prefix) && boundary_before(s, i);
-    // a start before this one in the same run read to the same end and found nothing. So each run is read once
+    // a start before this one in the same run read to the same end and found nothing. So each run is read once. This needs
+    // every rule that refuses the first start of a run to refuse the later ones too, or a secret would show
     let again = || {
         let mut run = s[..i].char_indices().rev().take_while(|(_, c)| c.is_ascii() && class(*c as u8));
         run.any(|(k, _)| starts(k))
