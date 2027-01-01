@@ -1,8 +1,9 @@
 //! The status line (#1627), which scripts/agent-context hands its payload as `cockpit-tui hook
-//! statusline`: the pane's context fill, its allowance (#1600) and its session's title (#2091) as pane
+//! statusline`: the pane's context fill, its allowance (#1600), its session's title (#2091) and its branch's pull request (#3439) as pane
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
+use crate::data::pull::{self, PR, Place, Pull};
 use crate::data::{Allowance, Answer, Lines, Payer, RL_FROM, RL_OWN, ROLE, WARN_AT, Window, clean_option_of, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
@@ -72,6 +73,9 @@ pub struct Seen {
     title: String,
     /// The session's id, by which [`TITLED`] says whose that name is (#3151).
     pub sid: String,
+    /// The open pull request of the branch, and the folder the session is in now.
+    pull: Option<Pull>,
+    dir: String,
     model: String,
     /// The thinking level, empty for the usual one, "medium", and for a model without levels.
     effort: String,
@@ -115,6 +119,8 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
         used: [0; 2],
         sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
         title: name,
+        pull: Pull::read(&v["pr"]),
+        dir: v["workspace"]["current_dir"].as_str().unwrap_or_default().into(),
         effort: v["effort"]["level"]
             .as_str()
             .filter(|l| *l != "medium" && l.bytes().all(|c| c.is_ascii_lowercase()))
@@ -513,6 +519,12 @@ impl Seen {
         let (look, held) = Look::from_said(said, self, whole).unwrap_or_else(|| (Look::shipped(Payer::Unknown), ""));
         // a title set by hand may hold any byte
         let (titled, held) = held.split_once(US).unwrap_or_default();
+        let (pr, held) = held.split_once(US).unwrap_or_default();
+        match pull::heard(pr, self.pull.clone(), || Place::at(&self.dir), self.now).filter(|_| whole) {
+            Some(Some(v)) => tmux_write(&["set-option", "-p", "-t", pane, PR, &v]),
+            Some(None) => tmux_write(&["set-option", "-pu", "-t", pane, PR]),
+            None => None,
+        };
         let (role, title) = held.split_once(US).unwrap_or_default();
         // #3151: the pane's own name, given back, is no title: a pane with no description would show it twice
         let ours = whose(&self.title, kept(titled, &self.sid)) == Whose::Cockpits;
@@ -568,7 +580,7 @@ impl Seen {
     /// are summed here, so no redraw walks the windows.
     fn call(&self, pane: &str) -> Vec<String> {
         let read = format!(
-            "{}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}",
+            "{}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{PR}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}",
             Look::ask()
         );
         let mut c = ["display-message", "-p", "-t", pane, &read].map(String::from).to_vec();

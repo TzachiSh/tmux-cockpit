@@ -265,7 +265,12 @@ fn is_mark(c: char) -> bool {
 /// The branch the folder `dir` is on, as [`DESC_BRANCH`] keeps it: a sum of its name, so no name goes
 /// into a tmux command or to the agent. None with no branch to read ([`data::fleet::branch_at`]).
 pub(crate) fn branch_mark(dir: &str) -> Option<String> {
-    data::fleet::branch_at(dir).map(|b| format!("{:016x}", crate::panel::prompts::fnv(&b)))
+    data::fleet::branch_at(dir).map(|b| mark(&b))
+}
+
+/// The sum of `text` that stands in a pane option in its place.
+pub(crate) fn mark(text: &str) -> String {
+    format!("{:016x}", crate::panel::prompts::fnv(text))
 }
 
 /// How a message names `pane`, or "the pane" when tmux cannot say, as `label_ask` in

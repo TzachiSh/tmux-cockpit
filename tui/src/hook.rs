@@ -82,8 +82,8 @@ pub(crate) use review::queued;
 /// command, and its prompt asked only where Claude Code runs the command without a question (#3404). It was 23
 /// until `session` kept where its claude takes messages (#3406), and 24 until the state verbs marked a claude with a key or
 /// token of its own (#3408). It was 25 until `hook_run` handed stdout on for `needs-input`, the board's answer to an ask
-/// (#1507).
-pub const ABI: u32 = 26;
+/// (#1507), and 26 until `statusline` wrote `@cockpit_pr` (#3439).
+pub const ABI: u32 = 27;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
