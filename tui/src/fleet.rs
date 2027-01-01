@@ -959,7 +959,7 @@ fn accounts_switch(
                 })
             };
             let now = crate::data::claude_of_read(pane, act, crate::data::restart_read(pane, &found.accounts), |r| &r.pane)
-                .map_err(|no| changed(no.why))?;
+                .map_err(Unswitched::Changed)?;
             let talk = conversation_under(pane, &now, &next, set.unwrap_or_default());
             let now = Loses::of(&talk);
             if let Some(why) = now.words().filter(|_| now != *loses) {
