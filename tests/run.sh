@@ -1111,18 +1111,32 @@ mileft() {                    # <pane> <age>: a turn of it ends with a shell lef
     mih "$1" session '{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
     "$TMUX_REAL" -L "$MI" set -p -t "$1" @cockpit_behind "shell $(($(date +%s) - $2)) b1 "
     mih "$1" sub-reconcile '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","description":"server"}]}'; }
-mitab() { "$TMUX_REAL" -L "$MO" capture-pane -p -t o | tail -1 | grep -o '[●◕◑◔○]' | tr -d '\n'; }
+# the one warning about tmux 3.8 would cover the tabs 15 seconds after the terminal came
+"$TMUX_REAL" -L "$MI" set -g @cockpit_tmux_warned 1
+midrawn() {                   # <word>: the circle of the first tab row that has it as the agent's name, else that whole row
+    local row
+    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[1]}" @cockpit_role "left-$1"
+    until_cap "$MO" o "*left-$1*"
+    row=$("$TMUX_REAL" -L "$MO" capture-pane -p -t o | tail -1)
+    case $row in
+        *"left-$1"*[●◑○]*) migot+=$(grep -o '[●◑○]' <<< "$row" | tr -d '\n') ;;
+        *) migot+="[$row]" ;;
+    esac; }
 for min in 1 2; do
     [ "$min" = 1 ] || { MIP[2]=$("$TMUX_REAL" -L "$MI" split-window -d -P -F '#{pane_id}' -t "${MIP[1]}" 'exec -a claude sleep 300')
         mileft "${MIP[1]}" 5; }
     until_out claude "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[min]}" '#{pane_current_command}' >/dev/null
     migot=''
-    for mistep in 0:● 1805:◕ 3605:◑ 10805:◔ 18005:○; do
-        mileft "${MIP[min]}" "${mistep%%:*}"
-        until_out "${mistep#*:}" mitab >/dev/null
-        migot+=$(mitab)
+    for mistep in 0 10740 10805 17940 18005; do
+        mileft "${MIP[min]}" "$mistep"
+        midrawn "$mistep"
     done
-    is "a tab's circle empties after 30 minutes, 1, 3 and 5 hours, agents in the window: $min" '●◕◑◔○' "$migot"
+    # its subagent ends, so nothing with a start is left: the circle counts from the end of the turn
+    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_behind "agent $(date +%s) a1 " \; \
+        set -p -t "${MIP[min]}" @cockpit_turn "1 $(($(date +%s) - 18005))"
+    mih "${MIP[min]}" sub-stop '{"hook_event_name":"SubagentStop","agent_id":"a1","agent_type":"x"}'
+    midrawn none
+    is "a tab's circle is half after 3 hours and empty after 5, agents in the window: $min" '●●◑◑○○' "$migot"
 done
 # The first of the two asks, and then moves into a window that stays as its own does.
 TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1
@@ -1132,7 +1146,7 @@ miasked=$(mimove asked); "$TMUX_REAL" -L "$MI" join-pane -d -s "${MIP[1]}" -t 't
 until_out $'moved,behind\nneeds-input' mimove moved >/dev/null
 is "an agent that waits for you takes its sign along into another window" \
     $'asked,needs-input\n/moved,behind\nneeds-input' "$miasked"$'\n'"/$(mimove moved)"
-"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft mitab mimove
+"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft midrawn mimove
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
