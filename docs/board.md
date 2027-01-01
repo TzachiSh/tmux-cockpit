@@ -66,14 +66,14 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    Session  2  limits                                                                         │
 │    Folder   ~/api                                                                             │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
-│▎ ! Server                    Adds a rate limit to the API                           Asks  4m  │
+│▎ ! Server                    Adds a rate limit to the API                          Asks   4m  │
 │                                                                                               │
-│  ● Tests ←                   Runs the API suite on the new limiter                    >_  1m  │
+│  ● Tests ←                   Runs the API suite on the new limiter                   >_   1m  │
 │  ● Docs                      Writes the page about limits                            ✎◫  22s  │
 │  ● Builder · shop            Card form: labels for screen readers                    ⌕◫   9s  │
 │  ● Builder · infra           Moves the DNS records                        quiet 14m  >_  41m  │
 │                                                                                               │
-│  ◑ Site                      Builds the new start page                                 >  4h  │
+│  ◑ Site                      Builds the new start page                                >   4h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -254,9 +254,9 @@ with no match hides. The count at the end of the key line says how many match:
 │                                                                                                  │
 │  Find: test▏                                                                                     │
 │                                                                                                  │
-│  ! Server                    Which limit should an anonymous caller get?…                    4m  │
+│  ! Server                    Adds a rate limit to the API                             Asks   4m  │
 │                                                                                                  │
-│▎ ● Tests                     Runs the API suite on the new limiter          Run              1m  │
+│▎ ● Tests                     Runs the API suite on the new limiter                      >_   1m  │
 │                                                                                                  │
 │  ✓ 1 done                                                                                        │
 │  ✓ Evals                     Writes the test report                                          2h  │
@@ -300,7 +300,7 @@ the job's, as `--json`'s is (#1267). The rule, its residual false bind and how t
 starts are in
 [reference/states.md](reference/states.md#agent-view-and-background-jobs).
 
-**Subagents (#313).** While subagents of an agent work, its row says `Agent` and the frame says how many work and on what.
+**Subagents (#313).** While subagents of an agent work and it does nothing else, its row has `♙` and the frame says how many work and on what.
 [All details](#all-details-i) lists each of them. An agent whose own turn ended while something of it still runs has a row of its own part and
 never counts as done.
 

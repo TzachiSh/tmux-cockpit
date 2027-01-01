@@ -2834,7 +2834,7 @@ struct Look<'a> {
     th: &'a Theme,
 }
 
-/// The agent's line: `! Builder14   main   Draws the new board   The board shows a long question   Run   4m`. Every column stands
+/// The agent's line: `● Builder14   main   Draws the new board   The board shows a long question   >_   4m`. Every column stands
 /// at the same place in each row, whatever is in it.
 fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
