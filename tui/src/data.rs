@@ -1466,12 +1466,12 @@ pub struct Pane {
     /// (Field::Allowance), as the fetch saw it; `None` when the pane has none, it is not the shim's
     /// shape, or no window of it is still open
     pub allow: Option<Allowance>,
-    /// #1601: the name of the account (#1814, its config folder) whose dir the pane's claude uses,
-    /// from the hooks' `@cockpit_cfg` (Field::Cfg); `?` when they could not record that dir:
-    /// Claude Code's env scrub hid it, or it holds a control character (Field::CfgUnseen). `None`
-    /// with one account or none, as there is no other to tell it from, none with that dir, or no
-    /// hook state on the pane. Set by the fetch only
+    /// #1601: the name of the account that pays for the pane's claude ([`named_account`]), `?` where nobody can tell
+    /// (#3408). `None` with one account or none, as there is no other to tell it from, and for an ended claude whose
+    /// account is not known. Set by the fetch only
     pub account: Option<String>,
+    /// That account's email, or why nobody can tell it
+    pub account_more: String,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
     pub turn: Option<(u64, Option<u64>)>,
     /// What still runs behind a turn that ended, the oldest known start first. While a turn runs or waits for you, what it
@@ -1840,6 +1840,7 @@ impl Hash for Pane {
             desc,
             allow: _,
             account,
+            account_more,
             state_from_transcript,
             turn,
             behind,
@@ -1853,8 +1854,35 @@ impl Hash for Pane {
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, doing_more, said, said_all,
-            asked, loc, pm, win, job, agent_name, model, role, desc,
+            id,
+            wher,
+            name,
+            cmd,
+            title,
+            msg,
+            sess,
+            claude,
+            path,
+            dir,
+            root,
+            queued,
+            pid,
+            review,
+            panel,
+            doing,
+            doing_more,
+            said,
+            said_all,
+            asked,
+            loc,
+            pm,
+            win,
+            job,
+            agent_name,
+            model,
+            role,
+            desc,
+            account_more,
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
@@ -3291,7 +3319,9 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
         if !p.other {
-            p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
+            if accounts.len() > 1 {
+                (p.account, p.account_more) = named_account(&f, &accounts, p.ended);
+            }
             // #3254: the reading is the login's, so a billed pane shows none
             p.allow = unsentinel(f[Field::Bill.i()])
                 .is_empty()
@@ -3517,13 +3547,42 @@ fn row_options(f: &[&str]) -> Candidates {
 /// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts
 /// the account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    let mark = f[Field::CfgUnseen.i()];
+    hooked(f)
+        .then(|| accounts::name_of(listed, f[Field::Cfg.i()], no_login(mark)))
+        .flatten()
+}
+
+/// Whether the hooks recorded the claude that runs in the pane of a FIELDS row, by [`login_of`]'s rule.
+fn hooked(f: &[&str]) -> bool {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
-    let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]));
-    if unsentinel(f[Field::State.i()]).is_empty() && !live {
-        None
-    } else {
-        accounts::name_of(listed, f[Field::Cfg.i()], cfg_unseen(f[Field::CfgUnseen.i()]))
+    !unsentinel(f[Field::State.i()]).is_empty()
+        || session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]))
+}
+
+/// #3408: what the board says of the account that pays for a FIELDS row's agent: its name ([`account_of`]) and its email, or
+/// [`accounts::UNSEEN`] and why nobody can tell. One that `ended` has no account where none is known.
+fn named_account(f: &[&str], listed: &[(String, std::path::PathBuf)], ended: bool) -> (Option<String>, String) {
+    let name = account_of(f, listed).filter(|n| n != accounts::UNSEEN);
+    if let Some((name, dir)) = name.and_then(|n| listed.iter().find(|(l, _)| *l == n)) {
+        return (Some(name.clone()), accounts::email(name, dir));
     }
+    if ended {
+        return (None, String::new());
+    }
+    let bill = unsentinel(f[Field::Bill.i()]);
+    let why = match f[Field::CfgUnseen.i()] {
+        _ if !hooked(f) => "Claude has not told cockpit its folder yet. Send it a prompt".into(),
+        _ if !bill.is_empty() => format!("it bills {}, which is no account here", accounts::shown(&bill)),
+        crate::panestate::LOGIN_MARK => "Claude was started with a key or token of its own".into(),
+        crate::panestate::SCRUB_MARK => "Claude Code hides its folder from cockpit".into(),
+        crate::panestate::CFG_BAD_MARK => "its folder's name has a character that cockpit can't keep".into(),
+        _ => match f[Field::Cfg.i()] {
+            "" => "its folder ~/.claude can't be read".into(),
+            dir => format!("its folder {} is no account here", crate::store::home_path(dir)),
+        },
+    };
+    (Some(accounts::UNSEEN.into()), crate::pick::clean(&why))
 }
 
 /// #1817: the account that pays for a pane's model requests, off a FIELDS row: the bill
@@ -3587,7 +3646,7 @@ impl Payer {
         let mine = crate::board::is_session_id(sid) && session == sid && !ended;
         let listed = accounts::read_with(&|| Ok(pool.to_string())).map_or(vec![], |r| r.accounts);
         let login = (mine && listed.len() > 1)
-            .then(|| accounts::name_of(&listed, cfg, cfg_unseen(unseen)))
+            .then(|| accounts::name_of(&listed, cfg, no_login(unseen)))
             .flatten();
         if bill.is_empty() {
             return Payer::Login {
@@ -3615,10 +3674,16 @@ impl Payer {
 
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (Field::CfgUnseen), says they saw no config dir,
 /// so the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a
-/// control character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
+/// control character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`no_login`]'s and
 /// [`session_cfg`]'s.
 fn cfg_unseen(mark: &str) -> bool {
-    matches!(mark, "1" | "bad")
+    matches!(mark, crate::panestate::SCRUB_MARK | crate::panestate::CFG_BAD_MARK)
+}
+
+/// Whether `mark` says that the dir the hooks recorded does not name the account that the claude logs in to: they saw none
+/// ([`cfg_unseen`]), or the claude has a key or token of its own (#3408).
+fn no_login(mark: &str) -> bool {
+    cfg_unseen(mark) || mark == crate::panestate::LOGIN_MARK
 }
 
 /// #2003: the config dir of the pane's last claude session, off its session id `session`

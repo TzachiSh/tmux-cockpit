@@ -63,7 +63,7 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    │ lower one.                                                                            │  │
 │    │ 60 a minute · 100 a minute                                                            │  │
 │    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
-│    Folder   ~/src/api                                                                         │
+│    Folder   api                                                                               │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
 │▎ ! Server                    Adds a rate limit to the API                                 4m  │
 │                                                                                               │
@@ -102,6 +102,11 @@ writes why to its log
 It is cut to fit beside `not updated for 12s`. A failed read keeps the message of the last good one, and
 only `not updated` then says that it may be old.
 
+**Accounts.** With two accounts or more, each row names the account that pays for the agent after its name, and the part over the list
+names it before the branch: `main`, `account 2` for a folder named with a number alone, else the folder's name. In a narrow list the task is cut,
+not the account. Where nobody can tell, it says `account ?`, never another name, and `i` says why. It also shows the
+account's email. [accounts.md](accounts.md) says what cockpit goes by.
+
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web`,
 `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Asks` for a question, `Allow?` for a permission and `Failed` after
@@ -123,6 +128,10 @@ The time counts from the agent's call, so a command that waited for your yes has
 from the transcript and kept in memory only. One that began hours ago is looked for in the background, and until it is
 found its description stands there. A subagent's command and a monitor keep their description.
 
+The folder is the project's name. In a worktree, a second folder of the project, `wk/` and that folder's name stand after
+it, as in `shop  wk/work-4`, and a long project is cut before they are. Outside a repo it is the path, and `i` always
+shows the path.
+
 Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
@@ -137,7 +146,7 @@ Only after that does the list scroll. The popup is as high as what it lists.
 name gives way first. Its row always shows. When that agent is done or idle, the row stands right over the done line, which
 does not count it. A board opened from a pane with no agent has no `←`.
 
-**A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
+**A row** has the agent's sign, its name, its account where there are two or more, its task, its last action and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the

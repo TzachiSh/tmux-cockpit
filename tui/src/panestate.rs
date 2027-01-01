@@ -958,6 +958,9 @@ pub const CFG_BAD: &str = "a config dir with a control character is not used: it
 /// The pane's @cockpit_cfg_unseen for a dir not recorded (#1996).
 /// [`crate::poll::ensure`] takes [`CFG_BAD`] back once no pane holds it.
 pub const CFG_BAD_MARK: &str = "bad";
+/// The pane's @cockpit_cfg_unseen for a claude with a key or token of its own (#3408). Its dir is recorded, and is not the
+/// account that pays.
+pub const LOGIN_MARK: &str = "key";
 /// The pane's @cockpit_cfg_unseen when the scrub hid its dir (#1996).
 /// [`crate::poll::ensure`] takes [`SCRUB_MSG`] back once no pane holds it.
 pub const SCRUB_MARK: &str = "1";
@@ -976,17 +979,19 @@ pub enum Config {
     Bad,
 }
 
-/// What the pane's own part reads from the hook's environment (#2112): the config dir and whether
-/// Claude Code's env scrub is on.
+/// What the pane's own part reads from the hook's environment (#2112): the config dir, whether
+/// Claude Code's env scrub is on, and whether its claude logs in with a key or token of its own
+/// ([`own_login`](crate::data::accounts::own_login)).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Own {
     pub config: Config,
     pub scrub: bool,
+    pub login: bool,
 }
 
 impl Own {
     /// `config` is `CLAUDE_CONFIG_DIR`, and `scrub` `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, on as lib/hook.sh's
-    /// scrub_on reads it: 1, true, yes or on, in any case, with the spaces around it trimmed.
+    /// scrub_on reads it: 1, true, yes or on, in any case, with the spaces around it trimmed. The hook adds `login`.
     pub fn from_env(config: Option<&std::ffi::OsStr>, scrub: Option<&std::ffi::OsStr>) -> Own {
         let config = match config.filter(|c| !c.is_empty()).map(|c| c.to_str()) {
             None => Config::None,
@@ -997,7 +1002,11 @@ impl Own {
             let s = s.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}');
             ["1", "true", "yes", "on"].iter().any(|w| s.eq_ignore_ascii_case(w))
         });
-        Own { config, scrub }
+        Own {
+            config,
+            scrub,
+            login: false,
+        }
     }
 }
 
@@ -1019,11 +1028,12 @@ impl Own {
 ///   with none, and [`CFG_BAD`] said for a dir that cannot be one;
 /// - the scrub's note: [`SCRUB_MSG`] into an empty `@cockpit_poll_err` with the scrub on and no dir,
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
-/// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, else unset.
-pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<String> {
+/// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, `key` for a login of the claude's
+///   own, else unset.
+pub fn own_part(pane: &str, own: &Own, now: u64) -> Vec<String> {
     let unset: String = JOB_MARKS.iter().map(|j| format!("set-option -pqu -t {pane} {j} ; ")).collect();
     let fg = ["#{?#{@cockpit_fg},0,1}".to_string(), format!("{unset}{}", fg_set(pane, now))];
-    own_part_with(pane, config, scrub, &unview(pane), &fg)
+    own_part_with(pane, own, &unview(pane), &fg)
 }
 
 /// The job marks the poller binds a pane with ([`crate::poll`]), which `@cockpit_fg` is set over
@@ -1066,13 +1076,14 @@ fn view_part(pane: &str, own: &Own) -> Vec<String> {
         "#{!=:#{@cockpit_agentview},1}".to_string(),
         format!("set-option -pq -t {pane} @cockpit_agentview 1"),
     ];
-    own_part_with(pane, &own.config, own.scrub, &view, &unfg(pane))
+    own_part_with(pane, own, &view, &unfg(pane))
 }
 
 /// [`own_part`] with `view` and `fg`, the test and the command of its agent-view clause and of its
 /// `@cockpit_fg` clause: [`unview`] and the session's set for a hook of a live session,
 /// [`unview`] and [`unfg`] for a SessionEnd, and the agent view's for a relay ([`view_part`]).
-fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], fg: &[String; 2]) -> Vec<String> {
+fn own_part_with(pane: &str, own: &Own, view: &[String; 2], fg: &[String; 2]) -> Vec<String> {
+    let config = &own.config;
     let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
     let mut c = w(&["if-shell", "-F", "-t", pane, &view[0], &view[1]]);
     c.extend(w(&["if-shell", "-F", "-t", pane, &fg[0], &fg[1]]));
@@ -1087,7 +1098,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
             c.extend(w(&["set-option", "-gq", "@cockpit_poll_err", CFG_BAD]));
         }
     }
-    let hid = scrub && *config == Config::None;
+    let hid = own.scrub && *config == Config::None;
     let (test, write) = if hid {
         (crate::poll::EMPTY.to_string(), crate::poll::err_write(SCRUB_MSG))
     } else {
@@ -1100,6 +1111,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
     let unseen = match (hid, config) {
         (true, _) => SCRUB_MARK,
         (false, Config::Bad) => CFG_BAD_MARK,
+        _ if own.login => LOGIN_MARK,
         _ => "",
     };
     c.extend(if unseen.is_empty() {
@@ -1150,7 +1162,7 @@ fn owns(r: &Req) -> bool {
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) -> Vec<String> {
     let mark = mark.map(|at| Mark { at, held: None });
     if let Req::Ended(e, _, me) = &r {
-        return own_part_with(pane, &own.config, own.scrub, &unview(pane), &unfg(pane))
+        return own_part_with(pane, own, &unview(pane), &unfg(pane))
             .into_iter()
             .chain(end_part(pane, e, me.as_deref()))
             .chain(call_with(pane, &r, Some(now), "", None))
@@ -1169,7 +1181,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         return c;
     }
     if let Req::Own = r {
-        let mut c = own_part(pane, &own.config, own.scrub, now);
+        let mut c = own_part(pane, own, now);
         c.pop();
         return c;
     }
@@ -1180,7 +1192,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         _ => Vec::new(),
     };
     ask.into_iter()
-        .chain(own_part(pane, &own.config, own.scrub, now))
+        .chain(own_part(pane, own, now))
         .chain(call_with(pane, &r, Some(now), &fg, mark))
         .collect()
 }

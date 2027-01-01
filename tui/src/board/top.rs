@@ -213,6 +213,24 @@ fn short(path: &str) -> String {
     crate::pick::clean(&path)
 }
 
+/// Where agent `p` works, in `w` columns: its project, and `  wk/` with the folder's name in a worktree, which stays whole
+/// as long as it fits. Outside a repo, the folder's path.
+fn folder(p: &Pane, w: usize, g: &crate::theme::Glyphs) -> Option<(String, String)> {
+    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
+    if dir.is_empty() {
+        return None;
+    }
+    let project = fleet::repo(&p.loc);
+    if project.is_empty() {
+        return Some((g.trunc_left(&short(dir), w), String::new()));
+    }
+    let tree = match fleet::worktree(&p.loc) {
+        "" => String::new(),
+        tree => g.trunc(&format!("  wk/{tree}"), w),
+    };
+    Some((g.trunc(project, w - tree.width()), tree))
+}
+
 /// `left` with `right` at the end of `w` columns.
 fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Line<'static> {
     let width = |s: &[Span]| s.iter().map(Span::width).sum::<usize>();
@@ -247,10 +265,7 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &
     let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
     let room = w.saturating_sub(NAMES);
     let mut out = vec![];
-    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
-    if !dir.is_empty() {
-        let tree = if fleet::worktree(&p.loc).is_empty() { "" } else { "  worktree" };
-        let dir = th.g.trunc_left(&short(dir), room.saturating_sub(tree.len()));
+    if let Some((dir, tree)) = folder(p, room, &th.g) {
         out.push(Line::from(vec![
             name("Folder"),
             Span::styled(dir, Style::new().fg(th.value)),
@@ -382,7 +397,8 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
     f.render_widget(first(p, now, usize::from(at.width), None, th), row(who, 1));
 }
 
-/// The first line: the sign, the name, whether it waits for you, and at the right `word` or the branch, which is cut first.
+/// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch,
+/// which is cut first.
 pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let (sign, sign_c) = row_sign(th, p, now);
@@ -391,12 +407,19 @@ pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme
     } else {
         String::new()
     };
-    let name = g.trunc(&p.full_label().name(g), w.saturating_sub(sign.width() + 1 + waits.width()));
-    let left = w.saturating_sub(sign.width() + 1 + name.width() + waits.width() + 2);
+    let account = super::account(p).filter(|_| word.is_none()).unwrap_or_default();
+    let account = g.trunc(&account, crate::fleet::accounts_pick::NAME_MAX);
+    let used = sign.width() + 1 + waits.width() + account.width() + if account.is_empty() { 0 } else { 2 };
+    let name = g.trunc(&p.full_label().name(g), w.saturating_sub(used));
+    let left = w.saturating_sub(used + name.width() + 2);
     let branch = if left < super::BRANCH_MIN {
         String::new()
     } else {
         g.trunc_middle(word.unwrap_or(fleet::branch(&p.loc)), left)
+    };
+    let branch = match (account.as_str(), branch.as_str()) {
+        ("", _) | (_, "") => account + &branch,
+        _ => format!("{account}  {branch}"),
     };
     let name_c = if dimmed(p) { th.meta } else { th.value };
     ends(
@@ -460,6 +483,10 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             .map(|r| Line::from(Span::styled(r, style)))
             .collect::<Vec<_>>()
     };
+    if let Some(name) = super::account(p) {
+        let rows = text(&format!("{name}  {}", p.account_more), value);
+        part(&mut out, head("Account", meta), rows);
+    }
     if !p.desc.is_empty() {
         part(&mut out, head("Task", meta), text(&p.desc, value));
     }

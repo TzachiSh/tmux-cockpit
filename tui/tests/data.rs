@@ -432,6 +432,72 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
     t
 }
 
+/// Each agent's row of the list names the account that pays for it (#3408): its folder's, or the one that it is billed to.
+/// One with a key of its own in main's folder, and one in a folder that is no account, never have a name that is wrong.
+#[test]
+fn the_list_names_each_agents_account() {
+    use cockpit_tui::board::{self, Nav, View};
+    let r = Rig::new("accounts");
+    let home = r.dir.display().to_string();
+    for d in [".claude", ".claude-2", "other"] {
+        std::fs::create_dir_all(r.dir.join(d).join("projects")).unwrap();
+        std::fs::write(r.dir.join(d).join("settings.json"), "{}").unwrap();
+    }
+    let second = format!("{home}/.claude-2");
+    let other = format!("{home}/other");
+    let (dir, mark, bill) = (Field::Cfg.i(), Field::CfgUnseen.i(), Field::Bill.i());
+    let agents = [
+        ("first", dir, "", "main"),
+        ("second", dir, second.as_str(), "account 2"),
+        ("moved", bill, "2", "account 2"),
+        ("ownkey", mark, "key", "account ?"),
+        ("elsewhere", dir, other.as_str(), "account ?"),
+    ];
+    let rows = agents.iter().zip(1..).map(|((name, field, value, _), n)| {
+        let row = hooked(&format!("%{n}"), "running", &format!("3b0c5a52-0000-4000-8000-00000000000{n}"));
+        set_fields(&row, &[(Field::Name.i(), *name), (*field, *value)])
+    });
+    r.rows(&rows.collect::<Vec<_>>());
+    let ps = board::arrange(&[], list_panes().unwrap(), &mut None);
+    let th = cockpit_tui::theme::Theme::fixed();
+    for w in [97, 44] {
+        let mut nav = Nav::new("%1".into());
+        nav.settle(&ps, ratatui::layout::Rect::new(0, 0, w, 30));
+        let v = View {
+            panes: &ps,
+            pvs: &[],
+            th: &th,
+            sel: 0,
+            top: 0,
+            clock: 0,
+            note: None,
+            help: None,
+            go: None,
+            stale: None,
+            lost: false,
+            never: false,
+            cause: None,
+            list: Some(&nav),
+            confirm: None,
+            poll_err: "",
+        };
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
+        t.draw(|f| {
+            board::render(f, f.area(), &v);
+        })
+        .unwrap();
+        let screen = t.backend().to_string();
+        for (name, _, _, account) in agents {
+            // the last line with the name is the list's, the top part stands over it
+            let row = screen
+                .lines()
+                .rfind(|l| l.contains(name))
+                .unwrap_or_else(|| panic!("no {name}:\n{screen}"));
+            assert!(row.split("  ").any(|cell| cell.trim() == account), "{name}, {account}:\n{screen}");
+        }
+    }
+}
+
 /// [`drawn`]'s bottom border row.
 fn foot_of(r: &Rig, row: String, w: u16) -> String {
     let t = drawn(r, row, w);

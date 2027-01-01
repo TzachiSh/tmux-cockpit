@@ -29,18 +29,22 @@ pub struct Env {
 /// (docs/reference/states.md, Hooks).
 pub fn read() -> Result<Env, String> {
     let var = std::env::var_os;
+    let claude_pid = crate::data::agents::claude_pid();
     Ok(Env {
         state_home: std::env::var("XDG_STATE_HOME").ok(),
         home: std::env::var("HOME").ok(),
         tmux: std::env::var("TMUX").ok(),
         pane: pane(var("TMUX_PANE").as_deref())?,
         config: crate::data::config_dir_for(var("CLAUDE_CONFIG_DIR").as_deref(), var("HOME").as_deref()),
-        own: crate::panestate::Own::from_env(
-            var("CLAUDE_CONFIG_DIR").as_deref(),
-            var("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
-        ),
+        own: crate::panestate::Own {
+            login: crate::data::accounts::own_login(claude_pid.as_deref()),
+            ..crate::panestate::Own::from_env(
+                var("CLAUDE_CONFIG_DIR").as_deref(),
+                var("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
+            )
+        },
         tmux_review: var("COCKPIT_TMUX_REVIEW").filter(|v| !v.is_empty()).map(PathBuf::from),
-        claude_pid: crate::data::agents::claude_pid(),
+        claude_pid,
         msg: std::env::var("COCKPIT_MSG").ok().filter(|v| !v.is_empty()),
     })
 }
@@ -121,7 +125,7 @@ impl Env {
         self.config.as_deref()
     }
 
-    /// What the pane's own part reads (#2112): the raw config dir and the env scrub, which the
+    /// What the pane's own part reads (#2112): the raw config dir, the env scrub and a login of the claude's own, which the
     /// state call for the hook's own pane writes from ([`crate::panestate::own_call`]).
     pub fn own(&self) -> &crate::panestate::Own {
         &self.own

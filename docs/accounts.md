@@ -32,18 +32,25 @@ folders in your home, with nothing to set (#1814):
   run with no tmux, so a folder only the pool lets in has no hooks row there.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
-With two accounts or more, the board names the account on each agent's tile, before its
-allowance, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart. The toolbar shows a
-name only where it is sure: none where the tile has a `?`, none until the hooks recorded this very claude, and neither a name nor a limit
+With two accounts or more, the board names the account on each agent's row and tile, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart. The toolbar shows a
+name only where it is sure: none where the board says `account ?`, none until the hooks recorded this very claude, and neither a name nor a limit
 when tmux cut its read of the pane.
 
 - The name is that of the folder the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
   runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all, so
-  the tile shows `?` and never guesses the default
+  the board says `account ?` and never guesses the default
   ([Agent view and background jobs](reference/states.md#agent-view-and-background-jobs)). So it
   does for a dir with a control character in it, a byte 0x00-0x1F or 0x7F in any locale, which the
   hooks cannot record. A dir holding a C1 character or U+2028/U+2029 is recorded since #2404, in a
   UTF-8 locale too.
+- A claude started with a key or token of its own pays with that, and not with its folder's login, so the board says
+  `account ?` (#3408). The hooks look for the login variables below (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and
+  the like) in their own environment and in the one their claude was started with. They keep only that one is set, as
+  `@cockpit_cfg_unseen key`, never which one or its value. Claude Code never hands `CLAUDE_CODE_OAUTH_TOKEN` to a hook, so
+  one that only a settings file sets is not seen. Nor is a key from `apiKeyHelper`, and with the env scrub on, one from a
+  settings file. Where a claude has such a variable and uses its login all the same, as after a no to the key, it still
+  says `account ?`.
+- A pane in a folder that is no account, and a claude whose hooks have said nothing yet, say `account ?` too.
 - The board reads a transcript under the `projects` dir of any account, after its
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the

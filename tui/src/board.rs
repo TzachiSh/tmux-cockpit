@@ -1037,8 +1037,9 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let fullest = acct_parts(p, g, Limits::Fullest).filter(|_| low).map(|mut ps| {
         let over = cells(&ps).saturating_sub(w);
         if let Some(name) = p.account.as_ref().filter(|_| over > 0) {
+            let name = crate::data::accounts::shown(name);
             match name.width().checked_sub(over).filter(|&n| n >= 3) {
-                Some(n) => ps[0].0 = g.trunc(name, n),
+                Some(n) => ps[0].0 = g.trunc(&name, n),
                 None => drop(ps.remove(0)),
             }
         }
@@ -1054,7 +1055,7 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let spent = spent_shown(p).then(|| vec![(spent_tile(g), Tone::Low)]);
     let named = spent
         .clone()
-        .map(|s| p.account.iter().map(|n| (n.clone(), Tone::Calm)).chain(s).collect::<Vec<_>>());
+        .map(|s| account(p).into_iter().map(|n| (n, Tone::Calm)).chain(s).collect::<Vec<_>>());
     let parts = accts.into_iter().chain([named, fullest, spent, ctx]).flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
@@ -1079,7 +1080,7 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
 /// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with its tone,
 /// the notice's the one of a low limit; `None` with neither.
 fn acct_parts(p: &Pane, g: &Glyphs, say: Limits) -> Option<Vec<(String, Tone)>> {
-    let name = p.account.iter().map(|n| (n.clone(), Tone::Calm));
+    let name = account(p).into_iter().map(|n| (n, Tone::Calm));
     let spent = spent_shown(p).then(|| (spent_tile(g), Tone::Low));
     let parts: Vec<(String, Tone)> = name.chain(spent).chain(p.allow.iter().flat_map(|a| allow_parts(a, say))).collect();
     (!parts.is_empty()).then_some(parts)
@@ -1388,6 +1389,12 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
     }
     all.push((here_mark(th), "where you are, the pane you opened the board from"));
+    if list {
+        all.push((
+            Span::styled("wk/", Style::new().fg(th.meta)),
+            "a worktree, a second folder of the project",
+        ));
+    }
     all.push((
         age(300, th),
         "for how long: the turn, or the oldest of what runs after it. The details have the time of each command",
@@ -2633,6 +2640,11 @@ fn place_of(p: &Pane) -> (String, String) {
     }
 }
 
+/// The account that pays for the agent, as every screen names it ([`accounts::shown`](crate::data::accounts::shown)).
+fn account(p: &Pane) -> Option<String> {
+    p.account.as_deref().map(crate::data::accounts::shown)
+}
+
 /// The agent as its row names it (#3281): its name, and where others have the same name the first words of its project that
 /// no other of them starts with, such as `tmux` for tmux-tools beside blueprint.
 fn row_label(p: &Pane, ps: &[Pane], g: &Glyphs) -> String {
@@ -2719,18 +2731,29 @@ struct Look<'a> {
     /// the row's columns before the sign and those behind it
     lead: usize,
     w: usize,
+    /// the columns of the accounts, none where no agent has one to tell
+    accounts: usize,
     /// the epoch seconds of the read
     now: u64,
     th: &'a Theme,
 }
 
-/// The agent's line: `! Builder14   Draws the new board   The board shows a long question   Run   4m`. Every column stands
+/// The columns that the accounts of `ps` take in the list, two behind the longest counted. Of a long name they keep what
+/// the accounts window does.
+fn accounts_w(ps: &[Pane]) -> usize {
+    let most = ps.iter().filter_map(account).map(|a| a.width()).max();
+    most.map_or(0, |w| w.min(crate::fleet::accounts_pick::NAME_MAX) + 2)
+}
+
+/// The agent's line: `! Builder14   main   Draws the new board   The board shows a long question   Run   4m`. Every column stands
 /// at the same place in each row, whatever is in it.
 fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
     let (sign, sign_c) = row_sign(th, p, look.now);
     let wide = w >= ACTION_FROM;
-    let name_w = if wide { NAME_W } else { (w * 2 / 5).min(NAME_W) };
+    // a narrow list with accounts takes their room from the name too, so that the task keeps some
+    let share = if look.accounts > 0 { w / 3 } else { w * 2 / 5 };
+    let name_w = if wide { NAME_W } else { share.min(NAME_W) };
     let commits = commits_in_rows(w.try_into().unwrap_or(u16::MAX));
     let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(2)), w), Style::new().fg(color));
     // #301: an ended agent is dim besides its colour (D17)
@@ -2747,6 +2770,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));
     spans.extend(here);
     spans.push(Span::raw(" ".repeat(rest)));
+    spans.push(col(&account(p).unwrap_or_default(), look.accounts, th.meta));
     let text_c = if rests { th.meta } else { th.value };
     let (action, action_c) = match () {
         _ if !wide => ("", th.meta),
@@ -2757,7 +2781,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let time = time_of(p, look.now);
     // a row that names no action has the room up to its time for the text
     let (action_w, time_w) = if action.is_empty() { (0, time.width()) } else { (ACTION_W, TIME_W) };
-    let left = w.saturating_sub(SIGN_W + name_w + action_w + time_w);
+    let left = w.saturating_sub(SIGN_W + name_w + look.accounts + action_w + time_w);
     // how long nothing came from the agent takes its cells off the end of this one row, so no column keeps room for it
     let quiet = p.quiet_at.filter(|_| p.state == State::Running && !p.ended);
     let quiet = quiet
@@ -2935,6 +2959,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             ps: v.panes,
             lead,
             w: w - lead,
+            accounts: accounts_w(v.panes),
             now: nav.clock,
             th,
         };
@@ -3521,7 +3546,7 @@ pub static EXTRAS: &[Extra] = &[
         // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
         // pane that has moved off the account since, as after a switch tmux answered late (#2695),
         // or runs another claude, which the question was not about (#2986). No account, no value.
-        expect: Some(|p| match &p.account {
+        expect: Some(|p| match p.account.as_ref().filter(|a| *a != crate::data::accounts::UNSEEN) {
             Some(a) => Ok(format!("{a}:{}", crate::data::claude_id(p))),
             None => Err(told(
                 p,
