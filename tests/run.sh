@@ -5271,7 +5271,7 @@ echo "== accounts token keeps a piped setup-token and prints none of it (#1817) 
 # or folder made with the caller's umask would show as 644 or 755. Every want is the whole of
 # stdout and stderr, so no byte of an input shows on either.
 tkcd=$(cd -P "$(mktmpd)" && pwd)
-mkdir -p "$tkcd/h/.claude" "$tkcd/h/.claude-2"
+mkdir -p "$tkcd/h/.claude" "$tkcd/h/.claude-2/projects"
 TKCTOK=sk-ant-oat01-zzFAKErow0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP_-0123
 # <config folder> <account> <input>: the input piped to accounts token, its stdout and stderr, then
 # |rc=<its exit>
