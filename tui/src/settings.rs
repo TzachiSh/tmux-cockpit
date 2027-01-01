@@ -546,17 +546,16 @@ fn safe(v: &str) -> String {
 /// raw text, as a key after a line break starts a word there.
 fn no_secret(v: &str) -> String {
     let text = crate::panel::redact::redact_clean(v).0;
-    let mut parts = text.split("://");
-    let mut out = parts.next().unwrap_or_default().to_string();
-    for p in parts {
-        let word = p.find(char::is_whitespace).unwrap_or(p.len());
-        // after a `:` a `/` may be in a password, else it ends the host
-        let host = p[..word].find('/').filter(|&at| !p[..at].contains(':')).unwrap_or(word);
-        let p = p[..host].rfind('@').map_or(p.to_string(), |at| format!("[hidden]{}", &p[at..]));
-        out.push_str("://");
-        out.push_str(&p);
+    let (mut out, mut from) = (String::new(), 0);
+    while let Some(at) = text[from..].find("://").map(|n| from + n) {
+        out.push_str(&text[from..at + 3]);
+        from = at + 3;
+        if let Some(user) = crate::panel::redact::user_part(&text, at) {
+            out.push_str(crate::panel::redact::HIDDEN);
+            from = user.end;
+        }
     }
-    out
+    out + &text[from..]
 }
 
 /// The names tmux is asked for, for [`shown`].
