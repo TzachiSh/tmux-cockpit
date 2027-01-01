@@ -40,6 +40,100 @@ fn each_token_shape_is_hidden() {
     for (input, want) in cases {
         assert_eq!(redact(input), (want.to_string(), 1), "{input}");
     }
+    // a password that only its place tells: the name and the host stay
+    for (text, want) in [
+        ("curl -u dana:pw-x1 https://x.dev", "curl -u dana:[hidden] https://x.dev"),
+        ("curl -sSu dana:pw-x1 x.dev", "curl -sSu dana:[hidden] x.dev"),
+        ("curl -s \\\n  -udana:pw-x1 x.dev", "curl -s \\\n  -udana:[hidden] x.dev"),
+        ("curl -U dana:12 x.dev", "curl -U dana:[hidden] x.dev"),
+        ("--user dana:pw-x1 x", "--user dana:[hidden] x"),
+        ("--user=dana:pw-x1 x", "--user=dana:[hidden] x"),
+        ("--proxy-user 'dana:pw x1' x", "--proxy-user 'dana:[hidden]' x"),
+        ("curl -u dana:\"pw x1\" x", "curl -u dana:\"[hidden]\" x"),
+        ("docker run img/curl:8.5 -u 10:20 x", "docker run img/curl:8.5 -u 10:[hidden] x"),
+        (
+            "curl https://x.dev/docker -u dana:dana",
+            "curl https://x.dev/docker -u dana:[hidden]",
+        ),
+        ("docker run img tool --user dana:pw-x1", "docker run img tool --user dana:[hidden]"),
+        ("http -a dana:pw-x1 x.dev", "http -a dana:[hidden] x.dev"),
+        ("https://dana:pw-x1@x.dev:80/a", "https://dana:[hidden]@x.dev:80/a"),
+        ("git+https://dana:p%40w@x.dev/a", "git+https://dana:[hidden]@x.dev/a"),
+        ("https://dana:p/w@x.dev/a", "https://dana:[hidden]@x.dev/a"),
+        ("redis://:pw@x:6379/0", "redis://:[hidden]@x:6379/0"),
+        ("\"postgres://dana:p@w:1@x/db\"", "\"postgres://dana:[hidden]@x/db\""),
+        ("mongodb://dana:pw-x1@a:1,b:2/db?w=1", "mongodb://dana:[hidden]@a:1,b:2/db?w=1"),
+        ("mysql -udana -ppw-x1 shop", "mysql -udana -p[hidden] shop"),
+        ("mysql -e 'use a; show b' -ppw-x1", "mysql -e 'use a; show b' -p[hidden]"),
+        (
+            "docker login -u dana -p \\\n  pw-x1 x.dev",
+            "docker login -u dana -p \\\n  [hidden] x.dev",
+        ),
+        ("sshpass -p pw ssh -p 2222 dana@x", "sshpass -p [hidden] ssh -p 2222 dana@x"),
+        ("docker login -u dana -p pw-x1 x.dev", "docker login -u dana -p [hidden] x.dev"),
+        ("redis-cli -h x -a pw-x1 ping", "redis-cli -h x -a [hidden] ping"),
+        ("PGPASSWORD=pw-x1 psql -p 5432", "PGPASSWORD=[hidden] psql -p 5432"),
+        ("-H 'Authorization: Basic ZGFuYTpwdw=='", "-H 'Authorization: Basic [hidden]'"),
+    ] {
+        assert_eq!(redact(text), (want.to_string(), 1), "{text}");
+    }
+    let long = format!("https://dana:{}@x.dev", "pw-x1".repeat(900));
+    assert!(!hid(&long).contains("pw"));
+    for text in [
+        "git clone git@github.com:owner/repo",
+        "ssh dana@x.dev -p 2222",
+        "curl http://x.dev:8080/a@b -u dana",
+        "curl -u dana: https://x.dev/@scope/a:b@c",
+        "docker run -u 1000:1000 -p 80:80 x",
+        "docker run --name mysql -p3306:3306 --user app:app mysql:8",
+        "-u 1000:1000",
+        "ssh login -p 2222",
+        "gh auth login -p https",
+        "date -u +%H:%M:%S",
+        "now=$(date -u +%H:%M)",
+        "rsync -u x.dev:/srv/a .",
+        "git push -u origin HEAD:main",
+        "mysql -u dana -p shop",
+        "systemctl --user status",
+        "Basic usage: see https://x.dev",
+    ] {
+        assert_eq!(redact(text), (text.to_string(), 0));
+    }
+    // in a command that a program broke into rows: between its words, a word alone when it has more than a row, or at
+    // the last column. No character of a password stands elsewhere in these
+    for command in [
+        "docker exec -i db mysql -h db.x.dev -u dana -pZ!7Z!7Z!7 shop",
+        "docker login -u dana -p Z!7Z!7Z!7 x.dev",
+        "curl -s -o out.html -u dana:Z!7Z!7Z!7 https://x.dev/a",
+        "git clone https://dana:Z!7Z!7Z!7Z!7Z!7Z!7Z!7Z!7Z!7Z!7Z!7Z!7Z!7@git.x.dev/books/shop.git",
+    ] {
+        for (wide, (left, right)) in (8..=97).flat_map(|w| [("", ""), ("      ", ""), ("│ ", " │")].map(|f| (w, f))) {
+            let mut rows = vec![String::new()];
+            for w in command.split(' ') {
+                let row = rows.last_mut().unwrap();
+                if !row.is_empty() && row.len() + 1 + w.len() <= wide {
+                    *row += &format!(" {w}");
+                    continue;
+                }
+                let parts = w.as_bytes().chunks(wide).map(|c| String::from_utf8(c.into()).unwrap());
+                rows.extend(parts);
+            }
+            let draw = |rows: &[String]| rows.iter().map(|r| format!("{left}{r:<wide$}{right}\n")).collect::<String>();
+            let (out, _) = redact_rows(&draw(&rows[1..]));
+            assert!(
+                !out.contains(['Z', '!', '7']) && (wide < 20 || out.contains("dana")),
+                "{wide}:\n{out}"
+            );
+            // cut at the last column, in the middle of a word too
+            let rows: Vec<String> = command
+                .as_bytes()
+                .chunks(wide)
+                .map(|c| String::from_utf8(c.into()).unwrap())
+                .collect();
+            let (out, _) = redact_rows(&draw(&rows));
+            assert!(wide < 20 || !out.contains(['Z', '!', '7']), "cut at {wide}:\n{out}");
+        }
+    }
     // a flag before a text hides more of it and never less (#3119)
     let pairs = [
         ("Bearer abcdefgh", "Bearer [hidden]"),
