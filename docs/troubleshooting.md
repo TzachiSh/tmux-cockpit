@@ -216,7 +216,7 @@ are, since the next event puts each one right:
   its put-back (`err` in `tui/src/poll.rs`), which a cut skips until the tick after.
 - In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar click
   (`MouseUp1Status`): a cut takes the wrong branch of one press. A cut in
-  the fullscreen key's walk over the session's windows (its two `#{W:...}` run-shells) leaves
+  the fullscreen key's walk over the session's windows (its two `#{W:...}` texts) leaves
   some of their borders as they were for that press.
 - The sweep hooks' `@cockpit_sweep_seq` bump in `cockpit.tmux`, the sweep sequence: a cut in
   the bump's value writes an empty value or 0, or leaves the number as it was. That event's sweep
@@ -287,7 +287,7 @@ bump's delayed `run-shell`, or in its `if -F` a second later loses that save, as
 sweep's `run-shell` loses its sweep. The `NO_COLOR` block in `cockpit.tmux` sets each theme slot
 twice with `-q`, as the load hint's one-shot sets its mark: a cut name drops one copy and the
 other lands, where a plain set left that slot and every later one in colour until the next load
-(#2774). The full screen key's two `#{W:...}` run-shells set each window's `pane-border-status`
+(#2774). The full screen key's two `#{W:...}` texts set each window's `pane-border-status`
 twice with `-q` too: a plain set on a cut name dropped the later windows' sets, whose borders
 stayed until two more presses. The hook's own part (`own_part_with` in `tui/src/panestate.rs`)
 carries `-q` on the relay's agent view mark, on the `@cockpit_fg` unset of a SessionEnd and of a
@@ -345,7 +345,8 @@ buffer, as after cuts on both unsets, cannot be told either (#2774). These stay 
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
   `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves
   the load hint's one-shot armed, which shows a hint with no save to offer once more at the next
-  session change.
+  session change. No press runs the command of an older one: each text of `@cockpit_act` first
+  unsets that option.
 - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the

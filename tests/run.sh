@@ -3692,18 +3692,22 @@ ju_turns() {                  # <session>: where four presses go, from its first
     done
     printf '%s' "$got"
 }
-JW=" ${JP[0]} ${JP[1]} ${JP[2]} ${JP[0]}"
 JN=$(ju_turns one)
 ji new-session -d -t =one -s view
+# an agent that waits after the view: the list has the group's panes on both sides of two's
+ji new-session -d -s four 'exec sleep 3600'
+JP+=("$(ji new-window -d -P -F '#{pane_id}' -t =four: 'exec -a claude sleep 3600')")
+ji set -p -t "${JP[3]}" @panestate needs-input
+JW=" ${JP[*]}"
 is "prefix u: with no group, from a group's first session and from its second, each waiting pane in turn" \
-   "$JW|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
-until_cap "$JI" "${JP[0]}" '*xxxxxx*'
+   " ${JP[0]} ${JP[1]} ${JP[2]} ${JP[0]}|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+until_cap "$JI" "${JP[3]}" '*xx*'
 is "prefix u: a letter typed right after it goes to the agent it opens, not to the pane that is left (#3457)" \
-   "|xxxxxx|xxx|xxx" "$(ju_x "=one:0")|$(ju_x "${JP[0]}")|$(ju_x "${JP[1]}")|$(ju_x "${JP[2]}")"
+   "|xxxx|xxx|xxx|xx" "$(ju_x "=one:0")|$(ju_x "${JP[0]}")|$(ju_x "${JP[1]}")|$(ju_x "${JP[2]}")|$(ju_x "${JP[3]}")"
 # #3287: the keys in one burst, with two letters after them, and then a session number that is not there
 JC=$(ji new-window -d -P -F '#{pane_id}' -t =two:5 'exec cat')
 ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t =one
-ji new-session -d -s four 'exec sleep 3600'; ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
+ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
 "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2 5 a b C-b 0 9 5 c
 until_cap "$JI" "$JC" '*abc*'
 # a 1 after the wait has ended, with the terminal's focus lost in between

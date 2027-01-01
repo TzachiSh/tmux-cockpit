@@ -675,7 +675,8 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # A key that leads to another pane, or into a menu, starts no program and waits for nothing: tmux 3.9 hands the keys
 # typed during a run-shell to the pane that is being left, where 3.8 held them (#3447, #3457). A format writes the
 # command into @cockpit_act, and set-hook -R runs it in the same turn of the server. So a name in such a text goes
-# through #{qa:}, and the rest of it is ids that tmux gives.
+# through #{qa:}, and the rest of it is ids that tmux gives. Each text first unsets the option: when tmux's time limit
+# cuts a later write of it, no older command is there to run.
 #
 # The panes that wait for you, as the bar shows them: a blocked agent, then a review not sent, then one not read. Each in
 # the order of the sessions' numbers, windows and panes, and a pane in two sessions is there twice.
@@ -686,23 +687,33 @@ waits() {                     # <the test of a pane>
     done
 }
 # tmux stops a format after 0.1 s and leaves the rest out, the pid at the end too. Then the key moves nothing.
-# The list goes twice, so the one after the last is the first. @cockpit_next is the one after the last place the key's
-# pane has, or the first.
+# @cockpit_jump_once moves the list's first pane to @cockpit_jump_list, takes its other places out of @cockpit_jump_rest,
+# and goes on until none is left. With a pane there twice, the key could skip the ones between its two places (#3046).
+# The list then goes twice, so the one after the last is the first. @cockpit_jump_next is the one after the key's pane,
+# or the first.
 if [ -n "$jk" ]; then
     # the test that costs little goes first: tmux runs the next one only for the few panes that pass
     asks='#{?#{==:#{@panestate},needs-input},#{?#{E:@cockpit_own},,#{E:@cockpit_waiting}},}'
     review=",#{?$asks,,#{E:@cockpit_is_agent}},}"
     tmux set-option -g @cockpit_waits "$(waits "$asks"
         for w in sent pending; do waits "#{?#{==:#{@cockpit_review},$w}$review"; done)"
-    tmux set-option -g @cockpit_next '#{s| .*||:#{s|^(.* )?#{E:@cockpit_at} (%[0-9]+) .*|\2 |:@cockpit_act}}'
+    tmux set-option -g @cockpit_jump_once "if-shell -F '#{@cockpit_jump_rest}' {
+        set-option -gF @cockpit_jump_first '#{s| .*| |:@cockpit_jump_rest}'
+        set-option -gF @cockpit_jump_rest '#{s|#{@cockpit_jump_first}||:@cockpit_jump_rest}'
+        set-option -gaF @cockpit_jump_list '#{@cockpit_jump_first}'
+        set-hook -R @cockpit_jump_once
+    }"
+    tmux set-option -g @cockpit_jump_next '#{s| .*||:#{s|^(.* )?#{E:@cockpit_at} (%[0-9]+) .*|\2 |:@cockpit_jump_list}}'
     skey jump "$jk" <<EOF || jk=""
 bind-key -N $(shq "$(cockpit_key_note jump)") -- $(shq "$jk") {
-    set-option -gF @cockpit_act '#{E:@cockpit_waits}end#{pid}'
-    if-shell -F '#{m:*end#{pid},#{@cockpit_act}}' {
-        set-option -gF @cockpit_act '#{s|end.*||:@cockpit_act}'
-        set-option -gF @cockpit_act '#{@cockpit_act}#{@cockpit_act}'
-        if-shell -F '#{@cockpit_act}' {
-            set-option -gF @cockpit_act 'switch-client -t #{E:@cockpit_next}'
+    set-option -gF @cockpit_jump_rest '#{E:@cockpit_waits}end#{pid}'
+    if-shell -F '#{m:*end#{pid},#{@cockpit_jump_rest}}' {
+        set-option -gF @cockpit_jump_rest '#{s|end.*||:@cockpit_jump_rest}'
+        set-option -g @cockpit_jump_list ''
+        set-hook -R @cockpit_jump_once
+        set-option -gF @cockpit_jump_list '#{@cockpit_jump_list}#{@cockpit_jump_list}'
+        if-shell -F '#{@cockpit_jump_list}' {
+            set-option -gF @cockpit_act 'set-option -gu @cockpit_act ; switch-client -t #{E:@cockpit_jump_next}'
             set-hook -R @cockpit_act
         } {
             display-message 'cockpit: no agent is waiting for you'
@@ -713,7 +724,7 @@ bind-key -N $(shq "$(cockpit_key_note jump)") -- $(shq "$jk") {
 }
 EOF
 fi
-[ -n "$jk" ] || { tmux set-option -gu @cockpit_waits; tmux set-option -gu @cockpit_next; }   # off or refused
+[ -n "$jk" ] || for o in waits jump_once jump_next; do tmux set-option -gu "@cockpit_$o"; done   # off or refused
 
 # The info screen is cockpit-tui's own (#252); esc or q closes it, so no `read`.
 # scripts/cockpit-info passes @cockpit_icons on, read at open, so setting the option needs no
@@ -794,7 +805,7 @@ no_num='display-message "cockpit: no session has that number"'
 {
     for d in 1 2 3 4 5 6 7 8 9; do cat <<EOF
 bind-key -T cockpit-go $d if-shell -F '#{S:#{?#{==:#{@cockpit_num},$d},1,}}' {
-    set-option -gF @cockpit_act 'switch-client -t #{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'
+    set-option -gF @cockpit_act 'set-option -gu @cockpit_act ; switch-client -t #{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'
     set-hook -R @cockpit_act
     switch-client -T cockpit-go-window
     $(go_wait 2)
@@ -832,7 +843,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
     if [ "$(tmux show-option -gqv "$3")" = on ]; then
         skey "$1" "$2" <<EOF
 bind-key -N $(shq "$(cockpit_key_note "$1")") -- $(shq "$2") {
-    set-option -gF @cockpit_act $(shq "new-window -n board -e COCKPIT_BOARD_FROM=#{E;qa:@cockpit_at} -- $(fesc "$Q_BOARD") -c #{qa:client_name}")
+    set-option -gF @cockpit_act $(shq "set-option -gu @cockpit_act ; new-window -n board -e COCKPIT_BOARD_FROM=#{E;qa:@cockpit_at} -- $(fesc "$Q_BOARD") -c #{qa:client_name}")
     set-hook -R @cockpit_act
 }
 EOF
@@ -986,7 +997,7 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gF @cockpit_move_client "#{client_name}"
     set -gu @cockpit_move_cwd
-    set -gF @cockpit_act "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} ####{q:@cockpit_move_client}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    set -gF @cockpit_act "set -gu @cockpit_act ; display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} ####{q:@cockpit_move_client}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
     set-hook -R @cockpit_act
     set -gu @cockpit_move_tap
 }
@@ -1009,12 +1020,12 @@ if [ -n "$fsk" ]; then
         printf 'bind-key -N %s -- %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
     if -F "#{@cockpit_fs}" {
-        set -gF @cockpit_act "#{W:set -quw -t #{window_id} pane-border-status ; set -quw -t #{window_id} pane-border-status ;}"
+        set -gF @cockpit_act "set -gu @cockpit_act ; #{W:set -quw -t #{window_id} pane-border-status ; set -quw -t #{window_id} pane-border-status ;}"
         set-hook -R @cockpit_act
         set -u @cockpit_fs
         set -u status
     } {
-        set -gF @cockpit_act "#{W:set -qw -t #{window_id} pane-border-status off ; set -qw -t #{window_id} pane-border-status off ;}"
+        set -gF @cockpit_act "set -gu @cockpit_act ; #{W:set -qw -t #{window_id} pane-border-status off ; set -qw -t #{window_id} pane-border-status off ;}"
         set-hook -R @cockpit_act
         set @cockpit_fs 1
         set status off
