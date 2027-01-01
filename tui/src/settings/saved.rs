@@ -22,7 +22,7 @@ struct Saved {
 }
 
 /// The option that says what the last load set.
-pub(super) const MARK: &str = "@cockpit_saved";
+pub(crate) const MARK: &str = "@cockpit_saved";
 pub(super) const FILE_MAX: u64 = 64 * 1024;
 /// The bytes after which a tmux call takes no more values: it refuses one of about 16 KB.
 const CALL_MAX: usize = 4000;
@@ -141,7 +141,7 @@ fn plan(saved: &Values, live: &Values, was: &Marks) -> (Vec<(String, Option<Stri
 }
 
 /// The file's place, its folder held against another cockpit command for as long as `held` lives.
-struct Place {
+pub(crate) struct Place {
     path: PathBuf,
     /// The path as a line shows it.
     name: String,
@@ -365,6 +365,38 @@ fn open(make: bool) -> Result<(Place, Values), String> {
     }
     let saved = read(&at).map_err(|why| format!("nothing changed: no value in {} counts: {why}", at.name))?;
     Ok((at, saved))
+}
+
+const POOL: &str = "@cockpit_pool";
+
+/// The settings file, held against a change, once its values are known to count. None when nothing is saved.
+pub(crate) fn held() -> Result<(Place, Option<PathBuf>), String> {
+    let (at, _) = open(false)?;
+    let file = at.path.is_file().then(|| at.path.clone());
+    Ok((at, file))
+}
+
+/// The settings file's `text` with the account `to` in place of `from` in its pool, and no other byte changed.
+pub(crate) fn moved_pool(text: &str, from: &str, to: &str) -> Option<String> {
+    let mut want: Saved = serde_json::from_str(text).ok()?;
+    let pool = want.set.get_mut(POOL)?;
+    *pool = crate::data::accounts::rename::moved_name(pool, from, to)?;
+    let value = text.find(&format!("\"{POOL}\""))? + POOL.len() + 2;
+    let open = value + text[value..].find('"')? + 1;
+    let close = open + text[open..].find('"')?;
+    let names = crate::data::accounts::rename::moved_name(&text[open..close], from, to);
+    let now = names.map(|n| format!("{}{n}{}", &text[..open], &text[close..]));
+    // a file that is not written as cockpit writes it is written again
+    let same = |t: &String| serde_json::from_str::<Saved>(t).is_ok_and(|s| s.set == want.set);
+    now.filter(same).or_else(|| self::text(want.set).ok())
+}
+
+/// [`MARK`]'s value `mark` after the same change.
+pub(crate) fn moved_mark(mark: &str, from: &str, to: &str) -> Option<String> {
+    let mut all = marks(mark);
+    let pool = all.get_mut(POOL)?;
+    pool.set = crate::data::accounts::rename::moved_name(&pool.set, from, to)?;
+    serde_json::to_string(&all).ok()
 }
 
 /// The text of a file with `set`.

@@ -1341,6 +1341,16 @@ pub fn timer_failed(why: &str) -> Result<(), WriteError> {
     record(&Os, Trigger::Timer, &outcome).map(drop)
 }
 
+/// Every saved layout's file, with the folder's lock held, and none of both when nothing was saved yet.
+pub(crate) fn held_saves() -> Result<Option<(Vec<PathBuf>, Held)>, String> {
+    let dir = dir(&Os)?;
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let held = lock(&dir, libc::LOCK_EX).map_err(String::from)?;
+    Ok(Some((saves(&dir)?.into_iter().map(|n| dir.join(n)).collect(), held)))
+}
+
 /// The saves folder, made a private folder if it is not there, as a save and a record write it.
 fn saves_dir(w: &dyn World) -> Result<PathBuf, String> {
     let dir = dir(w)?;
