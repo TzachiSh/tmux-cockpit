@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# popup-left, the client-detached hook where a popup is a pane of a window (tmux 3.9, #1248):
+# ends each cockpit popup whose client has left. There a popup stays when its client goes, and
+# the next client of that window would find it in front, taking its keys. On an older tmux a
+# popup ends with its client, and cockpit.tmux sets no hook.
+# A popup's command names its client's pid after the mark (popup_open, lib/fmt.sh). A popup
+# whose pid no client in tmux's own list has is ended, so a new client that got the same
+# terminal name keeps its popup. tmux checks the pane again as it kills: still a popup,
+# still started with cockpit's mark for that pid. kill-pane sends the popup's program a hangup, as a closed
+# terminal does, and the review and the panel keep typed words at one.
+set -u
+# shellcheck source=lib/fmt.sh
+. "${BASH_SOURCE[0]%/*}/lib/fmt.sh" || exit 0   # COCKPIT_POPUP_MARK, COCKPIT_POPUP_OF
+here=$(tmux list-clients -F '#{client_pid}') || exit 0
+start="\"$COCKPIT_POPUP_MARK$COCKPIT_POPUP_OF"
+while read -r id popup cmd; do
+    [ "$popup" = 1 ] || continue
+    case $cmd in "$start"*) pid=${cmd#"$start"}; pid=${pid%% *} ;; *) continue ;; esac
+    case $pid in ''|*[!0-9]*) continue ;; esac
+    case $'\n'$here$'\n' in *$'\n'"$pid"$'\n'*) continue ;; esac
+    tmux if-shell -F -t "$id" "#{&&:#{pane_modal_flag},#{m:$start$pid *,#{pane_start_command}}}" "kill-pane -t $id"
+done <<< "$(tmux list-panes -a -F '#{pane_id} #{pane_modal_flag} #{pane_start_command}')"
+exit 0

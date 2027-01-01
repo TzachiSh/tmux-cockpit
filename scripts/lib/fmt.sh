@@ -273,6 +273,20 @@ cockpit_saves_key() {
 # test is @cockpit_own (lib/statusbar.conf). popup_cmd writes the mark.
 COCKPIT_POPUP_MARK='COCKPIT_POPUP=1 '
 
+# On tmux 3.9 a popup is a pane of a window, and no longer a layer on one client (#1248): every
+# client of the window sees it, and it stays when its client leaves. So there the popup's command
+# names its client's pid after the mark, and scripts/popup-left ends the popup once no client has
+# that pid. A name would not do: the next client often gets the same terminal's name.
+COCKPIT_POPUP_OF='COCKPIT_POPUP_OF='
+
+# Whether a popup is a pane here: such a tmux has no popup-border-lines option. The list is read,
+# since asking for an option that is not there writes a line into tmux's log. 2 when tmux gives no list.
+popup_is_pane() {
+  local all
+  all=$(tmux show-options -gw 2>/dev/null) && [ -n "$all" ] || return 2
+  case $'\n'$all in *$'\n''popup-border-lines '*) return 1 ;; esac
+}
+
 # Words for a shell (#1467): each through shq, joined by blanks. tmux runs a window's and a
 # popup's one-string command with the session's default-shell -c, and fish refuses a whole line
 # that holds sh syntax it lacks ($?, ${...}, a bare a=b). It reads shq'd words as sh does.
@@ -386,13 +400,15 @@ esc_close() {                 # [text]
 }
 
 # The flags that the load wrote into OPTION, a format, for CLIENT, in REPLY. They come from its own row, as a format
-# read for a client can answer for another one. Empty for a client that is gone.
-client_look() {               # <client> <option>
-  local who look
+# read for a client can answer for another one. Empty for a client that is gone. More options come after a US
+# (0x1f) each: read joins two tabs into one, and so would lose an empty value.
+client_look() {               # <client> <option>...
+  local who look f='' o
   REPLY=''
-  while IFS=$'\t' read -r who look; do
+  for o in "${@:2}"; do f+=$'\x1f'"#{E:$o}"; done
+  while IFS=$'\x1f' read -r who look; do
     [ "$who" != "$1" ] || REPLY=$look
-  done <<< "$(tmux list-clients -F "#{client_name}"$'\t'"#{E:$2}")"
+  done <<< "$(tmux list-clients -F "#{client_name}$f")"
 }
 
 # Opens a popup on CLIENT over TARGET and judges it by tmux's words (#2552), as display-popup
@@ -427,11 +443,17 @@ client_look() {               # <client> <option>
 # escaped here unless fesc did it.
 # 0 for silence, with the status of the popup's command in POPUP_STATUS. 1 for a refusal, with the line that says so in REPLY.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
-  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said
+  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said target=$2 pid='' win pane cmd
   local -a frame=()
-  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
+  # @cockpit_popup_client is set where a popup is a pane: the client's pid, the window it shows and its active pane.
+  # A popup on a pane of another window would open there, out of the client's sight, so it goes on the pane the
+  # client is on. The target's window is read at this moment.
+  client_look "$1" @cockpit_popup_client @cockpit_popup_frame
+  read -r pid win pane <<< "${REPLY%%$'\x1f'*}"
+  REPLY=${REPLY#*$'\x1f'}
+  [ -z "$pane" ] || [ "$(tmux display-message -p -t "$2" '#{window_id}' 2>/dev/null)" = "$win" ] || target=$pane
+  local -a args=(-c "$1" -t "$target" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
     -T " #{E:@cockpit_popup_name}$name#[nobold]${fact:+  #{E:@cockpit_popup_fact\}$fact} ")
-  client_look "$1" @cockpit_popup_frame
   read -ra frame <<< "$REPLY"
   args+=(${frame[@]+"${frame[@]}"})
   shift 6
@@ -440,7 +462,9 @@ popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popu
     shift
   done
   shift
-  said=$(tmux display-popup "${args[@]}" -E "$(popup_cmd "$@")" 2>&1)
+  cmd=$(popup_cmd "$@")
+  [ -z "$pid" ] || cmd=$COCKPIT_POPUP_MARK$COCKPIT_POPUP_OF$pid\ ${cmd#"$COCKPIT_POPUP_MARK"}
+  said=$(tmux display-popup "${args[@]}" -E "$cmd" 2>&1)
   # shellcheck disable=SC2034  # popup-ask reads it
   POPUP_STATUS=$?
   [ -z "$said" ] && return 0
