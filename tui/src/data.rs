@@ -13,6 +13,7 @@ pub mod info;
 pub mod sessions;
 // an agent's subagents (#313)
 pub mod subagents;
+pub mod tasks;
 pub mod transcript;
 // what a tool call does, in plain words (#3281)
 pub(crate) mod words;
@@ -1404,6 +1405,10 @@ pub struct Pane {
     /// Whether that call still runs, and the seconds since it was made
     pub doing_runs: bool,
     pub doing_since: Option<u64>,
+    /// The commands that the turn waits for, the one that runs longest first
+    pub commands: Vec<words::Command>,
+    /// The commands of `behind` that are known, each with its entry's id
+    pub tasks: Vec<words::Command>,
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
@@ -1469,8 +1474,8 @@ pub struct Pane {
     pub account: Option<String>,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
     pub turn: Option<(u64, Option<u64>)>,
-    /// What still runs behind a turn that ended, the oldest known start first. Empty in any state but
-    /// [`State::Behind`]
+    /// What still runs behind a turn that ended, the oldest known start first. While a turn runs or waits for you, what it
+    /// runs in the background, without its agents. Empty in any other state
     pub behind: Vec<crate::behind::Behind>,
     /// When a running turn that is quiet did something last ([`crate::behind::QUIET`])
     pub quiet_at: Option<u64>,
@@ -1811,6 +1816,8 @@ impl Hash for Pane {
             doing_more,
             doing_runs,
             doing_since: _,
+            commands,
+            tasks,
             said,
             said_all,
             asked,
@@ -1857,6 +1864,7 @@ impl Hash for Pane {
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
+        (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -1946,6 +1954,11 @@ impl Pane {
         }
         let first = self.behind.first().and_then(|b| b.start.map(|t| (t, b.seen)));
         first.or_else(|| self.turn?.1.map(|end| (end, true)))
+    }
+
+    /// The command of its task `b`, when it is known.
+    pub(crate) fn command_of(&self, b: &crate::behind::Behind) -> Option<&words::Command> {
+        self.tasks.iter().find(|c| c.id == b.id)
     }
 
     pub fn label(&self) -> &str {
@@ -2087,8 +2100,9 @@ struct Facts {
     call_runs: bool,
     /// the API's error that ended the turn, `""` for none
     failed: String,
-    /// the calls that have no result yet
+    /// the calls that have no result yet, and the commands among them, the oldest first
     open: Vec<words::Call>,
+    commands: Vec<words::Command>,
     text: String,
     /// all of the text that `text` is the first line of
     said: String,
@@ -2221,7 +2235,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
-    let fa = read_facts(&t.to_string_lossy());
+    let path = t.to_string_lossy();
+    let fa = read_facts(&path);
     let found = transcript_candidates(&fa);
     // @panestate wins, with one exception below; the transcript speaks for panes the hooks
     // never touched. A pane bound to a job is the poller's: no @panestate is its idle, never
@@ -2246,6 +2261,14 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
         p.msg = fa.failed;
     }
     (p.ask, p.question) = (fa.ask, fa.question);
+    if p.state == State::Running {
+        p.commands = fa.commands;
+    } else if !matches!(p.state, State::Behind | State::NeedsInput) {
+        p.behind.clear();
+    }
+    if !p.behind.is_empty() {
+        p.tasks = fold::commands(&path, &p.id, &mut p.behind, sessions::now());
+    }
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
         (p.doing_more, p.doing_runs) = (c.more.clone(), fa.call_runs);
@@ -3407,6 +3430,13 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         turn: crate::behind::turn(&own(f[Field::Turn.i()].into())),
         behind: match state {
             State::Behind => crate::behind::parse(f[Field::Behind.i()]),
+            State::Running | State::NeedsInput => {
+                use crate::behind::Kind;
+                let mut all = crate::behind::parse(&own(f[Field::Behind.i()].into()));
+                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow));
+                all.sort_by_key(|b| b.start.unwrap_or(u64::MAX));
+                all
+            }
             _ => Vec::new(),
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
