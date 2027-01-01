@@ -440,8 +440,8 @@ board says it again, also after tmux restarts, until you change the words or sen
 `Words wait for Cleanup and 1 more`, and only the count when not one fits. A hidden panel's agent is named by its folder.
 A box that already has newer words keeps them, and the older ones come back when it is empty. Of two files for one
 conversation the box takes the one written last, and the other goes to tmux's paste list with a note. Words that
-waited 30 days from their last write go there too, with the note `In tmux's paste list: the words for Cleanup, after
-30 days`, and so does what an interrupted write left in a temporary file. A file goes only once tmux has its words. Words for a pane with no conversation, as a shell, go to
+waited 30 days from their last write go there too, with the note `Cleanup's words are in tmux's paste list, after 30 days`, or `Words for 3 agents are in tmux's paste
+list, after 30 days`, and so does what an interrupted write left in a temporary file. A file goes only once tmux has its words. Words for a pane with no conversation, as a shell, go to
 tmux's paste list, and the board says so (#3428). Two boards, as on a computer and a phone, show and
 change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
 while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the

@@ -534,12 +534,15 @@ impl Message {
                 return;
             };
             let closed = all.iter().filter(|(id, _)| panes.lines().all(|p| p != id)).map(|f| (f, false));
+            let mut aged: Vec<String> = Vec::new();
             for ((id, path), before) in closed.chain(left.iter().map(|f| (f, true))) {
                 let Some(_lock) = lock(&dir, Duration::ZERO) else {
                     return;
                 };
                 let text = match std::fs::read_to_string(path) {
                     Ok(text) => text,
+                    // another board took it meanwhile
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(e) => {
                         let name = path.display();
                         super::log(&format!(
@@ -575,8 +578,15 @@ impl Message {
                         _ => "is gone",
                     };
                     match &took {
-                        // nothing went wrong: the time is up. The place comes first, as a narrow board cuts the end
-                        Ok(_) if waited => self.told = Some(format!("In tmux's paste list: the words for {name}, after 30 days")),
+                        // nothing went wrong: the time is up
+                        Ok(_) if waited => {
+                            aged.retain(|n| *n != name);
+                            aged.push(name.clone());
+                            self.told = Some(match &aged[..] {
+                                [one] => format!("{one}'s words are in tmux's paste list, after 30 days"),
+                                all => format!("Words for {} agents are in tmux's paste list, after 30 days", all.len()),
+                            });
+                        }
                         Ok(_) => self.note = Some(format!("{name} {why}. Your words are kept in tmux's paste list")),
                         Err(e) => self.note = Some(format!("{name} {why}, and tmux took no copy of your words: {e}")),
                     }
@@ -698,10 +708,11 @@ impl Message {
                 return (format!("{} is gone. esc keeps your words in tmux's paste list", self.name), true);
             }
             _ if self.gone => return (format!("{} is gone", self.name), true),
+            // first: the words may be with the agent already, whatever it does now
+            Went::None if self.kept.doubt() => (DOUBT, true),
             Went::None if self.writes && p.is_some_and(|p| p.state == State::Running) => {
                 ("It is working, so it reads this when it can", false)
             }
-            Went::None if self.kept.doubt() => (DOUBT, true),
             Went::None => ("", false),
             Went::Doubt(says) => (*says, true),
             Went::Well(says) => (*says, false),
