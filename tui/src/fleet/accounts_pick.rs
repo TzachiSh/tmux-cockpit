@@ -100,9 +100,9 @@ const NUMBER_W: usize = 2;
 /// The least columns and rows the picker works in: the header, an account, the line under it and the keys.
 pub const LEAST: (u16, u16) = (28, 5);
 
-/// The popup's rows beside its accounts: the header, the line under the list and the blank over it, the keys and
-/// the border.
-const AROUND: u32 = 6;
+/// The popup's rows beside its accounts and their header: the line under the list and the blank over it, the keys
+/// and the border.
+const AROUND: u32 = 5;
 
 /// The popup's columns beside a row: the border, and the two at each side.
 const SIDES: usize = 6;
@@ -208,11 +208,17 @@ fn name_w<'a>(names: impl Iterator<Item = &'a str>) -> usize {
     names.map(|n| shown(n).width()).max().unwrap_or(0).min(NAME_MAX)
 }
 
-/// The columns and rows of the popup that shows `accounts`, each a name and an email, whole.
-pub fn wants(accounts: &[(String, Option<String>)]) -> (u32, u32) {
+/// The columns and rows of the popup that shows `accounts`, each a name and an email, whole, on a terminal of `w`
+/// columns: one too narrow for the header has no row for it.
+pub fn wants(accounts: &[(String, Option<String>)], w: u32) -> (u32, u32) {
     let email = accounts.iter().filter_map(|(_, e)| Some(e.as_ref()?.width())).max().unwrap_or(0);
-    let cells = whole(email).cells(name_w(accounts.iter().map(|(n, _)| n.as_str())));
-    (u32::try_from(cells + SIDES).unwrap_or(u32::MAX), accounts.len() as u32 + AROUND)
+    let names = name_w(accounts.iter().map(|(n, _)| n.as_str()));
+    let cells = whole(email).cells(names);
+    let header = fit((w as usize).saturating_sub(SIDES), names, email).header;
+    (
+        u32::try_from(cells + SIDES).unwrap_or(u32::MAX),
+        accounts.len() as u32 + AROUND + u32::from(header),
+    )
 }
 
 /// When each window of `open` that runs ahead of its pace is used up, with the share used of the first one:

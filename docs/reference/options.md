@@ -403,7 +403,7 @@ columns each has the whole width. From 100 columns:
 | branches, layout saves, the files of a clicked line | 92 | 26 |
 | info | 92 | 20 |
 | sessions | 92 | one for each session and 5 more, at least 14 |
-| accounts | 92, or more for the longest email and every column | one for each account and 6 more |
+| accounts | 92, or more for the longest email and every column | one for each account and 6 more, or 5 without a header |
 
 A popup leaves 4 of those rows free, or none when there are under 30. The viewer over a pane covers that pane.
 

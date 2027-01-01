@@ -724,15 +724,15 @@ fn picker(managed: &Path) -> i32 {
     accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask, limits_of)
 }
 
-/// The columns and rows of the accounts picker's popup ([`accounts_pick::wants`]). None of it when there is no
+/// The columns and rows of the accounts picker's popup on a terminal of `w` columns ([`accounts_pick::wants`]). None of it when there is no
 /// account: the picker says why in any size.
-pub(crate) fn picker_wants() -> (u32, u32) {
+pub(crate) fn picker_wants(w: u32) -> (u32, u32) {
     let found = crate::data::accounts::read().map_or(vec![], |f| f.accounts);
     let email = |(name, dir): (String, std::path::PathBuf)| {
         let login = crate::data::accounts::login_at(&name, &dir);
         (name, login.ok().flatten().map(|l| l.email))
     };
-    accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>())
+    accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>(), w)
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in

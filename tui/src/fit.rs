@@ -116,7 +116,7 @@ pub fn main(args: &[String]) -> i32 {
             n => n.parse().unwrap_or(1),
         };
         let free = h.saturating_sub(bar);
-        let need = if screen == "accounts" { fleet::picker_wants() } else { (0, rows) };
+        let need = if screen == "accounts" { fleet::picker_wants(w) } else { (0, rows) };
         fit(screen, (w, free), (&read.width, &read.height), need).map(|size| (size, free))
     });
     match size {
