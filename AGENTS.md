@@ -58,7 +58,8 @@ session named in its claim, the file `<folder>.held` beside it.
   the PR body, and go on in their folder: write your name in place of theirs
   in its `.held` file. If their folder is not one of `work-1` to `work-4`, or
   is gone, take a free folder on that branch, but only if no worktree has the
-  branch open.
+  branch open. If an old folder outside `work-1` to `work-4` still has it
+  open, ask the repo's owner.
 - Every worktree shares one `.git`. Never run `git stash`,
   `git worktree prune`, or a fetch without `--no-write-fetch-head`. Fetch PR
   heads into your own refs or no ref. Never remove a worktree, or
