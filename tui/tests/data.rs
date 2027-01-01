@@ -432,7 +432,7 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
     t
 }
 
-/// Each agent's row of the list names the account that pays for it (#3408): its folder's, or the one that it is billed to.
+/// The part over the list, and each row with room for it, names the account that pays for the agent (#3408): its folder's, or the one that it is billed to.
 /// One with a key of its own in main's folder, and one in a folder that is no account, never have a name that is wrong.
 #[test]
 fn the_list_names_each_agents_account() {
@@ -460,40 +460,39 @@ fn the_list_names_each_agents_account() {
     r.rows(&rows.collect::<Vec<_>>());
     let ps = board::arrange(&[], list_panes().unwrap(), &mut None);
     let th = cockpit_tui::theme::Theme::fixed();
-    for w in [97, 44] {
-        let mut nav = Nav::new("%1".into());
-        nav.settle(&ps, ratatui::layout::Rect::new(0, 0, w, 30));
-        let v = View {
-            panes: &ps,
-            pvs: &[],
-            th: &th,
-            sel: 0,
-            top: 0,
-            clock: 0,
-            note: None,
-            help: None,
-            go: None,
-            stale: None,
-            lost: false,
-            never: false,
-            cause: None,
-            list: Some(&nav),
-            confirm: None,
-            poll_err: "",
-        };
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
-        t.draw(|f| {
-            board::render(f, f.area(), &v);
-        })
-        .unwrap();
-        let screen = t.backend().to_string();
-        for (name, _, _, account) in agents {
-            // the last line with the name is the list's, the top part stands over it
-            let row = screen
-                .lines()
-                .rfind(|l| l.contains(name))
-                .unwrap_or_else(|| panic!("no {name}:\n{screen}"));
-            assert!(row.split("  ").any(|cell| cell.trim() == account), "{name}, {account}:\n{screen}");
+    for w in [150, 97, 44] {
+        for (sel, (name, _, _, account)) in agents.iter().enumerate() {
+            let mut nav = Nav::new(format!("%{}", sel + 1));
+            nav.settle(&ps, ratatui::layout::Rect::new(0, 0, w, 30));
+            let v = View {
+                panes: &ps,
+                pvs: &[],
+                th: &th,
+                sel,
+                top: 0,
+                clock: 0,
+                note: None,
+                help: None,
+                go: None,
+                stale: None,
+                lost: false,
+                never: false,
+                cause: None,
+                list: Some(&nav),
+                confirm: None,
+                poll_err: "",
+            };
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
+            t.draw(|f| {
+                board::render(f, f.area(), &v);
+            })
+            .unwrap();
+            let screen = t.backend().to_string();
+            let named: Vec<&str> = screen.lines().filter(|l| l.contains(name)).collect();
+            // the part over the list first, and its row of the list last. A narrow row has no room for the account
+            let (over, row) = (named[0], named[named.len() - 1]);
+            let says = |l: &str| l.trim_matches('"').split("  ").any(|cell| cell.trim() == *account);
+            assert!(says(over) && (w < 72 || says(row)), "{name}, {account}:\n{screen}");
         }
     }
 }

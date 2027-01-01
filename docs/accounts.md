@@ -77,12 +77,19 @@ Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, a
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
 5-hour and the weekly window a bar of what is used, the share used and the time to the reset. An account
-whose name is a number reads `account 2`. A window that is low has a `⚠`, and its time has its colour. One that runs
+reads as its folder is named, `main` or `account work` for `~/.claude-work`. A window that is low has a `⚠`, and its time has its colour. One that runs
 ahead of its pace is low too: a line under the list says when it is used up for the chosen account, `⚠ 5h runs out in 45m`.
 `none` stands for a limit that the account doesn't have, and `0%` for one of which nothing is used: it has no reset time yet.
 In a wide window the limit of one model has a column, `Fable 42%  4d`. Else the line under the list says it for the
 chosen account. Where there is no room for the header, as on a phone, each row has `5h` and `7d` in it, and only a low
 window has its time. The popup is as wide as the emails need and as high as its rows, and no column moves when an answer comes.
+Short of room, as at 97 columns, the bars go before an email is cut, and a low window keeps its `⚠` and its colour.
+
+With two accounts or more, each row ends with the number of Claude agents in this tmux server that the account pays for, by
+the board's own list: an agent billed to another account counts there. A line of its own under the list names those of the
+chosen account, as many as fit, `On account 2: Cleanup, Helper, 4 more`. On a phone that line has the number too, `2 agents: …`.
+Agents whose account the board can't tell count for none, and a last line names them, `1 agent, account unknown: Docs`.
+The picker reads them as it opens and with `r`.
 
 **How it gets the limits.** It opens with the readings that are kept. It asks each account whose reading is more than
 5 minutes old, or that it has not asked for 5 minutes, as only its own question gives the limit of one model. It asks them all at once, and `r` asks all of them. Add account asks once after the login. Nothing asks in the background.
@@ -97,7 +104,8 @@ of the answer is kept. Claude Code first adds up the old conversations of the ac
 gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
 in the same folder and environment just before, so a `claude` that picks its version by the folder is asked as the one checked.
 
-A row says `reading…` while its account is asked, and how old its reading is once that is over 5 minutes. When the
+The line under the list says `reading…` while the chosen account is asked, and how old its reading is once that is over
+5 minutes. A row with no reading yet says `reading…` itself. When the
 limits can't be read, a row with nothing to show says why, and the line under the list says what to do. Claude Code can
 give figures up to 60 minutes old when its own request is refused, and doesn't say so. Cockpit sees it only where a share is
 lower than the kept one, as above. Else the row shows them as new.

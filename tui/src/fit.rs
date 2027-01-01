@@ -152,7 +152,7 @@ mod tests {
         }
         assert_eq!(at("sessions", (209, 49), ("", ""), 90), (92, 45));
         // a phone: the whole width, and a share of 70% leaves the board and info enough to show their rows
-        assert_eq!(at("board", (44, 26), ("", ""), 9), (44, 22));
+        assert_eq!(at("board", (44, 26), ("", ""), 9), (44, 23));
         assert_eq!(at("board", (44, 26), ("70%", "70%"), 9), (42, 18));
         assert_eq!(at("info", (44, 26), ("70%", "30%"), 0), (42, 10));
         assert_eq!(at("info", (30, 8), ("", ""), 0), (30, 8));

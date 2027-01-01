@@ -3749,9 +3749,9 @@ mb send-keys -t "$MBW" -l 'words for a closed one'
 until_cap "$MB" "$MBW" '*words for a closed one*'
 mb kill-pane -t "${MBP[0]}"
 until_cap "$MB" "$MBW" '*agent1 is gone*'
-mb send-keys -t "$MBW" Enter; sleep 0.5
+mb send-keys -t "$MBW" Enter
 mb send-keys -t "$MBW" Escape
-until_cap "$MB" "$MBW" '*paste list*'
+until_out 'words for a closed one' mb list-buffers -F '#{buffer_sample}'   # the box names the paste list before they are in it
 is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
     "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
 mb kill-server >/dev/null 2>&1
@@ -4937,6 +4937,18 @@ for aswi in 71 60; do
     asw_pick "$aswi" 5 '*account 3*72%*5%*'
     case $(cat "$aswk/3") in "${aswt}_72_${aswr}_5_-") aswsee="$aswsee old" ;; *"_72_${aswr}_5_-") aswsee="$aswsee new" ;; *) aswsee="$aswsee other" ;; esac
 done
+# The pane's agent counts where its use goes: for account 2, which its bill names, not for its login account 3.
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_bill 2 \; set -p -t "$aswp" @cockpit_role Mover >/dev/null 2>&1
+"$TMUX_REAL" -L "$ASW" new-window -d -t t: -n accounts "env HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") \
+    COCKPIT_LOG=$(tq "$aswd/log") COCKPIT_CLAUDE=$(tq "$aswd/zzclaude") $(tq "$COCKPIT_TUI_BIN") accounts pick" >/dev/null 2>&1
+until_cap "$ASW" t:accounts '*Accounts*account 3*'
+"$TMUX_REAL" -L "$ASW" send-keys -t t:accounts j >/dev/null 2>&1
+until_cap "$ASW" t:accounts '*On account 2: Mover*' && aswbill=2 || aswbill=unseen
+"$TMUX_REAL" -L "$ASW" send-keys -t t:accounts j >/dev/null 2>&1
+until_out '*▎3 account 3*' "$TMUX_REAL" -L "$ASW" capture-pane -p -t t:accounts
+case $("$TMUX_REAL" -L "$ASW" capture-pane -p -t t:accounts 2>/dev/null) in *Mover*) aswbill="$aswbill|3 too" ;; *) aswbill="$aswbill|not 3" ;; esac
+is "the accounts window names the agents of each account, a billed one where its use goes" "2|not 3" "$aswbill"
+"$TMUX_REAL" -L "$ASW" kill-window -t t:accounts \; set -pu -t "$aswp" @cockpit_bill \; set -pu -t "$aswp" @cockpit_role >/dev/null 2>&1
 rm -f "$aswd/starts" "$aswd/log" "$aswk/"*
 asw_pick 100 0 '*account 3*100%*0%*'
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)

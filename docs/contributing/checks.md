@@ -317,4 +317,5 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `a yes puts it back, keeps a copy, and leaves every entry of the user's own` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | accounts | `the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode` | tests/run.sh, the accounts switch restarts block |
+| accounts | `the accounts window names the agents of each account, a billed one where its use goes` | tests/run.sh, the accounts switch restarts block |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |

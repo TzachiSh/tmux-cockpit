@@ -21,11 +21,10 @@ pub(crate) mod usage;
 /// The account of `~/.claude`, Claude Code's default config folder.
 pub const MAIN: &str = "main";
 
-/// The account `name` as a screen shows it: one that is a number alone, as Add account names them, would look like
-/// a key, and [`UNSEEN`] like a sign.
+/// The account `name` as a screen shows it: its folder's name, as `account work` for `~/.claude-work`, and `main`.
+/// [`UNSEEN`] is `account ?`.
 pub(crate) fn shown(name: &str) -> String {
-    let number = name == UNSEEN || name.bytes().all(|b| b.is_ascii_digit());
-    if number { format!("account {name}") } else { name.into() }
+    if name == MAIN { name.into() } else { format!("account {name}") }
 }
 
 /// What every other account's folder in the home folder is named after: `.claude-<name>`.
