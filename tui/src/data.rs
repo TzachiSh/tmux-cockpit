@@ -5531,9 +5531,11 @@ pub fn split_cursor(out: &str) -> Option<(&str, Option<usize>, usize)> {
 /// cursor's row is in. Claude Code breaks its own text, so tmux knows of no long line there (`-J` joins none), and a
 /// narrower board would break each row a second time. A row goes on in the next one when that one's first word did not
 /// fit behind it and stands where the text above starts, with no sign of a list. An empty row, a frame or a table ends
-/// the text. So does a row that is one word or as wide as the pane, as the break can be inside a word there.
+/// the text, and so does the cursor's row, which stays a line of its own. So does a break that can be inside a word: in a
+/// row that is one word or as wide as the pane, beside a character of two cells, as in Chinese, and between two words
+/// that are together too long for a row, as the parts of an address are.
 fn whole_lines(screen: &str, cursor: Option<usize>, pane: usize) -> (String, Option<usize>) {
-    use unicode_width::UnicodeWidthStr;
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
     let indent = |t: &str| t.len() - t.trim_start().len();
     let (mut out, mut at): (Vec<String>, Option<usize>) = (vec![], None);
     // the row above without the blanks at its end, and the cell its text started at
@@ -5542,13 +5544,19 @@ fn whole_lines(screen: &str, cursor: Option<usize>, pane: usize) -> (String, Opt
         let row = plain_row(raw);
         let row = row.trim_end();
         let word = row.split_whitespace().next().unwrap_or("");
+        let before = above.split_whitespace().last().unwrap_or("");
+        let wide = |c: Option<char>| c.is_some_and(|c| c.width() == Some(2));
         let goes_on = !word.is_empty()
             && ![above.as_str(), row].iter().any(|t| t.contains(is_frame))
             && indent(row) == col
             && item(row, false) == indent(row)
             && above.get(item(&above, false)..).is_some_and(|t| t.contains(' '))
             && above.width() < pane
-            && above.width() + 1 + word.width() > pane;
+            && above.width() + 1 + word.width() > pane
+            && col + before.width() + word.width() <= pane
+            && !wide(before.chars().last())
+            && !wide(word.chars().next())
+            && cursor.is_none_or(|c| c != y && c + 1 != y);
         match out.last_mut().filter(|_| goes_on) {
             Some(line) => *line = format!("{} {}", bare(line, false), bare(raw, true)),
             None => {
@@ -5583,46 +5591,53 @@ fn bare(raw: &str, start: bool) -> String {
     parts.iter().enumerate().filter_map(keep).collect()
 }
 
-/// The lines of a visible `screen` that fill `rows` rows of `w` cells, a long line wrapped ([`wrap_row`]). Its used
+/// The part of a visible `screen` that fills `rows` rows of `w` cells, a long line wrapped ([`wrap_row`]). Its used
 /// part runs to the cursor's row or the last row with text, whichever is lower; rows past it
 /// are never content. A used part that fits is all of it from row 0, as the pane
 /// looks. A taller one:
-/// - with the cursor shown (vim, less, a shell): the cursor sits a third down, as in tmux's
+/// - with the cursor shown (Claude Code, vim, a shell): the cursor sits a third down, as in tmux's
 ///   choose-tree preview (screen-write.c, `screen_write_preview`), or lower when the used part ends before
 ///   the rows do.
-/// - with the cursor hidden (Claude Code, htop): the view ends at the last row
+/// - with the cursor hidden (htop): the view ends at the last row
 ///   with text.
+///
+/// It is counted in the rows that are drawn, so it can start and end inside a long line. The first line is whole, and
+/// the reader keeps the last `rows` rows. The last one is cut.
 pub fn view(screen: &str, cursor: Option<usize>, rows: usize, w: usize) -> String {
     let mut lines: Vec<&str> = screen.split('\n').collect();
     let text = lines.iter().rposition(|l| !plain_row(l).trim().is_empty());
     let Some(end) = text.max(cursor) else {
         return String::new();
     };
-    let used = end + 1;
-    if lines.len() < used {
-        lines.resize(used, "");
+    lines.resize(end + 1, "");
+    let wrapped: Vec<_> = lines.iter().map(|l| wrap_row(&plain_row(l), w)).collect();
+    let over = |n: usize| wrapped[..n].iter().map(Vec::len).sum::<usize>();
+    let last = over(lines.len()).saturating_sub(rows);
+    let top = cursor.map_or(last, |c| over(c).saturating_sub(rows / 3).min(last));
+    // the line that holds the drawn row `at`, and which of its rows that is
+    let line = |at: usize| {
+        let n = (0..end).find(|n| over(n + 1) > at).unwrap_or(end);
+        (n, at - over(n))
+    };
+    let (from, _) = line(top);
+    let (to, row) = line((top + rows).min(over(lines.len())) - 1);
+    if let Some((shown, _)) = wrapped[to].get(row).filter(|_| row + 1 < wrapped[to].len()) {
+        lines[to] = head(lines[to], shown.end);
     }
-    let tall: Vec<usize> = lines[..used].iter().map(|l| wrap_row(&plain_row(l), w).len()).collect();
-    // from line `at` up, the first line that still fits in `room` rows
-    let up = |at: usize, mut room: usize| {
-        let mut top = at;
-        while top > 0 && tall[top - 1] <= room {
-            top -= 1;
-            room -= tall[top];
+    lines[from..=to].join("\n")
+}
+
+/// The captured row `raw` up to the byte `to` of its text ([`plain_row`]).
+fn head(raw: &str, to: usize) -> &str {
+    let mut at = 0;
+    while let Some(c) = raw[at..].chars().next() {
+        let next = at + if c == '\x1b' { escape(&raw[at..]) } else { c.len_utf8() };
+        if plain_row(&raw[..next]).len() > to {
+            break;
         }
-        top
-    };
-    let last = up(used, rows);
-    let top = cursor.map_or(last, |c| up(c, rows / 3).min(last));
-    let mut room = rows;
-    let fits = |t: &&usize| {
-        let left = room.checked_sub(**t);
-        room = left.unwrap_or(0);
-        left.is_some()
-    };
-    // a line taller than all the rows shows what it can
-    let n = tall[top..].iter().take_while(fits).count().max(1);
-    lines[top.min(end)..(top + n).min(used)].join("\n")
+        at = next;
+    }
+    &raw[..at]
 }
 
 /// `text` from the cell `col` on as the terminal lays it out: a tab pads to the next stop of 8, and a
