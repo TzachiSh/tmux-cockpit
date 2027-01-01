@@ -321,8 +321,8 @@ impl Message {
         }
         self.closed(ps);
         self.look(ps);
+        // what `told` holds may wait behind another note, and the board draws when it takes it
         self.note.is_some()
-            || self.told.is_some()
             || was
                 != (
                     self.went.clone(),

@@ -5477,6 +5477,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // its last capture instead of a false "capture failed"
     let mut seen: HashMap<String, Option<String>> = HashMap::new();
     let (mut sel, mut top, mut loaded) = (0usize, 0usize, false);
+    // a read of the panes worked once: before that nobody can say which conversations run
+    let mut read_well = false;
     // the highest digit given since the order was set, `None` to have the next read sort ([`arrange`])
     let mut last_num = None;
     let mut help: Option<usize> = None;
@@ -5675,6 +5677,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     dirty = true;
                 }
                 loaded = true;
+                read_well |= ok;
                 // #291: one line a second filled tui.log; log only a slow fetch
                 // or a read that started or stopped failing
                 // the slowest fetch: a capture in the same drain must not hide it
@@ -5699,7 +5702,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => break,
         }
-        if loaded && list {
+        if read_well && list {
             let shown = nav.watched(&panes).filter(|_| nav.live).map(|p| p.id.clone());
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
             if let Some(said) = nav.msg.note() {
@@ -5714,6 +5717,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     ttl: None,
                     failed: false,
                 });
+                dirty = true;
             }
         }
         if loaded {
