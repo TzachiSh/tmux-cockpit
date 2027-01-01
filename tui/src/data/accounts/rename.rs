@@ -96,6 +96,19 @@ impl Own<'_> {
     }
 }
 
+/// Why nobody can say where the account's folder is.
+pub(crate) struct Lost {
+    why: String,
+    /// Whether both names could be looked at, so that another look says the same.
+    sure: bool,
+}
+
+impl From<Lost> for String {
+    fn from(l: Lost) -> String {
+        l.why
+    }
+}
+
 /// How a rename that was cut off ended.
 pub(crate) enum End {
     Done,
@@ -269,13 +282,15 @@ impl Note {
     }
 
     /// The account's folder, by whichever name it has now. Err when neither has it or nobody can tell, and no rename ends then.
-    pub(crate) fn folder(&self) -> Result<Own<'_>, String> {
+    pub(crate) fn folder(&self) -> Result<Own<'_>, Lost> {
+        let lost = |why: String| Lost { why, sure: true };
+        let look = |p: &Path| id(p).map_err(|why| Lost { why, sure: false });
         let own = self.steps.iter().find_map(|s| match s {
             Step::Folder { from, to, id } => Some((from, to, *id)),
             _ => None,
         });
-        let (from, to, own) = own.ok_or("its note names no folder")?;
-        let (old, new) = (id(from)?, id(to)?);
+        let (from, to, own) = own.ok_or_else(|| lost("its note names no folder".into()))?;
+        let (old, new) = (look(from)?, look(to)?);
         match (old == Some(own), new == Some(own)) {
             (true, false) => Ok(Own {
                 at: from,
@@ -287,12 +302,12 @@ impl Note {
                 other: old.map(|_| from.as_path()),
                 moved: true,
             }),
-            _ => Err(match (old, new) {
+            _ => Err(lost(match (old, new) {
                 (None, None) => format!("neither {} nor {} is there", short(from), short(to)),
                 (Some(_), Some(_)) => format!("cockpit can't tell if {} or {} is the account's folder", short(from), short(to)),
                 (Some(_), None) => format!("cockpit can't tell if {} is the account's folder", short(from)),
                 (None, Some(_)) => format!("cockpit can't tell if {} is the account's folder", short(to)),
-            }),
+            })),
         }
     }
 
@@ -419,9 +434,10 @@ impl Note {
                     short(own.at)
                 )
             }
-            Err(why) => format!(
+            Err(Lost { why, sure: false }) => format!("{head}: {why}. Put right what stopped it, then open the accounts again"),
+            Err(Lost { why, .. }) => format!(
                 "{head}: {why}. Bring the folder back as it was, then open the accounts again. To leave everything as it is now, \
-                 delete {}",
+                 delete {}. The token and the saved layouts can then still have the account's other name",
                 short(&root.join(NOTE))
             ),
         }
