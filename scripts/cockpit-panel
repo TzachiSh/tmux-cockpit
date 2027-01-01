@@ -143,20 +143,18 @@ unsent_load() {               # <pane> <file>
     printf '%s' "$name"
 }
 
-# A hidden panel is one that ended with work in it. It is one file per pane, keyed on the server's pid too: a new
-# server hands out %0 again, and other -L servers share this directory. One the
-# binary would refuse as over a day old (its HIDE_AGE) goes here, any server's. With no pid
+# A hidden panel is one that ended with work in it. It is one file per pane, keyed on the server too, its pid and
+# start: a new server hands out %0 again, and other -L servers share this directory. cockpit-tui panel-kept gives that
+# key (#3428). Before it answers, a hidden panel that a server which is gone kept for this pane's conversation becomes
+# this pane's, and no file goes by its age. With no key
 # nothing opens (#3008): a new panel would take a hidden one's place, and could not keep its own.
+# A text tmux did not take is <key>-<N>-<time>-<pid>-<k>.unsent (#2875).
 HDIR=$STATE/tmux-cockpit/panel dropped=''
-spid=$(marked_read display-message -p '#{pid}') || {
+{ IFS= read -r spid; IFS= read -r before; } < <(bound "$PANEL_CLAUDE_BOUND" "$BIN" panel-kept "$PANE" </dev/null 2>/dev/null)
+[ -n "$spid" ] || {
     tell "cockpit: the panel didn't open, tmux didn't answer. Try again"; exit 0; }
+[ -z "$before" ] || tell "$before"
 saved="$HDIR/$spid-${PANE#%}.kept"
-if [ -d "$HDIR" ]; then
-    # new.* is one being written, and a text tmux did not take is <spid>-<N>-<time>-<pid>-<k>.unsent (#2875)
-    find "$HDIR" -maxdepth 1 \( -name '*.kept' -o -name 'new.*' -o -name '*.unsent' \) \
-        -mmin +1440 \
-        -exec rm -f {} + 2>/dev/null
-fi
 # A private 0700 directory: a name beside a mktemp file in a shared /tmp is
 # one another user can create first, and its text would be pasted. Taken only when it is a
 # fresh dir of the user's own, as the trap removes it: a refusal ends the panel as a failed
@@ -169,8 +167,8 @@ d=''
 # name before the folder goes: buffer-limit drops only automatically named buffers (tmux(1),
 # BUFFERS), so it lasts until the server ends. Each tmux call here is bounded, with a KILL 1 s
 # after its TERM, as the trap's children ignore TERM; after a load tmux left unanswered the note
-# is not sent to tmux at all. A text tmux does not take goes to $HDIR, which the one-day sweep
-# clears. The note leads with where the text went, as the status line cuts a long one:
+# is not sent to tmux at all. A text tmux does not take goes to $HDIR, and to tmux's paste list at
+# a panel's open after tmux restarted. The note leads with where the text went, as the status line cuts a long one:
 # "cockpit: not sent, text in tmux buffer <name>: <why>". unsent_why holds each text's why, the
 # default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
