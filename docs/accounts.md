@@ -88,7 +88,7 @@ ahead of its pace is low too: a line under the list says when it is used up for 
 In a wide window the limit of one model has a column, `Fable 42%  4d`. Else the line under the list says it for the
 chosen account. Where there is no room for the header, as on a phone, each row has `5h` and `7d` in it, and only a low
 window has its time. The popup is as wide as the emails need and as high as its rows, and no column moves when an answer comes.
-Short of room, as at 97 columns, the bars go before an email is cut, and a low window keeps its `⚠` and its colour.
+Short of room, the bars get shorter, down to 4 cells, before the limit of one model loses its column. As at 97 columns, they go before an email is cut, and a low window keeps its `⚠` and its colour.
 
 With two accounts or more, each row ends with the number of Claude agents in this tmux server that the account pays for, by
 the board's own list: an agent billed to another account counts there. A line of its own under the list names those of the
@@ -162,6 +162,39 @@ folder or holds anything, no window opens and stderr says why. A closed account 
 too. With no account at all, the key shows why. With no state folder, when neither
 `XDG_STATE_HOME` nor `HOME` is an absolute path, it says so and opens no picker. The key is bound
 with one account or none too.
+
+**Rename an account.** The picker's `n` asks for a new name of the chosen account. Its name is its folder's, so the folder moves
+from `~/.claude-2` to `~/.claude-work`. `main` can't be renamed, as its folder is Claude Code's own. The name follows the rules of a new
+account's, below. Nothing moves while a Claude runs on the folder, in tmux or outside it, or while the account pays for an agent
+on another one: the picker names them, and what you typed stays. Cockpit finds them by the processes of this computer, by the
+folder's `sessions/` files and by what its hooks noted for each pane, also where the account shows as `account ?`. It can't see a
+Claude on another computer that shares your home, nor one in a container whose folder its hooks didn't see.
+
+Nothing moves either while another account uses the folder by a link, such as a shared `projects`, or while another `~/.claude-*` is
+itself a link to it, as the agents there would lose what the link leads to. The picker names the link and where to point it after
+the rename.
+
+With the folder go the account's reading, its token, `@cockpit_pool` in tmux and in cockpit's saved settings, the folder in each
+saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder each whole path that lies under it is corrected in
+`settings.json`, `settings.local.json`, `.claude.json`, the lists of plugins, Claude Code's own guard for `rm` and the links, and no
+other byte of them. Your login comes along as the file it is, and old conversations aren't touched: they open with
+`--resume` as before.
+
+The picker names what it leaves to you: files of your own in the folder that still have the old path, such as `CLAUDE.md` or a hook's script, a file that a linked folder leads to, as another account's `plugins`, each line of your tmux.conf that still says the old name, and each open shell that still
+points at the old folder. A Claude started there makes that folder again, empty. Only the tmux server you are in is changed. In another one the
+options and the environment keep the old name, and the picker can't see them.
+
+All of it happens or nothing. A step that fails takes the others back, and the picker says why. The steps are first written to
+`tmux-cockpit/rename.json` under the state folder: the names, the folders and which files change, none of their text. So a rename that
+was cut off, as by a stop of the computer, is ended by the next start of cockpit or of the picker. It is put back, or finished when every
+step was done. It is finished too when there is another folder with the old name by then. That one stays as it is, and the picker
+names it. When it can go neither way, the picker says what is in the way and which folder has your login and conversations, and the
+account still starts. While a Claude runs on the folder, it waits and says so. What cockpit
+can't tell ends no rename: when tmux doesn't answer, when the tmux server it was begun in still runs beside yours, or when neither name
+has the folder that was renamed, the picker says that the rename isn't finished, and `rename.json` stays. The folder is known by its
+inode, so one that a backup brought back is another one. Then look at it, and delete `rename.json` to leave everything as it is. The token
+and the saved layouts can then still have the account's other name. A file that has the new name's path before the rename is named, and nothing
+is changed, as the way back could not tell the two apart.
 
 Add account, the picker's `a`, asks for the new account's name under the list. Enter makes
 `~/.claude-<name>` with it at once, and Enter with no name makes the next free `~/.claude-<N>`, from

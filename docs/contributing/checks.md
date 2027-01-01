@@ -172,7 +172,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | An Esc on a permission prompt leaves the agent waiting for you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane reads running only while its own turn runs, `behind` while something still runs after it, and done with only a watched page left. A subagent's late call changes nothing, one that ended is never taken for an idle teammate at work, a teammate whose turn failed no longer counts, and after Esc a shell that lives on still counts | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
 | 7 | A task of any kind whose end the transcript holds does not count as running, after Esc and on the board, and a subagent that got more work since does | `the_tasks_that_ended_since_a_turn_began_are_read_back` | tui/src/data/transcript.rs |
-| 7 | The circle in a drawn tab empties with the age of what still runs, by the oldest agent of the window | `a tab's circle empties after 30 minutes, 1, 3 and 5 hours` | tests/run.sh |
+| 7 | The circle in a drawn tab is half and then empty with the age of what still runs, by the oldest agent of the window | `a tab's circle is half after 3 hours and empty after 5` | tests/run.sh |
+| 7 | The board's circle has the same times, and blinks until someone opens the pane, again at 5 hours | `a_circle_is_half_from_3_hours_and_empty_from_5` | cargo |
 | 7 | A job in front of a claude that ended is not judged quiet by that claude's transcript | `a job in front of an ended claude is not quiet by the old transcript` | tests/run.sh |
 | 7 | A turn with nothing new for 12 minutes reads quiet, also while Claude Code writes rows of its own to the transcript | `a_turn_stays_quiet_while_only_records_are_written` | tui/src/poll/tick.rs |
 | 7 | A pane does not stay in `behind` after its background shells were stopped in /tasks | none yet |  |
@@ -334,4 +335,5 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | accounts | `the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode` | tests/run.sh, the accounts switch restarts block |
 | accounts | `a status line is a reading only when it shows a new answer, also after a /clear and a restart` | tests/run.sh, the accounts switch restarts block |
 | accounts | `the accounts window names the agents of each account, a billed one where its use goes` | tests/run.sh, the accounts switch restarts block |
+| accounts | `an account is renamed with all that names it, never while a claude runs on it, and one that was cut off is put back` | tests/run.sh, the accounts switch restarts block |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |

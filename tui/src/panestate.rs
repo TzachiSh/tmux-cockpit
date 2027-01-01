@@ -67,12 +67,12 @@ const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 // window: needs-input, error, running, behind, done, then idle for an agent with no state.
 const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:%P%}},error,#{?#{m:*running*,#{P:%P%}},running,#{?#{m:*behind*,#{P:%P%}},behind,#{?#{m:*done*,#{P:%P%}},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}}";
 const SHOWN: &str = "#{?%O%,#{@panestate},} ";
-// The known start of what still runs behind each of the window's panes in `behind`, for its tab's circle, while that is
-// the window's state. [`summed`] leaves the oldest one.
-const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
-// The same of the panes that nobody opened since their work passed 3 hours: a tab's circle blinks once its start here is 3
-// hours ago. `@cockpit_opened_mark` in cockpit.tmux has the pane recounted when it is opened.
-const CALLS: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{&&:#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}},#{e|<:#{e|-:#{@cockpit_opened},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind}},10800}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
+// The start of each of the window's panes in `behind`, as `@cockpit_since_pane` (statusbar.conf) has it, for its tab's circle,
+// while that is the window's state. [`summed`] leaves the oldest one.
+const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{E:@cockpit_since_pane}},#{E:@cockpit_since_pane} ,}},}";
+// The same of the panes that nobody opened since their circle is empty: a tab's circle blinks once its start here is as
+// old as that. `@cockpit_opened_mark` in cockpit.tmux has the pane recounted when it is opened.
+const CALLS: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{&&:#{E:@cockpit_since_pane},#{e|<:#{e|-:#{@cockpit_opened},#{E:@cockpit_since_pane}},#{@cockpit_empty_from}}}},#{E:@cockpit_since_pane} ,}},}";
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in every session.
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
@@ -1949,7 +1949,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     let listed = match tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) {
         Ok(l) => l,
         Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("tmux refused a call: list-windows: {}", TmuxError::NoAnswer)]),
-        Err(TmuxError::Failed(_) | TmuxError::Unreachable) => return Swept::Nothing,
+        Err(TmuxError::Failed(_) | TmuxError::Cut(_) | TmuxError::Unreachable) => return Swept::Nothing,
     };
     let windows: Vec<&str> = listed.split_whitespace().collect();
     let Some(last) = windows.last() else {

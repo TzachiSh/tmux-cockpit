@@ -231,8 +231,9 @@ are, since the next event puts each one right:
 **A busy or paused tmux server drops a read or a set.**
 The same cut can land on an option's name. tmux expands every `set-option` and
 `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so
-a cut reads it as "" and the command fails. The error says "ambiguous option" or
-"invalid option" at random, since tmux reads an int it never set (3.8 `cmd-set-option.c:238`).
+a cut reads it as "" and the command fails. On 3.8 the error says "ambiguous option" or
+"invalid option" at random, since tmux reads an int it never set (3.8 `cmd-set-option.c:238`), and
+3.9 always says "invalid option". So cockpit tells a cut by the empty name after it (#3446).
 A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tmux a \; b`
 call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
 line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call

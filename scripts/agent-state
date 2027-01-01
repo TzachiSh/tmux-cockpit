@@ -370,12 +370,14 @@ account-mod)
     # am_tmux ARG...: one tmux call of this word, its output in am_said, behind the test the gate
     # printed: a tmux option's name that reads `refused` once a restart or a switch put another claude
     # in the pane (#3070, data::tmux_owned). tmux then drops the call, and the word ends as a nested
-    # claude's does. A name tmux's format time limit cut is empty: the call goes again, and the third
-    # goes without the test. The gate prints none outside tmux.
+    # claude's does. A name tmux's format time limit cut is empty: the call goes again, three
+    # times in all and each behind the test, then fails. tmux calls an empty name ambiguous or invalid
+    # by its version, so only the name is read (#3446), as in data::tmux_owned. The gate prints none
+    # outside tmux.
     am_tmux() {
         local n rc
-        for n in 1 2; do
-            [ -n "$am_g" ] || break
+        [ -n "$am_g" ] || { am_said=$(tmux "$@" 2>&1); return; }
+        for n in 1 2 3; do
             am_said=$(tmux set-option -gu -t "$pane" "$am_g" \; "$@" 2>&1)
             rc=$?
             case $rc:$am_said in
@@ -383,11 +385,12 @@ account-mod)
                 *'invalid option: refused')
                     printf 'agent-state account-mod: a restart put another claude in %s, so %s was not written\n' "$pane" "$am_word" >&2
                     exit 3 ;;
-                *'ambiguous option: '*) ;;
+                *'option: ') ;;
                 *) return "$rc" ;;
             esac
         done
-        am_said=$(tmux "$@" 2>&1)
+        am_said="tmux cut the claude test $pane three times"
+        return 1
     }
     am_word=$3
     # token writes the pane's mark too, on or refused, so an answer waits for one call (#3088). A
