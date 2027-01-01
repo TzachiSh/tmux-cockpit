@@ -106,7 +106,7 @@ reads. The lines:
   plan's, a restore's or `resume`'s pane listing), `pane dirs` (goto's and
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
-  which tmux-jump and agent-state's account-mod held read), `sessions listing`
+  which agent-state's account-mod held reads), `sessions listing`
   (the sessions picker's), `restore read %5` (a restore's read of one pane),
   `bill read %5` (accounts switch's, and R's, read back of the bill it wrote, #2774),
   `restart mod wait %5` (R's wait for the account mod in a billed pane, #2868),

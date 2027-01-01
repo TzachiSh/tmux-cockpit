@@ -3679,13 +3679,14 @@ for p in "${JP[@]}"; do ji set -p -t "$p" @panestate needs-input; done
 "$TMUX_REAL" -L "$JO" -f /dev/null new-session -d -s o -x 100 -y 30 \
     "exec env -u TMUX $(tq "$TMUX_REAL") -L $JI attach -t =one" >/dev/null 2>&1
 ju_at() { ji list-clients -F '#{pane_id}'; }
-ju_turns() {                  # <session>: where four presses go, from its first window
+ju_x() { ji capture-pane -p -t "$1" | tr -cd x; }
+ju_turns() {                  # <session>: where four presses go, from its first window, with an x typed right after each
     local i j was got=''
     for i in $(seq 1 "$POLLS"); do [ -z "$(ju_at)" ] || break; sleep 0.1; done
     ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t "=$1:0"
     for i in 1 2 3 4; do
         was=$(ju_at)
-        "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b u
+        "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b u x
         for j in $(seq 1 "$POLLS"); do [ "$(ju_at)" = "$was" ] || break; sleep 0.1; done
         got="$got $(ju_at)"
     done
@@ -3696,6 +3697,9 @@ JN=$(ju_turns one)
 ji new-session -d -t =one -s view
 is "prefix u: with no group, from a group's first session and from its second, each waiting pane in turn" \
    "$JW|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+until_cap "$JI" "${JP[0]}" '*xxxxxx*'
+is "prefix u: a letter typed right after it goes to the agent it opens, not to the pane that is left (#3457)" \
+   "|xxxxxx|xxx|xxx" "$(ju_x "=one:0")|$(ju_x "${JP[0]}")|$(ju_x "${JP[1]}")|$(ju_x "${JP[2]}")"
 # #3287: the keys in one burst, with two letters after them, and then a session number that is not there
 JC=$(ji new-window -d -P -F '#{pane_id}' -t =two:5 'exec cat')
 ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t =one
@@ -3709,7 +3713,7 @@ is "prefix 0, a session's number, a window's number go there, no digit reaches a
    "$JC|abc1|one 1,two 2,four 4,new 3," \
    "$(ju_at)|$(ji capture-pane -p -t "$JC" | head -1)|$(ji list-sessions -O creation -F '#{session_name} #{@cockpit_num}' | tr '\n' ',')"
 ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
-unset -f ji ju_at ju_turns
+unset -f ji ju_at ju_x ju_turns
 fi
 
 echo "== cockpit-board: a message goes from the agent's screen to the agent it names, and is never lost =="
