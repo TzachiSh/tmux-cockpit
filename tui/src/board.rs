@@ -2785,36 +2785,37 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let label = row_label(p, look.ps, g, sessions, name_w.saturating_sub(1 + here_w));
     let rest = name_w.saturating_sub(label.width() + here_w);
     let name_c = if p.ended { th.quote } else { th.value };
-    spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));
+    spans.extend(label_spans(label.clone(), sel, Style::new().fg(name_c).add_modifier(dim), th));
     spans.extend(here);
     spans.push(Span::raw(" ".repeat(rest)));
     spans.push(col(&account(p).unwrap_or_default(), account_w, th.meta));
     let text_c = if rests { th.meta } else { th.value };
-    let (action, action_c) = match () {
-        _ if !wide => ("", th.meta),
-        _ if spent_shown(p) => (SPENT_WORD, th.needs),
-        _ if rests || urgent(p) => ("", th.meta),
-        _ => (p.kind, th.meta),
-    };
+    let action = if wide && !rests && !urgent(p) { p.kind } else { "" };
     let time = time_of(p, look.now);
     // a row that names no action has the room up to its time for the text
     let (action_w, time_w) = if action.is_empty() { (0, time.width()) } else { (ACTION_W, TIME_W) };
     let left = w.saturating_sub(SIGN_W + name_w + account_w + action_w + time_w);
-    // how long nothing came from the agent takes its cells off the end of this one row, so no column keeps room for it
-    let quiet = p.quiet_at.filter(|_| p.state == State::Running && !p.ended);
-    let quiet = quiet
-        .map(|t| format!("quiet {}  ", fmt_age(look.now.saturating_sub(t))))
-        .unwrap_or_default();
-    let left = left.saturating_sub(quiet.width());
+    // a word that only some rows have takes its cells off the end of this one's text, so no column keeps room for it
+    let (word, word_c) = match p.quiet_at.filter(|_| p.works()) {
+        _ if urgent(p) => (format!("{}  ", urgent_word(p)), th.needs),
+        _ if spent_shown(p) => (format!("{SPENT_WORD}  "), th.needs),
+        Some(t) => (format!("quiet {}  ", fmt_age(look.now.saturating_sub(t))), th.behind),
+        None => (String::new(), th.meta),
+    };
+    let left = left.saturating_sub(word.width());
+    // its description in every state, else its title, else its folder. An agent with no name has that in the name's place,
+    // and where it stands there whole it is said once
+    let about = Some(p.label()).filter(|a| label != *a && !label.starts_with(&format!("{a} {} ", g.dot)));
+    let about = about.unwrap_or_default();
     match top::commit(p, look.ps, look.now).filter(|_| commits) {
         Some((_, subject)) => {
-            spans.push(col(&task(p, sel), TASK_W, text_c));
+            spans.push(col(about, TASK_W, text_c));
             spans.push(col(&subject, left.saturating_sub(TASK_W), th.meta));
         }
-        None => spans.push(col(&task(p, sel), left, text_c)),
+        None => spans.push(col(about, left, text_c)),
     }
-    spans.push(Span::styled(quiet, Style::new().fg(th.behind)));
-    spans.push(col(action, action_w, action_c));
+    spans.push(Span::styled(word, Style::new().fg(word_c)));
+    spans.push(col(action, action_w, th.meta));
     let old = p.began().is_some_and(|(t, _)| look.now.saturating_sub(t) >= crate::theme::SINCE[2]);
     let time_c = match () {
         _ if urgent(p) => th.needs,
@@ -2825,19 +2826,12 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     Line::from(spans)
 }
 
-/// What a row says of its agent: the question it waits with or what failed, else its task. The row you are on names the
-/// task of an agent that waits too, as the question stands in the frame over the list.
-fn task(p: &Pane, sel: bool) -> String {
+/// The word for an agent that waits for you or failed, as the frame over the list and its row have it.
+fn urgent_word(p: &Pane) -> &'static str {
     match p.state {
-        _ if needs(p) && !sel => p.question.as_ref().map_or_else(|| p.msg.clone(), |q| q.text.clone()),
-        State::Error if !p.ended && !sel => p.msg.clone(),
-        State::Behind if !p.ended => match left_running(p) {
-            Some((what, 0)) => format!("Runs: {what}"),
-            Some((what, more)) => format!("Runs: {what} and {more} more"),
-            // what ran has ended, and the turn that takes its result has not begun
-            None => "Finished".into(),
-        },
-        _ => p.desc.clone(),
+        State::Error => "Failed",
+        _ if p.question.is_some() => "Asks",
+        _ => "Allow?",
     }
 }
 

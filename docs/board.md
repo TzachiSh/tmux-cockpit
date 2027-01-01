@@ -65,14 +65,14 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
 │    Folder   api                                                                               │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
-│▎ ! Server                    Adds a rate limit to the API                                 4m  │
+│▎ ! Server                    Adds a rate limit to the API                           Asks  4m  │
 │                                                                                               │
 │  ● Tests ←                   Runs the API suite on the new limiter            Run         1m  │
 │  ● Docs                      Writes the page about limits                     Edit       22s  │
 │  ● Builder · shop            Card form: labels for screen readers             Search      9s  │
 │  ● Builder · infra           Moves the DNS records                 quiet 14m  Run        41m  │
 │                                                                                               │
-│  ◑ Site                      Runs: dev server                                             1h  │
+│  ◑ Site                      Builds the new start page                                    1h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -147,12 +147,14 @@ Only after that does the list scroll. The popup is as high as what it lists.
 name gives way first. Its row always shows. When that agent is done or idle, the row stands right over the done line, which
 does not count it. A board opened from a pane with no agent has no `←`.
 
-**A row** has the agent's sign, its name, its account where there are two or more, its task, its last action and its time. A done agent whose changes wait for your
+**A row** has the agent's sign, its name, its account where there are two or more, its description, its last action and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
-question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
-gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
-part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
+question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs has the time since that began. What runs stands in the part over the list. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
+gave of its work with its name, and it stands there in every state. With none it is the session's title, and with no title the
+folder. An agent that waits for you or failed has `Asks`, `Allow?` or `Failed` in red beside its time. The question itself
+stands in the part over the list while you are on that agent, and `i` shows all of it. In a window of 154 columns or more a row also has the agent's newest commit, and the
+part over the list has none. `spent`, in red, stands beside the time for an account that ran out. Such a word takes its room from the end of its own row's
+description, so no column moves.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
@@ -282,11 +284,10 @@ after every fetch. A read that takes over 20 s is left to finish on its own: the
 used when it lands.
 
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
-lost, its turn ended in an error (#2838) or its claude runs in a sandbox (#3037), reads `spent` in place of
-its action, in red, and its tile reads `spent · m switches` after the account's name, while
+lost, its turn ended in an error (#2838) or its claude runs in a sandbox (#3037), reads `spent` beside
+its time, in red, and its tile reads `spent · m switches` after the account's name, while
 `m` is offered on it. A narrow tile drops the model and the context first, then the allowance, then
-the account's name, and shows the context alone only where not even the notice fits. A row under 72
-columns leaves it out ([accounts.md](accounts.md#auto-mode)).
+the account's name, and shows the context alone only where not even the notice fits ([accounts.md](accounts.md#auto-mode)).
 
 ## All details (`i`)
 

@@ -3,7 +3,7 @@
 //! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
 //! the agent's words change and while the selection moves.
 
-use super::{count, dimmed, left_running, needs, pane_word, row_sign, runs, task_time, time_of};
+use super::{count, dimmed, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
 use crate::behind::{Behind, Kind};
 use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
@@ -117,11 +117,17 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         _ if needs(p) => match &p.question {
             Some(q) => Says {
                 choices: q.choices.len(),
-                ..of("Asks", th.needs, &q.text, &q.choices.join(&format!(" {} ", th.g.dot)), age(p.since))
+                ..of(
+                    urgent_word(p),
+                    th.needs,
+                    &q.text,
+                    &q.choices.join(&format!(" {} ", th.g.dot)),
+                    age(p.since),
+                )
             },
-            None => of("Allow?", th.needs, &p.msg, "", age(p.since)),
+            None => of(urgent_word(p), th.needs, &p.msg, "", age(p.since)),
         },
-        State::Error if !p.ended => of("Failed", th.needs, &p.msg, "", age(p.since)),
+        State::Error if !p.ended => of(urgent_word(p), th.needs, &p.msg, "", age(p.since)),
         _ if runs && !p.commands.is_empty() => {
             let c = &p.commands[0];
             Says {
