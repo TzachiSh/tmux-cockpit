@@ -381,8 +381,8 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 ///
 /// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error
 /// keeps its pane and its words, then [`respawn_args`], whose line prints one empty line before
-/// claude starts, so the line tmux draws on a dead pane pushes only that one off, then the unset of
-/// the old claude's account mod marks ([`MOD_RECORD`](data::MOD_RECORD)), then
+/// claude starts, so the line tmux draws on a dead pane pushes only that one off, then the end of the old
+/// claude's state ([`ended_call`](crate::panestate::ended_call)), then the unset of its account mod marks ([`MOD_RECORD`](data::MOD_RECORD)), then
 /// [`RESTARTED`](data::RESTARTED) set to the new process's `#{pane_pid}`, which the new claude's
 /// start note reads (#2671), all behind the switch's draft gate unless the person said yes to
 /// unsent or queued text ([`gated_launch`](crate::fleet::gated_launch)). It then waits up to
@@ -639,9 +639,9 @@ fn resuming(pane: &str, read: &data::Restarting, config: Option<&str>) -> Result
 }
 
 impl Resuming {
-    /// The one tmux call that restarts `pane` and resumes the session, as [`restart`] says. What the
-    /// hooks wrote of the old claude stays until the new one's do, so a resume that fails leaves the
-    /// session for the board's `o`. The switch adds the account it moves to.
+    /// The one tmux call that restarts `pane` and resumes the session, as [`restart`] says. It ends the old claude's
+    /// state, as the new one may have no hooks to. The session's id and the claude's mark stay, so a sweep finds a
+    /// resume that failed. The switch adds the account it moves to.
     pub(crate) fn args(&self, pane: &str) -> Vec<String> {
         let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
             .map(String::from)
@@ -656,6 +656,8 @@ impl Resuming {
         // tmux runs the line with its default shell, and fish, dash, bash and zsh each read `echo;`
         // alike, as they read the rest of the line ([`in_folder`]).
         args.extend(respawn_args(pane, &self.folder, &format!("echo; {}", self.line)));
+        args.push(";".into());
+        args.extend(crate::panestate::ended_call(pane));
         // the account mod's marks were the old claude's: a new claude's mod writes its own at its
         // start, after this call, and one with no mod leaves none that names the old claude
         for o in data::MOD_RECORD {

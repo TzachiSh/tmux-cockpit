@@ -258,18 +258,27 @@ plans. The status line page says it "appears only for claude.ai Pro, Max, and Ul
 subscribers, or behind a Claude apps gateway that sets a spend limit for you"
 (https://code.claude.com/docs/en/statusline, "Fields that may be absent"). The verb reads its
 `five_hour` and `seven_day` windows, not the gateway's `spend_limit`. A payload that carries a
-context figure and neither window unsets the option. The minute is part of the value, so
-figures that stay the same are written once a minute at most.
+context figure and neither window unsets the option.
 
-The payload doesn't say whose limits it has, and it repeats those of the last answer. So the option and
-the account's file get them only when they are surely of the pane's login (#3254):
+The payload doesn't say whose limits it has or how old they are, and it repeats those of the last answer. So the option and
+the account's file get them only from a line that shows a new answer, and only when they are surely of the pane's login (#3254):
 
 - the account mod bills the pane to no other account, and
-- an answer came since that last changed. `@cockpit_rl_from` holds the session's id and the payload's `cost.total_api_duration_ms`,
-  the "Total time spent waiting for API responses in milliseconds", of the first line since then. Once a line of that session has a
-  higher time, the mark is `own`. A line of another session sets the mark anew and proves nothing, as `/clear` starts the
-  time at 0 again. Each write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a
-  new claude's `SessionStart` do. An `own` mark stays through a `/clear`, so the limits do too.
+- an answer came since that last changed. `@cockpit_rl_from` holds what the session's last line showed,
+  `<session id>_<time>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, where the time is the payload's `cost.total_api_duration_ms`,
+  the "Total time spent waiting for API responses in milliseconds". It starts with `own_` once an answer came on the login. Each
+  write that changes the bill unsets it in the same call, as a switch, the mod's `held` and a new claude's `SessionStart` do.
+  The `own_` stays through a `/clear`, so the limits do too.
+- the line shows a new answer: its time is higher than the mark's, or a window has another share or reset under the same time. The
+  second is for a request that is refused because the limit is used up. No run has shown what Claude Code sends then, nor whether
+  such a request adds to the time. A line that is drawn again, as when the permission
+  mode changes, repeats both, and a write would make its old limits look new. A session's first line has nothing to be compared
+  with, as `/clear` and a new claude start the time at 0 again and a resumed conversation may bring old limits, so it counts from the
+  next answer on.
+
+The mark moves to a new answer, and `@panestate_rl` gets its limits, only after the account's file has them. So when Claude Code
+cancels a run between the two, or tmux does not answer, the next line files that answer. This is one tmux call more, only for a
+line that shows something new.
 
 The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
 its limits come with the first answer after it. A payload with no such time never counts, and
@@ -1241,15 +1250,15 @@ a turn's end. With the mode off, or on a server cockpit.tmux has not loaded, whi
 
 `account-auto-all` runs `cockpit-tui accounts auto-all`,
 whose first act is to remove the file. It goes on only if it removed it, so of two runs one alone
-moves panes. While the file is there and the account is closed, a reading 60 s or more after the
-last try starts the run again. A reading that leaves the account open removes the file. Claude Code
+moves panes. While the file is there and the account is closed, a status line 60 s or more after the
+last try starts the run again, also one with no new answer, as a closed account gives none. A new reading that leaves the account open removes the file. Claude Code
 cancels a status line still running when it draws the next (<https://code.claude.com/docs/en/statusline>).
 A start cancelled so leaves the file, so a later reading goes on from there. When `accounts/` takes
 no write, neither the edge nor the reading is kept.
 
 The run takes each pane the board names the account for through the per-pane move. A first reading,
 with nothing kept before it, counts as an edge when it closes the account. The status line keeps
-a reading each time it moves: its minute stamp, a share or a reset. A turn's end runs
+a reading with each new answer. A turn's end runs
 `account-auto` while `@cockpit_switch` and `@cockpit_state_cmd` are set (above, #1604).
 The limits are in docs/accounts.md, "Auto mode".
 
@@ -1635,7 +1644,7 @@ must be a pane id, `%N`, and `--session` must be the session that pane publishes
 | `cockpit-msg list --session <id>` | the unread messages, oldest first: `<msg_id>`, the sender's name and the summary, split by tabs |
 | `cockpit-msg read --session <id> <msg_id>` | the body, and marks the message read |
 | `cockpit-msg send --session <id> <to> <summary>`, the body on stdin | stores the message. It wakes nobody, as only the mod can |
-| `call`, `back`, `seen`, `told`, `full` | the mod's own: one call of the tool, its return, whether a message needs no wake any more, the messages it told, its limit |
+| `call`, `back`, `seen`, `told`, `heard`, `full` | the mod's own: one call of the tool, its return, whether a message needs no wake any more, the messages it told, the notices a turn took, its limit |
 
 `<to>` is a name or a session id that `who` lists (#1668, #3064). An id wins over a name of that form. Names
 are compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. A bare name

@@ -4,18 +4,20 @@
 # popup's command.
 #   popup-ask CLIENT TARGET WIDTH HEIGHT NAME FACT [VAR=VALUE]... -- WORD...
 # NAME and FACT are text: fesc makes them tmux formats here. Each VAR=VALUE goes in with -e,
-# outside the command, so no shell reads one. A refusal is one line on stderr, with status 1: the
-# caller takes any word on stderr as the refusal, whatever the status.
+# outside the command, so no shell reads one.
+# Status 12 says that no popup opened, with why as the last line on stderr. Only the status tells
+# that: bash itself writes to stderr, as it does under a locale this machine lacks. So the popup's
+# command never exits 12.
 set -u
 # shellcheck source=lib/fmt.sh
-. "${BASH_SOURCE[0]%/*}/lib/fmt.sh" || exit 1   # fesc, popup_open
-[ $# -ge 8 ] || { echo "popup-ask: usage: popup-ask CLIENT TARGET WIDTH HEIGHT NAME FACT [VAR=VALUE]... -- WORD..." >&2; exit 1; }
+. "${BASH_SOURCE[0]%/*}/lib/fmt.sh" || { echo "popup-ask: lib/fmt.sh did not load" >&2; exit 12; }   # fesc, popup_open
+[ $# -ge 8 ] || { echo "popup-ask: usage: popup-ask CLIENT TARGET WIDTH HEIGHT NAME FACT [VAR=VALUE]... -- WORD..." >&2; exit 12; }
 client=$1 target=$2 w=$3 h=$4 name=$(fesc "$5") fact=$(fesc "$6")
 shift 6
 tenv=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do tenv+=(-e "$1"); shift; done
-[ $# -ge 2 ] || { echo "popup-ask: no words for the popup" >&2; exit 1; }
+[ $# -ge 2 ] || { echo "popup-ask: no words for the popup" >&2; exit 12; }
 shift
 popup_open "$client" "$target" "$w" "$h" "$name" "$fact" ${tenv[@]+"${tenv[@]}"} -- "$@" ||
-    { printf '%s\n' "$REPLY" >&2; exit 1; }
+    { printf '%s\n' "the window didn't open: $POPUP_WHY" >&2; exit 12; }
 exit "$POPUP_STATUS"
