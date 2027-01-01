@@ -6558,7 +6558,7 @@ ow_got2="$ow_got2|$(ow_restart false) $(ow_msg 0 back)"; ow_msg 0 heard "$(grep 
 ow_got2="$ow_got2|$("$TMUX_REAL" -L "$OWN" display-message -p -t %4 '#{@panestate} #{@cockpit_win_state}')"; ow_got2="$ow_got2|$(ow_restart "$OWD/slow") $(ow_msg 0 back)"
 ow_tell() { printf '{"notices":["ID"],"text":"Cockpit, not the user: %s was closed with %s of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}' "$1" "$2"; }
 is "message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board" \
-   "1 $(ow_tell shop/Tailor 2)|[] 0 [] |[] 3 [] 1 $(ow_tell shop/Painter 3)|done done|[] 3 [] 1 $(ow_tell w/Painter 4)" "$ow_got2"
+   "1 $(ow_tell shop/Tailor 2)|[] 0 [idle] |[] 3 [] 1 $(ow_tell shop/Painter 3)|done done|[] 3 [] 1 $(ow_tell w/Painter 4)" "$ow_got2"
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \
