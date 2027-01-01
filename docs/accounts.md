@@ -82,8 +82,9 @@ window has its time. The popup is as wide as the emails need and as high as its 
 The question is `claude -p /usage`, which makes no model request and uses nothing of the limits. It needs Claude Code 2.1.273.
 It runs in safe mode, so it starts no hook, plugin or MCP server, in the empty folder `tmux-cockpit/anthropic-none`, with
 the environment of the login check below. Cockpit never reads the login's token. The 5-hour and the weekly limit go
-into the account's reading, the file the status line writes too, and the newer one wins. A share never falls before its reset, so a lower one
-under the same reset leaves the kept share, and the row is as new as the answer. The limit of one model goes into
+into the account's reading, the file the status line writes too, and the newer one wins. A share never falls before its reset. So one
+that is 1 lower under the same reset is the kept share rounded otherwise: that one stays, and the row is as new as the answer. One that is
+lower still, or a model's share under its kept one, shows that the answer is old: nothing of it is kept, and the row goes on saying how old its reading is. The limit of one model goes into
 `tmux-cockpit/accounts/<name>.model`, and the status line doesn't know it, so it can be older and then says so. Nothing else
 of the answer is kept. Claude Code first adds up the old conversations of the account's folder, so an account with
 gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
@@ -91,7 +92,8 @@ in the same folder and environment just before, so a `claude` that picks its ver
 
 A row says `reading…` while its account is asked, and how old its reading is once that is over 5 minutes. When the
 limits can't be read, a row with nothing to show says why, and the line under the list says what to do. Claude Code can
-give figures up to 60 minutes old when its own request is refused, and doesn't say so, so cockpit can't either.
+give figures up to 60 minutes old when its own request is refused, and doesn't say so. Cockpit sees it only where a share is
+lower than the kept one, as above. Else the row shows them as new.
 
 The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and

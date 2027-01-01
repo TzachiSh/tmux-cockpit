@@ -77,23 +77,25 @@ fn model_path(root: &Path, name: &str) -> PathBuf {
     root.join(super::DIR).join(format!("{name}.model"))
 }
 
+/// What a model's file holds: when it was read, the share, the reset and the model's name. None for an empty one.
+fn model_fields(text: &str) -> Option<(u64, u8, Option<u64>, &str)> {
+    let mut w = text.trim_end().splitn(4, ' ');
+    let (at, used, reset, name) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next()?, w.next()?);
+    let reset = if reset == "-" { None } else { Some(reset.parse().ok()?) };
+    Some((at, Some(used).filter(|u| *u <= 100)?, reset, name))
+}
+
 /// The model limit kept for `name` at `now`: none past its reset, or for a file that holds none.
 pub(crate) fn model(root: &Path, name: &str, now: u64) -> Option<Model> {
     let text = std::fs::read_to_string(model_path(root, name)).ok()?;
-    let mut w = text.trim_end().splitn(4, ' ');
-    let (at, used, reset, name) = (w.next()?.parse::<u64>().ok()?, w.next()?.parse().ok()?, w.next()?, w.next()?);
+    let (at, used, reset, name) = model_fields(&text)?;
     let left = match reset {
-        "-" => None,
-        r => Some(
-            r.parse::<u64>()
-                .ok()?
-                .checked_sub(now)
-                .filter(|s| (1..=crate::data::RESET_MAX).contains(s))?,
-        ),
+        None => None,
+        Some(r) => Some(r.checked_sub(now).filter(|s| (1..=crate::data::RESET_MAX).contains(s))?),
     };
     Some(Model {
         name: crate::pick::clean(name),
-        used: Some(used).filter(|u| *u <= 100)?,
+        used,
         left,
         age: now.saturating_sub(at),
     })
@@ -246,20 +248,30 @@ pub(crate) fn ask(root: &Path, name: &str, dir: Option<&Path>, claude: &str, go:
     keep(root, name, &all, crate::data::sessions::now()).or_else(|e| failed(&e))
 }
 
-/// Writes `all` as read at `now`. A share under the kept one of the same reset is older, or rounded otherwise, as no
-/// share falls before its reset. The kept one then stays, and is as new as this answer. The reading goes through the
-/// status line's own rule ([`plan::note`]). One that closes the account leaves the mark by which the next status line starts auto mode. The
-/// model's file is written last, and with no model too: its time says that the ask is done.
+/// Writes `all` as read at `now`, the reading by the status line's own rule ([`plan::note`]). No share falls before its
+/// reset. So one that is 1 under the kept one can be the status line's rounded otherwise: the kept one stays and counts as
+/// read now. One further under it, or a model's under its kept one, which came from here too, shows an old answer: nothing
+/// of it is kept, and the row goes on saying how old its reading is. A reading that closes the account leaves the mark by
+/// which the next status line starts auto mode. The model's file is written last and each time, as its time says that the
+/// ask is done.
 fn keep(root: &Path, name: &str, all: &Limits, now: u64) -> Result<(), String> {
     let reset = |r: Option<u64>| r.map_or("-".into(), |r| r.to_string());
     let kept = |n: &str| super::reading(root, n);
+    let model_file = format!("{name}.model");
+    let held = std::fs::read_to_string(model_path(root, name)).unwrap_or_default();
+    let mut old = match (model_fields(&held), &all.model) {
+        (Some((_, used, r, was)), Some(new)) => was == new.0 && plan::lower_window(Some((used, r)), Some((new.1, new.2))),
+        _ => false,
+    };
     let mut windows = all.windows;
     if let Some((_, was)) = kept(name).ok().flatten().and_then(|k| crate::data::reading_fields(&k)) {
-        for (new, was) in windows.iter_mut().zip(was) {
-            if plan::lower_window(was, *new) {
-                *new = was;
-            }
+        for (new, was) in windows.iter_mut().zip(was).filter(|(new, was)| plan::lower_window(*was, **new)) {
+            old |= was.zip(*new).is_some_and(|(was, new)| was.0 - new.0 > 1);
+            *new = was;
         }
+    }
+    if old {
+        return replace(root, &model_file, &held);
     }
     let [five, week] = windows.map(|w| w.map_or("-_-".into(), |(used, r)| format!("{used}_{}", reset(r))));
     let reading = format!("{}_{five}_{week}", now / 60 * 60);
@@ -277,7 +289,7 @@ fn keep(root: &Path, name: &str, all: &Limits, now: u64) -> Result<(), String> {
     let model = all.model.as_ref().map_or(String::new(), |(model, used, r)| {
         format!("{} {used} {} {model}\n", now / 60 * 60, reset(*r))
     });
-    replace(root, &format!("{name}.model"), &model)
+    replace(root, &model_file, &model)
 }
 
 fn replace(root: &Path, file: &str, text: &str) -> Result<(), String> {

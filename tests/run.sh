@@ -4914,25 +4914,38 @@ until_file "$aswd/log" '*moved from 3 to main*'
 is "#2955: a turn's end whose first start of auto mode tmux loses still restarts the pane on a closed account, once" \
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
-# The accounts window asks account 3's claude for its limits and finds it used up before a status line does:
-# the next status line still starts auto mode.
+# The accounts window asks account 3's claude for its limits. A share 1 under the kept one is that one rounded
+# otherwise and counts as read now. One 12 under it is of an old answer: the reading keeps its age. One it finds used
+# up before a status line does still lets the next status line start auto mode.
 asw_mark '0 own'
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -p -t "$aswp" @panestate done \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" >/dev/null 2>&1
-rm -f "$aswd/starts" "$aswd/log" "$aswd/state/tmux-cockpit/accounts/"*
-printf '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":100,"resets_at":"%s"},{"kind":"weekly_all","percent":0,"resets_at":null}]}}}\n' \
-    "$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%S.5+00:00)" > "$aswd/usage3"
-"$TMUX_REAL" -L "$ASW" new-window -d -t t: -n accounts "env HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") \
-    COCKPIT_LOG=$(tq "$aswd/log") COCKPIT_CLAUDE=$(tq "$aswd/zzclaude") $(tq "$COCKPIT_TUI_BIN") accounts pick" >/dev/null 2>&1
-until_cap "$ASW" t:accounts '*account 3*100%*0%*' && aswsee=shown || aswsee=unseen
-"$TMUX_REAL" -L "$ASW" kill-window -t t:accounts >/dev/null 2>&1
+aswk="$aswd/state/tmux-cockpit/accounts"
+asw_pick() {                  # <5-hour share> <weekly share> <what the window shows>: account 3's claude gives the shares
+    printf '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":%s,"resets_at":"%s"},{"kind":"weekly_all","percent":%s,"resets_at":null}]}}}\n' \
+        "$1" "$(date -u -d "@$aswr" +%Y-%m-%dT%H:%M:%S.5+00:00)" "$2" > "$aswd/usage3"
+    "$TMUX_REAL" -L "$ASW" new-window -d -t t: -n accounts "env HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") \
+        COCKPIT_LOG=$(tq "$aswd/log") COCKPIT_CLAUDE=$(tq "$aswd/zzclaude") $(tq "$COCKPIT_TUI_BIN") accounts pick" >/dev/null 2>&1
+    # the model's file is written last
+    until_out '*3.model*' ls "$aswk"
+    until_cap "$ASW" t:accounts "$3" && aswsee="$aswsee|shown" || aswsee="$aswsee|unseen"
+    "$TMUX_REAL" -L "$ASW" kill-window -t t:accounts >/dev/null 2>&1
+}
+aswsee=; aswr=$(( $(date +%s) + 3600 )); aswt=$(( $(date +%s) / 60 * 60 - 720 ))
+for aswi in 71 60; do
+    rm -f "$aswk/"*; echo "${aswt}_72_${aswr}_5_-" > "$aswk/3"
+    asw_pick "$aswi" 5 '*account 3*72%*5%*'
+    case $(cat "$aswk/3") in "${aswt}_72_${aswr}_5_-") aswsee="$aswsee old" ;; *"_72_${aswr}_5_-") aswsee="$aswsee new" ;; *) aswsee="$aswsee other" ;; esac
+done
+rm -f "$aswd/starts" "$aswd/log" "$aswk/"*
+asw_pick 100 0 '*account 3*100%*0%*'
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
 asw_line 4 2; asw_line 5 2   # the limits count from the new claude's next answer on
 until_file "$aswd/log" '*moved from 3 to main*'
 is "the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode" \
-    "shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
+    "|shown new|shown old|shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
-unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line
+unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line asw_pick
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
