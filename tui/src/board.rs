@@ -2750,7 +2750,7 @@ struct Look<'a> {
     /// the row's columns before the sign and those behind it
     lead: usize,
     w: usize,
-    /// the columns of the longest account of the list, 0 with none to tell
+    /// the columns of the longest account of the list, and at least those of `account ?`, 0 with none to tell
     account_w: usize,
     /// the epoch seconds of the read
     now: u64,
@@ -2763,7 +2763,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
     let (sign, sign_c) = row_sign(th, p, look.now);
     let wide = w >= ACTION_FROM;
-    // every width goes by the window alone, so that nothing moves when a name comes or goes
+    // the name's column goes by the window alone, so that nothing moves when an agent comes or goes
     let sessions = w >= SESSION_FROM;
     let name_w = match () {
         _ if sessions => NAME_AND_SESSION_W,
@@ -2994,7 +2994,11 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             ps: v.panes,
             lead,
             w: w - lead,
-            account_w: v.panes.iter().filter_map(account).map(|a| a.width()).max().unwrap_or(0),
+            account_w: (v.panes.iter().filter_map(account))
+                // a new agent is `account ?` until its first hook, and no row moves when its account is known
+                .map(|a| a.width().max(crate::data::accounts::shown(crate::data::accounts::UNSEEN).width()))
+                .max()
+                .unwrap_or(0),
             now: nav.clock,
             th,
         };

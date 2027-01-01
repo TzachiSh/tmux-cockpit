@@ -53,7 +53,8 @@ when tmux cut its read of the pane.
   One that ran before cockpit was updated to this keeps the name of its folder's account until its next hook. `m` and auto
   mode leave an agent whose own key pays.
 - A pane in a folder that is no account says `account ?` too. So does a claude whose hooks have said nothing yet, also in a pane
-  where another one ran before: a name holds only for the very process the hooks named, or the one `m` or `R` started there.
+  where another one ran before: a name holds only for the very process the hooks named, or the one that `m` or `R` resumed there.
+  Where `m` starts a new session, it says `account ?` until the first hook, and all the time in an account without cockpit's hooks.
 - The board reads a transcript under the `projects` dir of any account, after its
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
