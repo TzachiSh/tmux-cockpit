@@ -827,8 +827,9 @@ line `review-gate --concede: <why>; nothing recorded` when `lib/tui.sh` or `lib/
 load, when the env scrub is on and no tmux server answers for the state folder, and when the board
 is one the plugin refuses or older than the plugin. `cockpit-tui concede`'s own refusals pass
 through as `cockpit-tui concede: <why>; nothing recorded`, exit 1. Both the count and the concession
-are keyed on the pane *and* its tmux server, so a private `tmux -L` socket cannot fire either on the
-live server's same-numbered pane. Files under the older pane-only names are ignored, and the `rm -rf
+are keyed on the pane *and* its tmux server, its socket and its pid, so neither a private `tmux -L`
+socket nor the server before a restart can fire either on a same-numbered pane (#3428). Files under
+older names, with no server or no pid, are ignored, and the `rm -rf
 ~/.local/state/tmux-cockpit/review` purge above clears them. Re-run `install.sh` after upgrading:
 the `cockpit-concede` skill is a symlink, and a box installed before it has none. That skill tells
 the agent when to concede. The goal itself stays set either way, since only Claude Code can clear
