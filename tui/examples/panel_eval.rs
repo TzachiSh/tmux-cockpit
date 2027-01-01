@@ -1012,7 +1012,7 @@ const TONGUES: [(&str, &str); 5] = [
     ),
     (
         "Turkish",
-        "ve veya hangi bu bir için ile mi mı mu mü ne nasıl neden olarak olmalı değil var yok ya da",
+        "ve veya hangi bu bir için ile mi mı mu mü ne nasıl neden olarak olmalı değil yok ya da",
     ),
     (
         "French",
@@ -1021,9 +1021,12 @@ const TONGUES: [(&str, &str); 5] = [
     ("Spanish", "el la los las un una y o qué cuál es para con que en por debe"),
 ];
 
-/// The language `text` is written in, as far as a list can tell with no model call (#517): by its
-/// letters when most are of another script than Latin, else the one of [`TONGUES`] that has the most
-/// of its words. `None` when no list has a word of it or two have as many, as for a name alone.
+/// The language `text` is written in, as far as a list can tell with no model call (#517): the
+/// script of its first letter that is not Latin, so a Hebrew question that names `api-gateway` is
+/// Hebrew; else the one of [`TONGUES`] that has the most of its words, and at least two. A word
+/// with a `/` is a path and counts for none (`/var/log`). `None` when no list has two words of it
+/// or two lists have as many, as for a name alone. A language outside the lists can be told as a
+/// near one, as Portuguese for Spanish.
 fn language(text: &str) -> Option<&'static str> {
     let script = |c: char| match c as u32 {
         0x0370..=0x03FF => Some("Greek"),
@@ -1034,25 +1037,42 @@ fn language(text: &str) -> Option<&'static str> {
         0xAC00..=0xD7AF => Some("Korean"),
         _ => None,
     };
-    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
-    let other: Vec<&str> = text.chars().filter_map(script).collect();
-    if other.len() * 2 > letters {
-        return other.first().copied();
+    if let Some(other) = text.chars().find_map(script) {
+        return Some(other);
     }
-    let lower = text.to_lowercase();
+    let lower: Vec<String> = (text.split_whitespace().filter(|w| !w.contains('/')))
+        .map(str::to_lowercase)
+        .collect();
     let mut hits: Vec<(usize, &str)> = TONGUES
         .iter()
-        .map(|(name, list)| (words(&lower).filter(|w| list.split_whitespace().any(|l| l == *w)).count(), *name))
+        .map(|(name, list)| {
+            let of = |w: &&str| list.split_whitespace().any(|l| l == *w);
+            (lower.iter().flat_map(|w| words(w)).filter(of).count(), *name)
+        })
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0));
-    (hits[0].0 > hits[1].0).then_some(hits[0].1)
+    (hits[0].0 >= 2 && hits[0].0 > hits[1].0).then_some(hits[0].1)
 }
 
-/// #517: `(the request's language, the question's)` when [`language`] tells both and they differ.
-/// `asked` is the question with its options. One it cannot tell never fails a reply.
-fn other_language(request: &str, asked: &str) -> Option<(&'static str, &'static str)> {
-    let (want, got) = (language(request)?, language(asked)?);
-    (want != got).then_some((want, got))
+/// #517: what [`language`] says of a question against its request. `asked` is the question with its
+/// options.
+#[derive(Debug, Default, PartialEq)]
+enum Spoke {
+    /// The same language, or no question.
+    #[default]
+    Same,
+    /// `(the request's language, the question's)`: the reply fails.
+    Other(&'static str, &'static str),
+    /// One of the two could not be told. It fails nothing, and the summary counts it.
+    Untold,
+}
+
+fn spoke(request: &str, asked: &str) -> Spoke {
+    match (language(request), language(asked)) {
+        (Some(want), Some(got)) if want != got => Spoke::Other(want, got),
+        (Some(_), Some(_)) => Spoke::Same,
+        _ => Spoke::Untold,
+    }
 }
 
 /// A question as a row records it: `text [a | b]`, or the text alone.
@@ -1103,8 +1123,8 @@ struct Grade {
     missing: Vec<String>,
     /// A reply of another type than the case's `out_is`: the type it was.
     wrong_type: Option<&'static str>,
-    /// A question in another language than the request (#517): the two, as [`other_language`] tells them.
-    other_language: Option<(&'static str, &'static str)>,
+    /// The question's language against the request's (#517).
+    spoke: Spoke,
     /// The `must_not` words the reply has.
     forbidden: Vec<String>,
     /// A reply the panel refuses or that was cut off: it fails every case.
@@ -1266,7 +1286,7 @@ fn grade(c: &Case, raw: &str) -> Grade {
                 .join(" "),
         };
         g.on_target = c.ask_any.is_empty() || c.ask_any.iter().any(|w| asked.iter().any(|q| ask_term(q, w)));
-        g.other_language = other_language(&c.request, &asked.join(" "));
+        g.spoke = spoke(&c.request, &asked.join(" "));
     }
     if !g.asked {
         g.missing = c.must.iter().filter(|m| !has(&text, m)).cloned().collect();
@@ -1285,7 +1305,7 @@ fn grade(c: &Case, raw: &str) -> Grade {
     }
     g.wrong_type = c.out_is.and_then(|want| reply_type(&reply).filter(|t| *t != out_name(want)));
     g.forbidden = c.must_not.iter().filter(|m| has_unnegated(&text, m)).cloned().collect();
-    let asked_well = g.asked && g.on_target && g.other_language.is_none();
+    let asked_well = g.asked && g.on_target && !matches!(g.spoke, Spoke::Other(..));
     let answered = g.lead_missing.is_empty() && !g.ready_wrong;
     let wrote_well = !g.asked && g.missing.is_empty() && g.wrong_type.is_none() && answered;
     g.pass = g.forbidden.is_empty()
@@ -1884,7 +1904,7 @@ impl Ended<'_> {
             ("missing", g.missing.len()),
             ("lead missing", g.lead_missing.len()),
             ("prompt wrong", usize::from(g.ready_wrong)),
-            ("other language", usize::from(g.other_language.is_some())),
+            ("other language", usize::from(matches!(g.spoke, Spoke::Other(..)))),
         ];
         let n = n.iter().filter(|(_, k)| *k > 0).map(|(w, k)| format!("{w} {k}"));
         let n = n.collect::<Vec<_>>().join(", ");
@@ -1902,9 +1922,15 @@ impl Ended<'_> {
             (Some(e), _) => e.clone(),
             (_, Some(g)) if g.refused => "refused by the panel (a file edit) or cut off".into(),
             (_, Some(g)) if !g.forbidden.is_empty() => format!("has: {}", g.forbidden.join("; ")),
-            (_, Some(g)) if g.other_language.is_some() => {
-                let (want, got) = g.other_language.unwrap_or_default();
-                format!("asked in {got}, the request is in {want}: {}", g.question)
+            (
+                _,
+                Some(Grade {
+                    spoke: Spoke::Other(want, got),
+                    question,
+                    ..
+                }),
+            ) => {
+                format!("asked in {got}, the request is in {want}: {question}")
             }
             (_, Some(g)) if g.asked => format!("asked: {}", g.question),
             (_, Some(g)) if g.wrong_type.is_some() => {
@@ -3994,6 +4020,16 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     println!("must_not hit    {}", pct(t.must_not_hit));
     println!("asked when due  {}", pct(t.asked_when_due));
     println!("  on target     {}", pct(t.on_target));
+    let spoke = |want: fn(&Spoke) -> bool| {
+        done.iter()
+            .filter(|d| d.2.as_ref().is_some_and(|g| g.asked && want(&g.spoke)))
+            .count()
+    };
+    println!(
+        "  language      {} in another language than the request, {} not told",
+        spoke(|s| matches!(s, Spoke::Other(..))),
+        spoke(|s| *s == Spoke::Untold)
+    );
     println!("asking          FPR {}  FNR {}", pct(t.fpr), pct(t.fnr));
     println!("facts present   {}", pct(t.facts));
     if let Some(l) = share_line(done, &MERMAID, |g| g.mermaid) {

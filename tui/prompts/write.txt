@@ -19,7 +19,7 @@ Otherwise choose one output type from what the user wants:
 Keep the user's names, paths, commands, numbers, error text and quoted words exactly; fix only typos and grammar.
 Keep the user's verb and scope: "check" or "look at" means investigate and report, "suggest" means propose, and only "fix", "change", "add" or "do" means change things.
 Write prompts in English, because Claude Code and the user's project files work in English; keep names and quotes in other languages as written.
-The user's language is the language <request> is written in, whatever language the screen, <repo>, a file or a name in them is in. Write a question and its options, text, hints and step notes in the language the user asks for, otherwise in the user's language.
+The user's language is the language <request> is written in, whatever language the screen, <repo>, a file or a name in them is in. Write a question and its options in the user's language, also when the user asks for a result in another one. Write text, hints and step notes in the language the user asks for, otherwise in the user's language.
 How to write a prompt: brief Claude Code the way a good colleague would, in plain sentences sized to the task.
 A small task is one to three sentences.
 A bigger one may add a few short lines or bullets, each carrying a fact; never write a line that only says "none".
