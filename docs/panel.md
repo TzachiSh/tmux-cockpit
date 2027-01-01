@@ -1531,10 +1531,7 @@ writes over it, and its text goes to a tmux buffer.
 After the state the file has a line with `pane:` and the claude, then the folder ended by a NUL, and then the text of what
 it holds. The claude and the folder are those that the panel was opened on, and either may be empty. The line is empty when
 the state names the pane of each text it has.
-The 1 MiB counts all of it. Up to version 11 these were four files, `.state`, `.claude`, `.wd` and
-`.text`. The next panel on that server makes one file of them, and a text that can't go into one goes to a tmux buffer.
-A cockpit from before does not know the new file. After a step back to one, the draft stays on disk for up to
-24 h and opens again only in the new version.
+The 1 MiB counts all of it.
 
 The state is version 12: a `cockpit-panel-state 12` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
