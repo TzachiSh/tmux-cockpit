@@ -37,8 +37,8 @@ const SAVE_MAX: u64 = 4 << 20;
 enum Trigger {
     /// `cockpit-tui layout save`, by hand or the saves picker's `s`
     Manual,
-    /// `layout save --auto event`: the debounced bump that cockpit.tmux's `window-linked` and
-    /// `after-split-window` hooks, a new Claude session (`cockpit-tui hook session` and
+    /// `layout save --auto event`: the debounced bump that cockpit.tmux's `window-linked`,
+    /// `pane-moved` and `after-split-window` hooks, a new Claude session (`cockpit-tui hook session` and
     /// `sub-reconcile`) and a launch of claude under the id the pane holds (`hook session`, #2077)
     /// run
     Event,

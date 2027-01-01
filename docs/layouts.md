@@ -343,7 +343,7 @@ on top.
   that line (docs/install.md).
 
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
-  runs from its `[10]` hooks on `window-linked` and `after-split-window`, and cockpit-tui's
+  runs from its `[10]` hooks on `window-linked`, `pane-moved` and `after-split-window`, and cockpit-tui's
   hook when it saves a new session id, `hook session` for `agent-state session` and
   `hook sub-reconcile` for its `Stop` alike, or when `hook session` sees a launch of
   claude under the id the pane holds (#2077), so the session is in a save a second
