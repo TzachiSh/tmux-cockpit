@@ -472,9 +472,10 @@ fn the_list_names_each_agents_account() {
         set_fields(&row, fields)
     });
     r.rows(&rows.collect::<Vec<_>>());
-    let mut ps = board::arrange(&[], list_panes().unwrap(), &mut None);
-    // with no state it rests, and the list shows such a row where the board was opened from it
-    ps.iter_mut().for_each(|p| p.here = p.name == "after");
+    let mut read = list_panes().unwrap();
+    // the one with no state yet rests, and the list hides it until `d`
+    read.iter_mut().for_each(|p| p.state = cockpit_tui::data::State::Running);
+    let ps = board::arrange(&[], read, &mut None);
     let th = cockpit_tui::theme::Theme::fixed();
     for w in [150, 97, 44] {
         for (name, _, account) in &agents {
@@ -507,7 +508,9 @@ fn the_list_names_each_agents_account() {
             let screen = t.backend().to_string();
             let named: Vec<&str> = screen.lines().filter(|l| l.contains(name)).collect();
             // the part over the list first, and its row of the list last. A narrow row has no room for the account
-            let (over, row) = (named[0], named[named.len() - 1]);
+            let (Some(over), Some(row)) = (named.first(), named.last()) else {
+                panic!("{name} at {w}:\n{screen}")
+            };
             let says = |l: &str| l.trim_matches('"').split("  ").any(|cell| cell.trim() == *account);
             assert!(says(over) && (w < 72 || says(row)), "{name}, {account}:\n{screen}");
         }
