@@ -67,7 +67,7 @@ pane, and the board then names no account for that pane
 ([reference/states.md](reference/states.md), #1601, #2401).
 
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
-pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
+pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + q` does that for you. It
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
 5-hour and the weekly window a bar of what is used, the share used and the time to the reset. An account
 whose name is a number reads `account 2`. A window that is low has a `⚠`, and its time has its colour. One that runs
