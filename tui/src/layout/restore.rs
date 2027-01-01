@@ -183,7 +183,8 @@ fn split(at: &[u32]) -> String {
 /// [`PaneFate::Resumed`] ([`super::conversation`], #2859), and one whose Claude Code no live pane runs is
 /// `missing`. A saved pane that is left when each live pane has one is [`PaneFate::Gone`] (#3337).
 fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
-    let mut free: Vec<&LayoutPane> = live.iter().filter(|p| p.session == win.session && p.window == index).collect();
+    let here = |p: &&LayoutPane| p.session == win.session && p.window == index;
+    let mut free: Vec<&LayoutPane> = live.iter().filter(here).collect();
     let mut left: Vec<&mut PanePlan> = Vec::new();
     for p in &mut win.panes {
         let Run::Claude { id: Some(id), .. } = &p.run else {
@@ -194,7 +195,11 @@ fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
         let runs = |l: &&LayoutPane| l.claude_session.as_ref() == Some(id);
         if let Some(at) = free.iter().position(runs) {
             free.remove(at);
-        } else if let Some(l) = free.iter().copied().chain(live).find(|l| super::conversation(l) == Some(id)) {
+        // a pane of this window that is not free has its saved pane: a second one saved with that session is missing
+        } else if let Some(l) = (free.iter().copied())
+            .chain(live.iter().filter(|l| !here(l)))
+            .find(|l| super::conversation(l) == Some(id))
+        {
             free.retain(|f| f.id != l.id);
             p.fate = PaneFate::Resumed {
                 id: short(id).to_string(),
