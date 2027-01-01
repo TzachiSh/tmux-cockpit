@@ -20,12 +20,13 @@ use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 /// What a hint gives way by when a key line is too long, the lowest first: Enter's own act stays longest, then the
-/// key of the help, where all the others stand, then the way out, then the board's live screen, which a tap hides.
-fn rank(k: &str) -> u8 {
-    match k {
-        "Enter" => 4,
-        "?" | "F1" => 3,
-        _ if k == "q" || k.starts_with("esc") => 2,
+/// key of the help, where all the others stand, then the way out, then the answer to an agent that asks, then the board's live screen, which a tap hides.
+fn rank((k, does): &(String, String)) -> u8 {
+    match k.as_str() {
+        "Enter" => 5,
+        "?" | "F1" => 4,
+        _ if k == "q" || k.starts_with("esc") => 3,
+        "a" if does == "answer" => 2,
         "w" => 1,
         _ => 0,
     }
@@ -33,7 +34,7 @@ fn rank(k: &str) -> u8 {
 
 /// Takes out the last hint of the lowest [`rank`].
 fn drop_one(ps: &mut Vec<(String, String)>) {
-    if let Some(i) = (0..ps.len()).rev().min_by_key(|&i| rank(&ps[i].0)) {
+    if let Some(i) = (0..ps.len()).rev().min_by_key(|&i| rank(&ps[i])) {
         ps.remove(i);
     }
 }
