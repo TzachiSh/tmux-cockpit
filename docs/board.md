@@ -116,7 +116,7 @@ password, key or token shows as `[hidden]`.
 end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the
 one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
 of its own under the folder, `Runs`, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
-the frame. `i` lists them all in full, each with its time. Work that ended leaves the board at the next read, about a
+the frame. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
 second later.
 
 The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
