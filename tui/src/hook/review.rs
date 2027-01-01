@@ -33,14 +33,26 @@ pub const REWAKE_CAP: &str = "@cockpit_rewake_cap";
 /// The most of a concession's line kept, in characters, as review-gate kept it (#52).
 const MOST: usize = 400;
 
-/// The key of `pane` on the server `tmux` names, TMUX's value: its socket path, the field before
-/// the first comma, with each `_` doubled and then each `/` as `_.`, then `-` and the pane's
-/// number. Pane ids are per server, so the socket joins the key (#88), and the encoding is prefix
-/// free.
-pub fn key(tmux: &str, pane: &str) -> String {
+/// `pane` on the socket `tmux` names, TMUX's value or a socket path: the socket path, the field
+/// before the first comma, with each `_` doubled and then each `/` as `_.`, then `-` and the pane's
+/// number. Pane ids are per server, so the socket joins the name (#88), and the encoding is prefix
+/// free. It names no file by itself: a pane number comes again with the next server on the socket
+/// ([`key`], #3428).
+pub fn socket_pane(tmux: &str, pane: &str) -> String {
     let sock = tmux.split(',').next().unwrap_or_default();
     let n = pane.strip_prefix('%').unwrap_or(pane);
     format!("{}-{n}", sock.replace('_', "__").replace('/', "_."))
+}
+
+/// The key of `pane` on the server `tmux` names, TMUX's value: [`socket_pane`], then `-` and the
+/// server's pid, TMUX's second field. A pane id starts again at `%0` with each server, so without
+/// the pid a concession would end a turn of the next server's pane of that number (#3428). The
+/// pid alone, with no start time: `concede` runs in the agent's shell and review-gate in its hook,
+/// one of them maybe in a sandbox with a /proc of its own, and both must get the same key from
+/// TMUX. These files last one turn, and a concession an hour at most.
+pub fn key(tmux: &str, pane: &str) -> String {
+    let pid = tmux.split(',').nth(1).unwrap_or_default();
+    format!("{}-{pid}", socket_pane(tmux, pane))
 }
 
 /// `cockpit-tui concede LINE`: the line, its first [`MOST`] characters, as the concession of the

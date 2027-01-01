@@ -29,6 +29,7 @@ use unicode_width::UnicodeWidthStr;
 
 /// What the search line asks for while a session is renamed.
 const NEW_NAME: &str = "New name";
+const GONE: &str = "that session is gone";
 
 const USAGE: &str = "cockpit-tui sessions [--needs] [--current $N]";
 const REFRESH: Duration = Duration::from_secs(2);
@@ -193,19 +194,26 @@ impl View {
     }
 
     /// A refresh: states and ages move, the order does not. A session that went
-    /// takes an armed kill or a rename with it.
+    /// takes an armed kill with it. A rename stays until `Enter` or `esc`: closed by
+    /// itself, the rest of the typed name would be keys of the list (#3435).
     pub fn refresh(&mut self, fresh: Vec<Sess>, now: u64, area: Rect) {
         let ids: Vec<String> = self.sess.iter().map(|s| s.id.clone()).collect();
         self.sess = sessions::freeze(&ids, fresh, self.needs && self.only);
         self.now = now;
         self.pick.set_rows(rows(&self.sess), area);
-        let gone = match &self.mode {
+        if self.gone() {
+            if matches!(self.mode, Mode::Armed { .. }) {
+                self.leave();
+            }
+            self.refuse(GONE);
+        }
+    }
+
+    /// Whether the session of the kill or the rename went.
+    fn gone(&self) -> bool {
+        match &self.mode {
             Mode::Armed { id, .. } | Mode::Rename { id, .. } => !self.sess.iter().any(|s| s.id == *id),
             Mode::Normal => false,
-        };
-        if gone {
-            self.leave();
-            self.note = Some(format!("{} that session is gone", self.g.error));
         }
     }
 
@@ -322,6 +330,7 @@ impl View {
 
     fn rename_key(&mut self, k: KeyEvent) -> Step {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let gone = self.gone();
         let Mode::Rename { id, old, raw, buf } = &mut self.mode else {
             return Step::Continue;
         };
@@ -333,6 +342,9 @@ impl View {
             KeyCode::Enter => {
                 let (id, old, raw, new) = (id.clone(), old.clone(), raw.clone(), sessions::clean_name(buf));
                 self.leave();
+                if gone {
+                    return self.refuse(GONE);
+                }
                 if new.is_empty() || new == old {
                     return self.refuse("the name is empty or unchanged");
                 }
@@ -350,7 +362,7 @@ impl View {
             _ => {}
         }
         self.pick.entry = Some((NEW_NAME, buf.clone()));
-        Step::Continue
+        if gone { self.refuse(GONE) } else { Step::Continue }
     }
 
     /// `tapped`: it came from a tap on its hint.
@@ -536,6 +548,7 @@ impl View {
         let e = "Enter";
         match &self.mode {
             Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", "back", self.rows(area).map(usize::from)),
+            Mode::Rename { .. } if self.gone() => vec![h("esc", "back")],
             Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "back")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
                 vec![h(e, "create"), h("F1", "keys"), h("esc", "close")]

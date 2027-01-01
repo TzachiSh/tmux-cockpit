@@ -841,7 +841,7 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
 }
 
 /// `a` as tmux takes it whole: tmux reads a `;` at the end of an argument as the end of its command, so a name
-/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] and [`tmux_waits`] pass each
+/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] passes each
 /// argument through here. A `;` alone does end a command, so a value that can be just `;` goes through
 /// [`crate::branch::semi_esc`], whose `\;` stays.
 fn whole(a: &str) -> String {
@@ -881,26 +881,6 @@ fn tmux_on(c: &[String], args: &[&str], input: Stdio) -> Result<String, TmuxErro
         Some(code) => format!("tmux exited {code}"),
         None => "tmux was killed by a signal".into(),
     }))
-}
-
-/// The exit status of a tmux call that waits for the person, as a popup does until it closes, so it has no
-/// [`TMUX_WAIT`]. Any word from tmux is its refusal.
-pub(crate) fn tmux_waits(args: &[&str]) -> Result<i32, String> {
-    let argv = tmux_argv();
-    let (Some(bin), false) = (argv.first(), refuses(&argv)) else {
-        return Err(UNREACHABLE.into());
-    };
-    let ran = Command::new(bin)
-        .args(&argv[1..])
-        .args(args.iter().map(|a| whole(a)))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
-    if !said.is_empty() {
-        return Err(said);
-    }
-    ran.status.code().ok_or("tmux was killed by a signal".into())
 }
 
 pub fn readonly() -> bool {
@@ -1474,6 +1454,8 @@ pub struct Pane {
     pub session_num: Option<u8>,
     /// That account's email, or why nobody can tell it
     pub account_more: String,
+    /// its claude pays with a key or token of its own (#3408)
+    pub own_key: bool,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
     pub turn: Option<(u64, Option<u64>)>,
     /// What still runs behind a turn that ended, the oldest known start first. While a turn runs or waits for you, what it
@@ -1497,6 +1479,8 @@ pub struct Pane {
     pub ask: Option<crate::ask::model::Ask>,
     /// The first question of `ask`, as it may be shown
     pub question: Option<words::Asked>,
+    /// While it waits for you: the hooks named a call that waits for your yes ([`words::permit`])
+    pub permit: bool,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
@@ -1846,6 +1830,7 @@ impl Hash for Pane {
             allow: _,
             account,
             account_more,
+            own_key,
             session_num,
             state_from_transcript,
             turn,
@@ -1859,6 +1844,7 @@ impl Hash for Pane {
             ask,
             // it goes with the id of `ask`
             question: _,
+            permit,
             other,
         } = self;
         [
@@ -1893,7 +1879,7 @@ impl Hash for Pane {
             account_more,
         ]
         .hash(h);
-        (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind, session_num, own_key, permit).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
@@ -2558,6 +2544,15 @@ macro_rules! spent_mine {
     };
 }
 
+/// #2671: whether [`RESTARTED`] names the pane's process and that one runs: cockpit restarts the claude there, and
+/// the new one has not said its start yet. As a tmux format, by a macro as [`spent_mine!`]. tmux 3.8 gives a dead pane no pid.
+macro_rules! restarting {
+    () => {
+        "#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}}"
+    };
+}
+pub(crate) use restarting;
+
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
 pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
@@ -3065,9 +3060,8 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{@cockpit_role_by},#{?#{@cockpit_role_auto},2,1},}",
     // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
     concat!("\u{1f}", clean_option!("@cockpit_desc")),
-    // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
-    // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
-    "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
+    // #3064: Restarting, 1 while [`restarting!`]. Last, so no reader of Subs to Desc moves.
+    concat!("\u{1f}#{?", restarting!(), ",1,}"),
     // #3062: Panel what the pane's open panel does ([`crate::panel::app::App::sign`]). Last, so no
     // reader of Subs to Restarting moves.
     concat!("\u{1f}", clean_option!("@cockpit_panel")),
@@ -3480,6 +3474,8 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         unread: f[Field::Unread.i()].parse().unwrap_or(0),
         wakes: f[Field::Mail.i()] == "1",
         session_num: f[Field::SessionNum.i()].parse().ok(),
+        permit: words::permit(f[Field::Ask.i()]),
+        own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
         ..Default::default()
     };
@@ -3550,49 +3546,76 @@ fn row_options(f: &[&str]) -> Candidates {
     Candidates::from_options(f[Field::Dir.i()], f[Field::Cwd.i()])
 }
 
-/// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (Field::Cfg) and
-/// @cockpit_cfg_unseen (Field::CfgUnseen), for a pane whose hooks recorded them: one @panestate
-/// (Field::State) marks, or, with @panestate unset as the hooks leave it for `off` (SessionStart,
-/// SessionEnd, idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs
-/// (Field::Cmd, Field::State and Field::Sess, [`session_runs`], #2013, #2039). Each row here passed
-/// [`row_pane`], whose agent test is the rule's own, @panestate set, an agentish command or an
-/// agent in the process tree, so the rule is asked with `tree` true (#2050). That gives the answer
-/// the tree's own verdict would: [`one_row`] does not keep it. None for any other pane: one whose
-/// claude ended and that runs another agent, as SessionEnd leaves the session id and the dir
-/// behind, one whose @cockpit_session is no session id, or a claude whose hooks never ran, which
-/// has no dir on record, not the default. A claude started where an older one ended is named by the
-/// ended session's account until its SessionStart hook records its own dir. A claude behind a
-/// wrapper, whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to
-/// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts
-/// the account mod's bill in its place (#1817).
-fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
-    let mark = f[Field::CfgUnseen.i()];
-    hooked(f)
-        .then(|| accounts::name_of(listed, f[Field::Cfg.i()], no_login(mark)))
+/// #1601: the account in `listed` whose folder the claude that the hooks of a pane last named uses, off a FIELDS row's
+/// @cockpit_cfg (Field::Cfg). `?` where the hooks saw no folder (Field::CfgUnseen). None for a pane they recorded none
+/// for: [`recorded`]. It says nothing of who pays ([`login_of`]), nor whether that claude still runs, so an act that must not
+/// happen while a claude uses the folder asks this ([`agents_in`]).
+fn uses(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    recorded(f)
+        .then(|| accounts::name_of(listed, f[Field::Cfg.i()], cfg_unseen(f[Field::CfgUnseen.i()])))
         .flatten()
 }
 
-/// Whether the hooks recorded the claude that runs in the pane of a FIELDS row, by [`login_of`]'s rule.
-fn hooked(f: &[&str]) -> bool {
-    // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
+/// The account in `listed` that the claude in a pane logs in to, off its FIELDS row: that of the folder it [`uses`], while the
+/// claude the hooks named is the one that runs there ([`runs_now`]). `?` for one with a key or token of its own (#3408).
+fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    runs_now(f).then(|| login_on_record(f, listed)).flatten()
+}
+
+/// [`login_of`] of the claude the hooks last named, whether it runs or not.
+fn login_on_record(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    let own = f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK;
+    uses(f, listed).map(|n| if own { accounts::UNSEEN.into() } else { n })
+}
+
+/// Whether the hooks recorded a claude for the pane of a FIELDS row: one @panestate (Field::State) marks, or, with
+/// @panestate unset as the hooks leave it for `off` (SessionStart, SessionEnd, idle_prompt), `interrupted` and
+/// `input-ended`, a pane whose claude session runs (Field::Cmd, Field::State and Field::Sess, [`session_runs`], #2013,
+/// #2039). Each row here passed [`row_pane`], whose agent test is the rule's own, @panestate set, an agentish command or an
+/// agent in the process tree, so the rule is asked with `tree` true (#2050). A claude behind a wrapper, whose pane runs a
+/// shell, is none while @panestate is unset.
+fn recorded(f: &[&str]) -> bool {
     !unsentinel(f[Field::State.i()]).is_empty()
         || session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]))
 }
 
+/// #3408: whether the claude that the record of a FIELDS row is of runs in its pane now, and no other. The hooks name it by
+/// its process (Field::ClaudePid), and a SessionEnd takes the name off but leaves the folder. With none named it runs only as
+/// the process that cockpit itself started there and no hook has spoken for (Field::Restarting), as of an account with no
+/// cockpit hooks. One in a sandbox has no process here, so [`agents::claude_ended`] answers for it. One that is not in front
+/// runs still, behind an editor it opened, but where a claude is in front that is another one.
+fn runs_now(f: &[&str]) -> bool {
+    let (named, stored, pane) = (f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]);
+    if f[Field::Restarting.i()] == "1" {
+        return true;
+    }
+    if agents::sandboxed(named) {
+        return !agents::claude_ended(named, stored, pane);
+    }
+    match named_front(named) {
+        Ok(()) | Err(NotFront::Unread) => true,
+        Err(NotFront::Behind) => !agentid::is_claude(f[Field::Cmd.i()], true),
+        Err(NotFront::Unnamed | NotFront::Ended) => false,
+    }
+}
+
 /// #3408: what the board says of the account that pays for a FIELDS row's agent: its name ([`account_of`]) and its email, or
-/// [`accounts::UNSEEN`] and why nobody can tell. One that `ended` has no account where none is known.
+/// [`accounts::UNSEEN`] and why nobody can tell. One that `ended` has the account it had, and none where that is not known.
 fn named_account(f: &[&str], listed: &[(String, std::path::PathBuf)], ended: bool) -> (Option<String>, String) {
-    let name = account_of(f, listed).filter(|n| n != accounts::UNSEEN);
+    let bill = unsentinel(f[Field::Bill.i()]);
+    let login = if ended { login_on_record(f, listed) } else { login_of(f, listed) };
+    let name = login.and_then(|l| billed(l, &bill, listed)).filter(|n| n != accounts::UNSEEN);
     if let Some((name, dir)) = name.and_then(|n| listed.iter().find(|(l, _)| *l == n)) {
         return (Some(name.clone()), accounts::email(name, dir));
     }
     if ended {
         return (None, String::new());
     }
-    let bill = unsentinel(f[Field::Bill.i()]);
     let why = match f[Field::CfgUnseen.i()] {
-        _ if !hooked(f) => "Claude has not told cockpit its folder yet. Send it a prompt".into(),
-        _ if !bill.is_empty() => format!("it bills {}, which is no account here", accounts::shown(&bill)),
+        _ if !(recorded(f) && runs_now(f)) => "Claude has not told cockpit its folder yet. Send it a prompt".into(),
+        _ if !bill.is_empty() && !listed.iter().any(|(n, _)| *n == bill) => {
+            format!("it bills {}, which is no account here", accounts::shown(&bill))
+        }
         crate::panestate::LOGIN_MARK => "Claude was started with a key or token of its own".into(),
         crate::panestate::SCRUB_MARK => "Claude Code hides its folder from cockpit".into(),
         crate::panestate::CFG_BAD_MARK => "its folder's name has a character that cockpit can't keep".into(),
@@ -3621,15 +3644,26 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
     listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
+/// Whether an answer came on the login a pane's payload has limits of ([`RL_FROM`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// None since the bill last changed.
+    None,
+    /// One that a status line before this one has filed: this one only draws it again.
+    Seen,
+    /// One that no status line has filed yet ([`newer`]).
+    New,
+}
+
 /// #3238: who pays for the claude whose status line runs, and so whose limits its payload has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Payer {
     /// Nobody knows: the pane's record was not read whole, or its bill names no account.
     Unknown,
     /// The account the claude is logged in to. It has a `name` with two accounts or more, once the
-    /// hooks recorded this claude's folder. The payload's limits are its own once `answered`, by an
-    /// answer since the bill last changed ([`RL_FROM`], #3254).
-    Login { name: Option<String>, answered: bool },
+    /// hooks recorded this claude's folder. The payload's limits are its own by an answer since the bill
+    /// last changed ([`RL_FROM`], #3254).
+    Login { name: Option<String>, answer: Answer },
     /// The account the account mod bills (#1817). No run has shown whose limits the payload has then.
     Billed(String),
 }
@@ -3652,13 +3686,13 @@ impl Payer {
     /// hooks recorded the pane's claude, a status line knows more, its own session: until the
     /// SessionStart hook wrote that id, and the folder in the same call, the record is of the claude before or of none.
     /// A resume after a crash has the same id, so a record whose claude has ended is not its own either.
-    /// `api` is the payload's time spent on answers. The mark [`RL_FROM`] says whether one came on this login.
-    pub(crate) fn of(sid: &str, api: &str, read: Option<[&str; 7]>) -> Payer {
-        let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
+    /// `line` is the payload's own mark, [`RL_FROM`]'s text with no [`RL_OWN`], or `-` with no time spent on answers.
+    pub(crate) fn of(sid: &str, line: &str, read: Option<[&str; 7]>) -> Payer {
+        let Some([claude, session, cfg, unseen, bill, pool, mark]) = read else {
             return Payer::Unknown;
         };
         // the mark is set next, so this is said once for a claude and once more after a change of the bill
-        if from.is_empty() && api == "-" {
+        if bill.is_empty() && mark.is_empty() && line == "-" {
             log("status line: no limits: Claude Code's payload has no cost.total_api_duration_ms, which says whose they are");
         }
         let ended = agents::split_key(claude).is_some() && !agents::alive(claude);
@@ -3670,7 +3704,11 @@ impl Payer {
         if bill.is_empty() {
             return Payer::Login {
                 name: login.filter(|n| n != accounts::UNSEEN),
-                answered: from == RL_OWN || grew(from, sid, api),
+                answer: match mark.strip_prefix(RL_OWN) {
+                    last if newer(last.unwrap_or(mark), line) => Answer::New,
+                    Some(_) => Answer::Seen,
+                    None => Answer::None,
+                },
             };
         }
         login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
@@ -3678,7 +3716,18 @@ impl Payer {
 
     /// Whether the payload's limits are the login's own.
     pub(crate) fn limits(&self) -> bool {
-        matches!(self, Payer::Login { answered: true, .. })
+        matches!(
+            self,
+            Payer::Login {
+                answer: Answer::Seen | Answer::New,
+                ..
+            }
+        )
+    }
+
+    /// Whether they are those of an answer that no status line has filed before.
+    pub(crate) fn new_limits(&self) -> bool {
+        matches!(self, Payer::Login { answer: Answer::New, .. })
     }
 
     /// The account's name, when it is known and there is more than one.
@@ -4349,12 +4398,12 @@ pub fn lent(named: &str, stored: &str, cmd: &str) -> bool {
 /// program in front there. They store the command tmux named the pane by, and it is another's when
 /// the one in front is neither that nor a shell, or is no claude and the claude they named is
 /// seen behind it.
-/// After a claude that quit, only its session is left, which is no other agent's. For what is shown
-/// only.
+/// After a claude that quit, only its session is left, which is no other agent's. A dead pane has no program in front,
+/// and tmux names it by the first word of the command that started it. For what is shown only.
 fn other_in_front(f: &[&str]) -> bool {
     let (cmd, named, stored) = (f[Field::Cmd.i()], f[Field::ClaudePid.i()], f[Field::AgentCmd.i()]);
     let empty = |x: Field| unsentinel(f[x.i()]).is_empty();
-    if is_shell(cmd) {
+    if is_shell(cmd) || f[Field::Pid.i()].is_empty() {
         return false;
     }
     if named.is_empty() && stored.is_empty() {
@@ -4866,16 +4915,14 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
 
 /// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
 /// the status line, which files its reading under the pane's account, and `None` for a
-/// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
+/// pane with a bill (@cockpit_bill, Field::Bill). The outer `None` is no answer from tmux. No run has shown whose allowance the status line
 /// reports once the account mod sends the pane's model requests on another account's token, so it
 /// files none rather than one under the wrong account.
-pub fn note_account_at(pane: &str) -> Option<String> {
+pub fn note_account_at(pane: &str) -> Option<Option<String>> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    unsentinel(f[Field::Bill.i()])
-        .is_empty()
-        .then(|| account_of(&f, &accounts::listed()))
-        .flatten()
+    let login = unsentinel(f[Field::Bill.i()]).is_empty();
+    Some(login.then(|| account_of(&f, &accounts::listed())).flatten())
 }
 
 /// #1604: the pane options the hooks write about the claude a pane runs, which a restart of the
@@ -5000,21 +5047,34 @@ pub fn draft_of(mark: &str, claude: &str) -> Draft {
 /// (`hook::session::calls`). The one list of them.
 pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said", RL_FROM];
 
-/// #3254: `<session id>_<time>`, the payload's time spent on answers (hook/statusline.rs) at the first
-/// status line of the session since the pane's bill last changed. The payload repeats the limits of the
-/// last answer, so they are the login's only once that time has grown ([`grew`]), and the mark is
-/// [`RL_OWN`] from then on. Each write that changes the bill unsets it.
+/// #3254: `<session id>_<time>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, what the session's last status line showed: the
+/// payload's time spent on answers and its limits (hook/statusline.rs). It starts with [`RL_OWN`] once an answer came on the
+/// pane's login since its bill last changed, and moves to a new answer only after the account's file has it, so a line whose
+/// run was cut off is filed by the next one. Each write that changes the bill unsets it.
 pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
-/// What [`RL_FROM`] holds once an answer came on the login: every later one is on it too until the bill
+/// What [`RL_FROM`] starts with once an answer came on the login: every later one is on it too until the bill
 /// changes, also in the session that `/clear` starts.
-pub(crate) const RL_OWN: &str = "own";
+pub(crate) const RL_OWN: &str = "own_";
 
-/// Whether the mark `from`, `<session id>_<time>`, is of the session `sid` and its time has grown to
-/// `api`, so an answer came. Another session's time proves nothing: `/clear` starts it at 0 again.
-fn grew(from: &str, sid: &str, api: &str) -> bool {
-    let time = |t: &str| t.parse::<u64>().ok();
-    let then = from.split_once('_').filter(|(s, _)| *s == sid).and_then(|(_, t)| time(t));
-    then.zip(time(api)).is_some_and(|(then, now)| now > then)
+/// Whether the payload's mark `line` shows an answer that `mark`, the pane's with no [`RL_OWN`], does not: the one rule of a
+/// new reading. The payload repeats the last answer's limits, so the time has grown, or a window has another share or reset
+/// under the same time, as a refused request may take none. Both only in one session: `/clear` starts the time at 0 again, and
+/// a resumed conversation may bring old limits.
+fn newer(mark: &str, line: &str) -> bool {
+    let parts = |m: &str| {
+        let (sid, rest) = m.split_once('_')?;
+        let (time, limits) = rest.split_once('_')?;
+        Some((
+            sid.to_string(),
+            time.parse::<u64>().ok()?,
+            reading_fields(&format!("0_{limits}"))?.1,
+        ))
+    };
+    let Some((then, now)) = parts(mark).zip(parts(line)) else {
+        return false;
+    };
+    let moved = || then.2.into_iter().zip(now.2).any(|(a, b)| a.zip(b).is_some_and(|(a, b)| a != b));
+    then.0 == now.0 && (now.1 > then.1 || now.1 == then.1 && moved())
 }
 
 /// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`
@@ -5452,12 +5512,12 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Refus
     Ok(())
 }
 
-/// The panes whose agent runs, not ended, by the board's own read and agent test ([`row_pane`]), each with the account of
-/// `listed` that pays ([`account_of`]), off the one pane listing ([`pane_listing`]). It looks up no session and reads no
+/// The panes whose agent runs, not ended, by the board's own read and agent test ([`row_pane`]), each with the account that
+/// `of` gives its FIELDS row, off the one pane listing ([`pane_listing`]). It looks up no session and reads no
 /// transcript, so it never waits for a `claude agents`. A claude started outside tmux is no such pane. `Err` when the
 /// board cannot name panes: tmux gives no list, or cut it at each read ([`listing_why`], #2718), or the agent list is
 /// unread ([`agents_read`]) or empty ([`agents_named`], #2056).
-pub(crate) fn agents_paid(listed: &[(String, std::path::PathBuf)]) -> Result<Vec<Pane>, String> {
+fn agents_with(of: impl Fn(&[&str]) -> Option<String>) -> Result<Vec<Pane>, String> {
     let rows = pane_listing("account panes", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(e) => format!("tmux gave no list of panes: {e}"),
         e => listing_why(e),
@@ -5475,7 +5535,7 @@ pub(crate) fn agents_paid(listed: &[(String, std::path::PathBuf)]) -> Result<Vec
                 return None;
             }
             let (mut p, _) = row_pane(&f, &mut procs_t, true)?;
-            p.account = account_of(&f, listed);
+            p.account = of(&f);
             (!p.ended).then_some(p)
         })
         .collect();
@@ -5483,16 +5543,36 @@ pub(crate) fn agents_paid(listed: &[(String, std::path::PathBuf)]) -> Result<Vec
     Ok(on)
 }
 
-/// #1815: the panes of [`agents_paid`] that account `name` pays for. One whose hooks have not run or saw no dir is none
-/// of them. `Err` also when the accounts cannot be read ([`accounts::read`]), or `name` is not among them.
+/// An account of a list of them, off a FIELDS row.
+type AccountOf = fn(&[&str], &[(String, std::path::PathBuf)]) -> Option<String>;
+
+/// [`agents_with`] the account of `listed` that pays for each ([`account_of`]).
+pub(crate) fn agents_paid(listed: &[(String, std::path::PathBuf)]) -> Result<Vec<Pane>, String> {
+    agents_with(|f| account_of(f, listed))
+}
+
+/// The panes that account `name` pays for ([`agents_paid`]). One whose hooks have not run or saw no dir is none of them.
+/// `Err` also when the accounts cannot be read ([`accounts::read`]), or `name` is not among them.
 pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+    agents_of(name, account_of)
+}
+
+/// #1815: the panes whose claude uses the folder of account `name` ([`uses`]), whoever pays, for a write to that folder, as
+/// Claude Code writes there too. One that started where another ended counts for that one's folder until its own hook says
+/// where it is. `Err` as [`agents_on`] has it.
+pub(crate) fn agents_in(name: &str) -> Result<Vec<String>, String> {
+    agents_of(name, uses)
+}
+
+/// The panes that `of` names account `name` for, off their FIELDS rows.
+fn agents_of(name: &str, of: AccountOf) -> Result<Vec<String>, String> {
     let found = accounts::read()?;
     if !found.accounts.iter().any(|(n, _)| n == name) {
         return Err(found.with_pool_note(format!(
             "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
         )));
     }
-    let on = agents_paid(&found.accounts)?.into_iter();
+    let on = agents_with(|f| of(f, &found.accounts))?.into_iter();
     Ok(on.filter(|p| p.account.as_deref() == Some(name)).map(|p| p.id).collect())
 }
 

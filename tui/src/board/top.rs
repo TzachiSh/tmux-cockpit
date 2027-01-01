@@ -246,9 +246,9 @@ fn folder(p: &Pane, w: usize, th: &Theme) -> Vec<Span<'static>> {
     let value = Style::new().fg(th.value);
     let tree = match fleet::worktree(&p.loc) {
         "" => return vec![Span::styled(th.g.trunc_left(&dir(p), w), value)],
-        tree => th.g.trunc(&format!("  wk/{tree}"), w),
+        tree => th.g.trunc(&crate::pick::clean(&format!("  wk/{tree}")), w),
     };
-    let project = th.g.trunc(fleet::repo(&p.loc), w - tree.width());
+    let project = th.g.trunc(&crate::pick::clean(fleet::repo(&p.loc)), w - tree.width());
     vec![Span::styled(project, value), Span::styled(tree, Style::new().fg(th.meta))]
 }
 
