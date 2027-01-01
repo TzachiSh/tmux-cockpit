@@ -328,8 +328,8 @@ fn wrapped(text: &str, rows: &[Range<usize>]) -> Vec<Found> {
     let (mut all, mut parts) = (String::new(), vec![]);
     // with each full row taken for a cut one: the name of the program may be cut too
     let (mut cuts, mut of_cuts) = (String::new(), vec![]);
-    for i in 0..rows.len() {
-        let at = own[i].start..own[i].start + holds(i).len();
+    for (i, row) in own.iter().enumerate() {
+        let at = row.start..row.start + holds(i).len();
         parts.push((all.len(), at.clone()));
         of_cuts.push((cuts.len(), at));
         all.push_str(holds(i));
@@ -365,8 +365,8 @@ fn wrapped(text: &str, rows: &[Range<usize>]) -> Vec<Found> {
                 (from.saturating_sub(start), at.start + gone..at.end)
             })
             .collect();
-        for n in i + 1..rows.len().min(i + ROWS) {
-            at.push((one.len(), parts[n].1.clone()));
+        for (n, (_, place)) in parts.iter().enumerate().skip(i + 1).take(ROWS) {
+            at.push((one.len(), place.clone()));
             one.push_str(holds(n));
             if holds(n).contains(char::is_whitespace) || width(n) != width(i) || !full(n) {
                 break;
@@ -718,9 +718,7 @@ fn argument(s: &str, i: usize) -> Option<(usize, usize)> {
                 'p' => &[Program::Mysql, Program::Pass],
                 _ => &[Program::Redis, Program::Httpie],
             };
-            if next(j).or_else(glued).is_none() {
-                return None;
-            }
+            next(j).or_else(glued)?;
             let at = match program(s, i, of)? {
                 Program::Mysql => glued()?,
                 Program::Pass => next(j).or_else(glued)?,
