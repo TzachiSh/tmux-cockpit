@@ -905,6 +905,30 @@ fn doing(p: &Pane) -> (&'static str, String) {
     }
 }
 
+/// What the agent does at this moment, by the word of its sign ([`crate::theme::ACTS`]), for its row and the part over the
+/// list. Behind a turn it is the oldest of what still runs, whose time the row has. Empty for an agent that waits or rests.
+fn act(p: &Pane) -> &'static str {
+    use crate::behind::Kind;
+    match p.state {
+        _ if p.ended => "",
+        State::Running if !p.commands.is_empty() => "Run",
+        State::Running if helped(p) => "Agent",
+        State::Running if p.doing_runs => p.kind,
+        State::Running => "Thinks",
+        State::Behind => match p.behind.first().map(|b| b.kind) {
+            Some(Kind::Shell) => crate::theme::BACKGROUND,
+            Some(Kind::Agent | Kind::Call | Kind::Teammate) => "Agent",
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+/// Whether its subagents work and the agent itself does nothing else.
+fn helped(p: &Pane) -> bool {
+    p.subs_running() > 0 && (!p.doing_runs || p.kind == "Agent")
+}
+
 /// [`doing`], or the state's word where the agent does nothing or nothing is known of it yet.
 fn tile_says(p: &Pane) -> (&'static str, String) {
     match doing(p) {
@@ -1400,6 +1424,12 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
     }
     all.push((here_mark(th), "where you are, the pane you opened the board from"));
     if list {
+        let sign = |s: String| Span::styled(s, Style::new().fg(th.meta));
+        all.extend(crate::theme::ACTS.iter().map(|a| (sign(th.g.sign(a).into()), a.means)));
+        all.push((
+            Span::styled(format!("{}2", th.g.mail), Style::new().fg(th.behind)),
+            "2 messages of other agents wait for it. The part over the list says what brings them",
+        ));
         all.push((
             Span::styled(format!("{} shop", th.g.dot), Style::new().fg(th.meta)),
             "behind a name: the agent's tmux session",
@@ -2778,11 +2808,11 @@ const NAME_AND_SESSION_W: usize = 34;
 const TEXT_MIN: usize = 12;
 /// A new task has 45 columns at most (`cockpit-tui name`), one from before that limit 60, so neither is cut there.
 const TASK_W: usize = 62;
-/// The last action's column and that of the time. The longest action is `Message`, and two spaces stand after it.
-const ACTION_W: usize = 9;
+/// The cells of an action's sign, and those of the time behind it.
+const ACT_W: usize = 2;
 const TIME_W: usize = 5;
-/// From this width a row has the last action, and from this one the last commit too.
-const ACTION_FROM: usize = 72;
+/// From this width a row has the account, and from this one the last commit too.
+const WIDE_FROM: usize = 72;
 const COMMIT_W: u16 = 140;
 
 /// Whether a list `w` wide has a column for each agent's newest commit. In a narrower one the part over the list names the
@@ -2804,12 +2834,12 @@ struct Look<'a> {
     th: &'a Theme,
 }
 
-/// The agent's line: `! Builder14   main   Draws the new board   The board shows a long question   Run   4m`. Every column stands
+/// The agent's line: `● Builder14   main   Draws the new board   The board shows a long question   >_   4m`. Every column stands
 /// at the same place in each row, whatever is in it.
 fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
     let (sign, sign_c) = row_sign(th, p, look.now);
-    let wide = w >= ACTION_FROM;
+    let wide = w >= WIDE_FROM;
     // the name's column goes by the window alone, so that nothing moves when an agent comes or goes
     let sessions = w >= SESSION_FROM;
     let name_w = match () {
@@ -2820,7 +2850,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     // in a narrower list the part over it alone has the account
     let account_w = if wide && look.account_w > 0 { look.account_w + 2 } else { 0 };
     // the text gives way to the account, as long as it has room to do so
-    let account_w = account_w.min(w.saturating_sub(SIGN_W + name_w + ACTION_W + TIME_W + TEXT_MIN));
+    let account_w = account_w.min(w.saturating_sub(SIGN_W + name_w + ACT_W + TIME_W + TEXT_MIN));
     let commits = commits_in_rows(w.try_into().unwrap_or(u16::MAX));
     let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(2)), w), Style::new().fg(color));
     // #301: an ended agent is dim besides its colour (D17)
@@ -2839,20 +2869,32 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     spans.push(Span::raw(" ".repeat(rest)));
     spans.push(col(&account(p).unwrap_or_default(), account_w, th.meta));
     let text_c = if rests { th.meta } else { th.value };
-    let action = if wide && !rests && !urgent(p) { p.kind } else { "" };
     let time = time_of(p, look.now);
-    // a row that names no action has the room up to its time for the text
-    let (action_w, time_w) = if action.is_empty() { (0, time.width()) } else { (ACTION_W, TIME_W) };
-    let left = w.saturating_sub(SIGN_W + name_w + account_w + action_w + time_w);
+    let sign = g.act(act(p));
     // a word that only some rows have takes its cells off the end of this one's text, so no column keeps room for it
     let (word, word_c) = match p.quiet_at.filter(|_| p.works()) {
         // before `Failed`, as a turn that failed on its account's limit is both, and its sign says that it failed
-        _ if spent_shown(p) => (format!("{SPENT_WORD}  "), th.needs),
-        _ if urgent(p) => (format!("{}  ", urgent_word(p)), th.needs),
-        Some(t) => (format!("quiet {}  ", fmt_age(look.now.saturating_sub(t))), th.behind),
+        _ if spent_shown(p) => (SPENT_WORD.to_string(), th.needs),
+        _ if urgent(p) => (urgent_word(p).to_string(), th.needs),
+        Some(t) => (format!("quiet {}", fmt_age(look.now.saturating_sub(t))), th.behind),
         None => (String::new(), th.meta),
     };
-    let left = left.saturating_sub(word.width());
+    // a red word stands in the cells of the sign that its row doesn't have
+    let gap = if word.is_empty() || sign.is_empty() { "" } else { "  " };
+    let sign = if word.is_empty() || !sign.is_empty() {
+        format!("{sign:>ACT_W$}")
+    } else {
+        String::new()
+    };
+    let mail = mail(p).map_or(String::new(), |(n, _)| format!("{}{n}  ", g.mail));
+    let ends = [
+        Span::styled(mail, Style::new().fg(th.behind)),
+        Span::styled(word, Style::new().fg(word_c)),
+        Span::styled(format!("{gap}{sign}"), Style::new().fg(th.meta)),
+    ];
+    let time_w = TIME_W.max(time.width() + 1);
+    let ends_w = ends.iter().map(Span::width).sum::<usize>() + time_w;
+    let left = w.saturating_sub(SIGN_W + name_w + account_w + ends_w);
     // its description in every state, else its title, else its folder. An agent with no name has that in the name's place,
     // and where it stands there whole it is said once
     let about = Some(p.label()).filter(|a| label != *a && !label.starts_with(&format!("{a} {} ", g.dot)));
@@ -2864,8 +2906,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
         }
         None => spans.push(col(about, left, text_c)),
     }
-    spans.push(Span::styled(word, Style::new().fg(word_c)));
-    spans.push(col(action, action_w, th.meta));
+    spans.extend(ends);
     let old = p.began().is_some_and(|(t, _)| look.now.saturating_sub(t) >= crate::theme::SINCE[0]);
     let time_c = match () {
         _ if urgent(p) => th.needs,
