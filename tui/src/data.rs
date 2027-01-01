@@ -1489,6 +1489,8 @@ pub struct Pane {
     pub ask_in: Option<std::path::PathBuf>,
     /// The first question of `ask`, as it may be shown
     pub question: Option<words::Asked>,
+    /// While it waits for you: the hooks named a call that waits for your yes ([`words::permit`])
+    pub permit: bool,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
@@ -1854,6 +1856,7 @@ impl Hash for Pane {
             ask_in: _,
             // it goes with the id of `ask`
             question: _,
+            permit,
             other,
         } = self;
         [
@@ -1888,7 +1891,7 @@ impl Hash for Pane {
             account_more,
         ]
         .hash(h);
-        (state, subs_n, ended, part, num, ctx, account, kind, session_num, own_key).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind, session_num, own_key, permit).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
@@ -3484,6 +3487,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         unread: f[Field::Unread.i()].parse().unwrap_or(0),
         wakes: f[Field::Mail.i()] == "1",
         session_num: f[Field::SessionNum.i()].parse().ok(),
+        permit: words::permit(f[Field::Ask.i()]),
         own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
         ..Default::default()

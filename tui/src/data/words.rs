@@ -271,6 +271,11 @@ pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
     Some(format!("to {to} {}", c.what))
 }
 
+/// Whether `ask`, `@panestate_ask`, names a call that waits for a yes: any but a question's, whoever makes it.
+pub(super) fn permit(ask: &str) -> bool {
+    ask.split_once('/').is_some_and(|(_, tool)| tool != ASK)
+}
+
 /// `words`, those of a task as [`crate::behind::BEHIND`] has them, without the `cd` of a command that stands in their place.
 /// A cut may leave no more than that.
 pub(crate) fn past_cd(words: &str) -> String {
