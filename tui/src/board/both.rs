@@ -26,6 +26,11 @@ impl Both {
         Both { path, ..Both::default() }
     }
 
+    /// Whether the file held something at this board's last read or write.
+    pub fn there(&self) -> bool {
+        self.had.is_some()
+    }
+
     fn lock(&mut self) -> Option<Held> {
         let wait = if self.stuck { Duration::ZERO } else { LOCK_WAIT };
         let held = lock(self.path.as_ref()?.parent()?, wait);

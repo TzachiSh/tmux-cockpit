@@ -163,13 +163,13 @@ pub fn cksum(data: &[u8]) -> u32 {
 /// The tmux server this process talks to, by tmux's own word: its socket, its pid and when it
 /// started, in seconds. Not read from /proc: an agent's shell in a sandbox has a /proc of its
 /// own, and its review must get the same name there (#3428).
-struct Server {
+pub(crate) struct Server {
     socket: String,
-    pid: String,
-    start: u64,
+    pub(crate) pid: String,
+    pub(crate) start: u64,
 }
 
-fn server() -> Result<Server, String> {
+pub(crate) fn server() -> Result<Server, String> {
     let said = super::passed_on(&["socket_path", "pid", "start_time"])?;
     let [socket, pid, start] = &said[..] else {
         return Err("tmux did not say which server it is".into());
@@ -220,7 +220,7 @@ fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf
 /// 2027-01-15 UTC. A server that started at or after this is taken to run a cockpit whose reviews
 /// have the server in their name, so a folder under the name of before #3428 is never its own.
 /// Someone who updates only after this date keeps the old drafts on disk, and no pane loads them.
-const OLD_NAME_UNTIL: u64 = 1_799_971_200;
+pub(crate) const OLD_NAME_UNTIL: u64 = 1_799_971_200;
 
 /// #3428: whether `old`, a review folder named with no server in it, is this server's own. The
 /// server started before [`OLD_NAME_UNTIL`] at `start`, and the folder or a file in it was written

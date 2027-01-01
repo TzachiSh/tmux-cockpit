@@ -401,7 +401,7 @@ called. It shows the text and each place, with what the place starts with.
 **What is not saved is kept (#2970)** when the panel closes: on `^C`, a panel
 closed from outside, or a terminal that hangs up. The next panel on that pane
 opens on it, with what was typed. It is
-[kept as a draft is](#what-a-closed-panel-keeps), for a day. When work is already kept for the pane, a
+[kept as a draft is](#what-a-closed-panel-keeps). When work is already kept for the pane, a
 tmux buffer gets it as text you can read: each place's name, question and default, then the prompt.
 
 ### Reuse it
@@ -1455,7 +1455,7 @@ sends `prefix + f`.
 ## What a closed panel keeps
 
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
-pane brings it back, for a day.
+pane brings it back. After tmux restarts, the pane that runs the same conversation gets it (#3428).
 
 - **Kept with the work:** your words, with the cursor where it was, the kind of text, the model
   picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
@@ -1487,8 +1487,7 @@ pane brings it back, for a day.
   "Last answer" opens), `Claude's question` (the one that "Claude's question" opens), `reusable text`, and
   `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
-  text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
-  it was written.
+  text as typed, 0600 in the hidden panels' 0700 folder. Nothing deletes it by its age.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
@@ -1502,12 +1501,17 @@ pane brings it back, for a day.
   keys, and with none the note says `the panel key` (#1112).
 - **Stale state is dropped, with a note.** A file older than 24 h
   (`action::HIDE_AGE`) is refused (`the kept work was dropped: it is older
-  than 24 h`), and the wrapper also deletes any older than a day. A corrupt file is refused whole, with the reason in the same note. What it
+  than 24 h`). A corrupt file is refused whole, with the reason in the same note. What it
   held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **A pane that closes after its panel** leaves work that no panel can bring back. The next panel
   on any pane of that server puts the text into a tmux buffer and says so: `in tmux buffer
   cockpit-unsent-…: the work an earlier panel kept`. The file goes once tmux has the text. When
-  tmux does not take it, or the text can't be read, it stays for the next open, up to the 24 h (#3082).
+  tmux does not take it, or the text can't be read, it stays for the next open (#3082).
+- **After tmux restarts** a pane has another number, so the work belongs to its conversation (#3428). The next panel on
+  the pane that runs that conversation takes the file over: `cockpit-tui panel-kept` writes the pane and its claude into it.
+  Until then it stays on disk. Two kept files for one conversation: neither is taken. Work that names no conversation,
+  and a text tmux did not take, go to tmux's paste list at the next panel, with the note
+  `cockpit: words from before tmux restarted are in tmux's paste list`. A tmux server that still runs keeps its files.
 - **Too much to keep** (over 1 MiB), or a state that can't be read back as it is written: the text goes to a
   tmux buffer, with all the parts above in it.
 
@@ -1515,11 +1519,11 @@ pane brings it back, for a day.
 ends with no action, and the wrapper makes the file from it, under a name `new.*` that nothing reads, and renames it once to
 
 ```
-$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.kept
+$XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.kept
 ```
 
 (`~/.local/state` if not absolute), in a 0700 directory, `<N>` the pane id
-without its `%`. The server pid is in
+without its `%`. `<server>` is the tmux server's pid, `:` and its start, as `cockpit-tui panel-kept` prints them. It is in
 the name because pane ids start again at `%0` with a new server and every `-L`
 server shares the directory. The next run on the pane reads the file where it is:
 

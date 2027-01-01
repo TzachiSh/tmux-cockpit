@@ -3724,15 +3724,17 @@ mb() { "$TMUX_REAL" -L "$MB" "$@"; }
 HOME=$MBD mb -f /dev/null new-session -d -s t -x 160 -y 40 -c "$MBD" 'exec sleep 3600' >/dev/null 2>&1
 mb set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$MBD/state" >/dev/null 2>&1
 MBP=() MBS=0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5
-for i in 1 2; do
-    p=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "exec $(tq "$MBD/claude") $(tq "$MBD/agent.py") $(tq "$MBD/.claude/projects/p/$MBS$i.jsonl")")
+mb_agent() {                  # <i>: agent<i> with the conversation of that number, its pane added to MBP
+    local p q
+    p=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "exec $(tq "$MBD/claude") $(tq "$MBD/agent.py") $(tq "$MBD/.claude/projects/p/$MBS$1.jsonl")")
     MBP+=("$p")
     until_cap "$MB" "$p" 'ready*'
     q=$(mb display -p -t "$p" '#{pane_pid}')
-    mb set -p -t "$p" @cockpit_role "agent$i" \; set -p -t "$p" @panestate running \; set -p -t "$p" @cockpit_dir "$MBD" \; \
-        set -p -t "$p" @cockpit_session "$MBS$i" \; \
+    mb set -p -t "$p" @cockpit_role "agent$1" \; set -p -t "$p" @panestate running \; set -p -t "$p" @cockpit_dir "$MBD" \; \
+        set -p -t "$p" @cockpit_session "$MBS$1" \; \
         set -p -t "$p" @cockpit_claude_pid "$q:$(cut -d' ' -f22 "/proc/$q/stat")" >/dev/null 2>&1
-done
+}
+for i in 1 2; do mb_agent "$i"; done
 # As the key opens it: no COCKPIT_TUI_BIN is set then, and each part of cockpit finds the board by itself.
 mb_open() {                   # -> MBW, the board with the box of the first agent
     MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" \
@@ -3763,8 +3765,23 @@ mb send-keys -t "$MBW" Escape
 until_out 'words for a closed one' mb list-buffers -F '#{buffer_sample}'   # the box names the paste list before they are in it
 is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
     "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
+# #3428: tmux restarts. A pane's number comes again, so the words belong to the conversation: the pane that runs it
+# gets them back, not sent, and the pane that has the old number gets none.
+mb kill-pane -t "$MBW"
+mb_open again
+mb send-keys -t "$MBW" Tab
+mb send-keys -t "$MBW" -l 'words across a restart'
+mbf() { grep -l 'words across a restart' "$MBD"/state/tmux-cockpit/panel/*.message 2>/dev/null | sed 's|.*-||' | tr '\n' ' '; }
+until_out '2.message ' mbf >/dev/null
+HOME=$MBD fresh_server -L "$MB" -f /dev/null -- -d -s t -x 160 -y 40 -c "$MBD" 'exec sleep 3600'
+mb set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$MBD/state" >/dev/null 2>&1
+MBP=(); mb_agent 2; mb_agent 3
+MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "env -u COCKPIT_TUI_BIN $(tq "$DIR/scripts/cockpit-board")")
+until_cap "$MB" "$MBW" '*words across a restart*' >/dev/null
+is "after tmux restarts, words typed and not sent are in the box of the pane that runs their conversation, and nowhere else" \
+    "%1 %2|1.message |0-0" "${MBP[*]}|$(mbf)|$(mb_got 2 restart)-$(mb_got 3 restart)"
 mb kill-server >/dev/null 2>&1
-unset -f mb mb_open mb_got
+unset -f mb mb_open mb_got mb_agent mbf
 fi
 
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
@@ -4273,7 +4290,7 @@ until_cap "$PN" "$PNB" '*1 paid call*' >/dev/null
 until_cap "$PN" "$PNB" '*as typed here*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
 pn_gone "$PNB"
-PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.kept"
+PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}:#{start_time}')-${PNA#%}.kept"
 until_out '*[0-9]/*' sed -n 3p "$PNH" >/dev/null ||
     bad "#2875: a closed panel keeps the claude in its file" "<pid>/<session>" "$(sed -n 3p "$PNH")"
 pn_set @cockpit_dir "$PNF2"
@@ -4498,6 +4515,8 @@ cat > "$PND/p/bin/cockpit-tui" <<PNSTUB
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 # #2875: no claude its hooks named, so the panel keeps its checks of the command and the folder
 [ "\$1" != panel-claude ] || exit 0
+# #3428: the server's part of a kept file's name, and no note
+[ "\$1" != panel-kept ] || { printf '7:7\n\n'; exit 0; }
 # label (#1407): a fixed lbl<N>, the pane the wrapper asked about
 [ "\$1" = label ] && { printf 'lbl%s\n' "\${2#%}"; exit 0; }
 # workdir (#2467): the block's folder, without a tmux read, since the tmux here only records
@@ -4554,7 +4573,7 @@ ph_gone() {                   # <pane>
 }
 ph_cap() { "$TMUX_REAL" -L "$PH" capture-pane -p -t "$PHB" 2>/dev/null; }
 PHA=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
-PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}')-${PHA#%}.kept"
+PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}:#{start_time}')-${PHA#%}.kept"
 ph_open "$PHA"
 until_cap "$PH" "$PHB" '*type what you want*' || bad "the panel opens on its box" "type what you want" "$(ph_cap)"
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l 'keep this draft'
