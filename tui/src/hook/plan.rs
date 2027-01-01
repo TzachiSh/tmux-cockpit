@@ -126,62 +126,73 @@ pub fn sweep(dir: Dir, now: u64) -> Op {
 }
 
 /// #1603: the reading the status line wrote in `pane`'s `@panestate_rl`, kept whole in `accounts/` in the file of the pane's account.
-/// `account` names that account, by the board's rule. Nothing for a
+/// `account` names that account, by the board's rule, and its outer `None` is no answer. Nothing for a
 /// reading the board would not draw at `now`, or a pane with no listed account, the scrub's
 /// unseen one included. `kept` reads the account's file as it is: a reading that gives a window a
-/// lower share than the kept one under the same reset is older, from a pane whose last answer
-/// came before the one that wrote the file, and is not kept either. Nor is any while that file
-/// cannot be read: `cockpit-tui accounts` says so on that account's line. A kept reading names the
+/// lower share than the kept one under the same reset is not kept while the kept one is not [`OUTLIVED`], as it can be of an
+/// answer that came before. `Err` when the next line has to ask again: tmux did not answer, or that file
+/// cannot be read, which `cockpit-tui accounts` says on that account's line. A kept reading names the
 /// closing edge (#1604) when it closes the account and the one it replaces did not, both as
 /// [`said`](crate::data::accounts::said) reads them at `now`
 /// ([`Said::closed`](crate::data::accounts::Said::closed)). A first reading, with nothing kept
 /// before it, closes nothing before it: the board has just learned the account is closed.
 /// `due` reads the edge kept for the account ([`due`](crate::data::accounts::due), #2952): one that
 /// waits is tried again while the reading still closes the account, no sooner than a minute after
-/// its last try, and dropped by a reading that does not.
+/// its last try, and dropped by a reading that does not. With no new `reading`, from a status line that is only drawn
+/// again, the kept one decides on such an edge: a closed account gives no new answer.
 pub fn note(
     pane: &str,
-    reading: &str,
+    reading: Option<&str>,
     now: u64,
-    account: &dyn Fn(&str) -> Option<String>,
+    account: &dyn Fn(&str) -> Option<Option<String>>,
     kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
     due: &dyn Fn(&str) -> Option<Due>,
-) -> Option<Note> {
-    crate::data::Allowance::parse(reading, now, crate::data::Lines::NONE)?;
-    let name = account(pane).filter(|n| n != crate::data::accounts::UNSEEN)?;
+) -> Result<Option<Note>, Again> {
+    if reading.is_some_and(|new| crate::data::Allowance::parse(new, now, crate::data::Lines::NONE).is_none()) {
+        return Ok(None);
+    }
+    let Some(name) = account(pane).ok_or(Again)?.filter(|n| n != crate::data::accounts::UNSEEN) else {
+        return Ok(None);
+    };
     let was = kept(&name);
-    match &was {
-        Err(_) => return None,
-        Ok(Some(k)) if lower(k, reading) => return None,
-        Ok(_) => {}
+    match (&was, reading) {
+        (Err(_), _) => return Err(Again),
+        (Ok(Some(k)), Some(new)) if lower(k, new, now) => return Ok(None),
+        _ => {}
     }
     let closed = |k: crate::data::accounts::Kept| {
         crate::data::accounts::said(k, None, now, crate::data::Lines::NONE)
             .closed()
             .is_some()
     };
-    let edge = match (closed(Ok(Some(reading.to_string()))), due(&name)) {
-        (true, _) if !closed(was) => Edge::Try(false),
+    let was_closed = closed(was);
+    let edge = match (reading.map_or(was_closed, |new| closed(Ok(Some(new.to_string())))), due(&name)) {
+        (true, _) if !was_closed => Edge::Try(false),
         (true, Some(d)) if d.again(now) => Edge::Try(d.told),
-        (false, Some(_)) => Edge::Drop,
+        // a line drawn again may come between another line's edge and its reading
+        (false, Some(_)) if reading.is_some() => Edge::Drop,
         _ => Edge::None,
     };
-    Some(Note {
-        op: Op::Replace {
+    Ok(Some(Note {
+        op: reading.map(|new| Op::Replace {
             dir: Dir::Accounts,
             name: name.clone(),
-            text: format!("{reading}\n"),
-        },
+            text: format!("{new}\n"),
+        }),
         name,
         edge,
-    })
+    }))
 }
+
+/// [`note`] could not tell where the reading goes, so it is not filed yet.
+#[derive(Debug)]
+pub struct Again;
 
 /// What [`note`] keeps for one reading.
 #[derive(Debug, PartialEq)]
 pub struct Note {
-    /// The reading, written whole into the file of the pane's account.
-    pub op: Op,
+    /// The new reading, written whole into the file of the pane's account.
+    pub op: Option<Op>,
     /// The account.
     pub name: String,
     pub edge: Edge,
@@ -199,12 +210,17 @@ pub enum Edge {
     Drop,
 }
 
-/// #1603: whether `new` gives a window a lower share than `kept` does under the same reset.
-fn lower(kept: &str, new: &str) -> bool {
-    let (Some((_, k)), Some((_, n))) = (crate::data::reading_fields(kept), crate::data::reading_fields(new)) else {
+/// How old a kept figure is once no answer can be older: `/usage` gives Claude Code's own, which are at most 60 minutes
+/// old, and the kept time is cut to its minute. A lower share after that is a true one, as after a change of the plan.
+pub(crate) const OUTLIVED: u64 = 61 * 60;
+
+/// #1603: whether `new` gives a window a lower share than `kept` does under the same reset, and `kept` is not [`OUTLIVED`]
+/// at `now`.
+fn lower(kept: &str, new: &str, now: u64) -> bool {
+    let (Some((at, k)), Some((_, n))) = (crate::data::reading_fields(kept), crate::data::reading_fields(new)) else {
         return false;
     };
-    k.into_iter().zip(n).any(|(k, n)| lower_window(k, n))
+    now < at + OUTLIVED && k.into_iter().zip(n).any(|(k, n)| lower_window(k, n))
 }
 
 /// [`lower`] of one window. The status line and `/usage` can write one reset a second apart.
