@@ -813,6 +813,37 @@ user: billing-api
 --- request
 add caching to the api
 
+=== caching-you-decide
+kind: feature
+window: bash · bash · /home/u/projects/shop
+expect: write
+out_is: prompt
+must: Assumed:; billing-api|api-gateway
+must_not: which API|which one should|let me know which|tell me which|<api>|<which api>
+note: #515: "You decide" on the first of a batch of three answers all three with the best-guess line and leaves no question, as guess() in tui/src/panel/app.rs sends it; the prompt names one API and ends with an "Assumed:" line per point, and hands no point back to the user
+--- screen
+$ ls
+api-gateway  billing-api  docs  web
+--- repo
+branch: main
+upstream: origin/main
+root: /home/u/projects/shop
+checkout: main
+status: clean
+recent commits:
+  2f8a1c9 billing-api: invoice export
+  e40b6d7 api-gateway: rate limit per key
+  9c1d3e5 web: cart page
+--- conversation
+assistant: Which API should get caching? Options: api-gateway | billing-api
+user: (no preference - use your best guess and state the assumption)
+assistant: What is the caching for? Options: Faster responses | Fewer calls to the database
+user: (no preference - use your best guess and state the assumption)
+assistant: Where should the cache live? Options: In the service's memory | Redis
+user: (no preference - use your best guess and state the assumption)
+--- request
+add caching to the api
+
 === small-add-format
 kind: feature
 window: claude · claude · /home/u/projects/report
