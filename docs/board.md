@@ -116,6 +116,10 @@ Under the frame stand the folder, the changes since the commit that `r` compares
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
+While messages of other agents wait for an agent that isn't working (#3406), the first row under the frame is `Unread`, with
+how many and what brings them: `2, tell it to read them`, `2, run /reload-plugins there` when its cockpit mod is older or
+missing, or `2, resume that conversation` when its Claude has ended.
+
 The part has one line of text in the frame and three rows under it, whichever agent you are on, so the list never moves.
 A longer text takes the rows under the frame, from the last one up, and they come back when the text is short again. `i`
 always shows them. An agent with no changes or no commit shows its task there, and then the last thing it said. A row with
@@ -130,11 +134,7 @@ does not count it. A board opened from a pane with no agent has no `←`.
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. An agent that isn't working while messages of other agents wait for it (#3406) shows
-`2 messages wait, tell it to read them`, or `2 messages wait, run /reload-plugins there` when its cockpit mod is older or
-missing, or `2 messages wait, resume that conversation` when its Claude has ended. The part over the list then says it
-too, in a row `Unread` under the frame. An agent that waits for you or stopped on an error has that row alone, as its
-row in the list says what it waits for or what failed. In a window of 154 columns or more a row also has the agent's newest commit, and the
+question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
 part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with

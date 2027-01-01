@@ -2779,9 +2779,6 @@ fn mail(p: &Pane) -> Option<(usize, &'static str)> {
 /// What a row says of its agent: the question it waits with, what failed or the messages that wait, else its task. The row you are on names the
 /// task of an agent that waits too, as the question stands in the frame over the list.
 fn task(p: &Pane, sel: bool) -> String {
-    if let Some((n, by)) = mail(p).filter(|_| p.ended || p.state >= State::Behind) {
-        return format!("{n} {}, {by}", if n == 1 { "message waits" } else { "messages wait" });
-    }
     match p.state {
         _ if needs(p) && !sel => p.question.as_ref().map_or_else(|| p.msg.clone(), |q| q.text.clone()),
         State::Error if !p.ended && !sel => p.msg.clone(),

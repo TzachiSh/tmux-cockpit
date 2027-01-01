@@ -421,7 +421,7 @@ wakes for one message wake once: cockpit keeps which messages it told to which C
 One case can tell of a message twice: a wake that Claude Code held after Esc, and a `/clear`
 before the person typed.
 
-The board shows on an agent that isn't working how many messages wait for it, and what to do there:
+The board shows, when you are on an agent that isn't working, how many messages wait for it, and what to do there:
 `tell it to read them`, `run /reload-plugins there` or `resume that conversation` ([board.md](board.md)).
 
 Tests: `tests/message.test.ts` for the tool, `tests/wakes.test.ts` for the receiver, and the block
