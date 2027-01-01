@@ -2614,10 +2614,10 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
 /// ([`drop_token_buffers`]). None of this fails the window: its lines are fixed words, none holds
 /// a byte of the paste, and the token goes to its file alone. The offer's answer is no secret, so it
 /// shows as it is typed ([`shown_line`](crate::backend::shown_line)). One that is neither a yes nor a no
-/// is asked once more. One longer than [`OFFER_CAP`] may be a token pasted too early, so it goes from
-/// the screen and the history too. Ctrl-C there, or during the steps before it, ends it with no
-/// setup-token run, and a read that fails is said. A hangup mid-line is no answer, and after one
-/// ([`HUNG_UP`]) no answer counts. [`claude_child`] kills a setup-token started after a hangup, and a
+/// is asked once more. Ctrl-C there, or during the steps before it, ends it with no setup-token run, and
+/// a read that fails is said. In each of these cases a token may have been pasted too early, so the screen
+/// and the history are cleared, and what is left of the paste is dropped. After a hangup ([`HUNG_UP`]) no
+/// answer counts. [`claude_child`] kills a setup-token started after a hangup, and a
 /// paste read as the window closed writes nothing.
 fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
@@ -2631,30 +2631,29 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
         crate::out::print(format_args!(
             "Keep a setup-token for account {name}, for a switch through the account mod? Type y and Enter to start, or only Enter to skip: "
         ));
-        let answer = match crate::backend::shown_line(libc::STDIN_FILENO, OFFER_CAP, || CTRL_C_AFTER_LOGIN.load(SeqCst)) {
-            Ok(a) => a,
-            Err(why) => {
-                // no Enter ended the question's line
-                crate::out::line("");
-                if why == crate::backend::INTERRUPTED {
-                    crate::out::line("the setup-token offer was stopped by Ctrl-C");
-                } else {
-                    crate::out::line(format_args!("the setup-token offer could not be read: {why}"));
-                }
-                return later();
-            }
-        };
-        match String::from_utf8_lossy(&answer).trim().to_lowercase().as_str() {
-            _ if HUNG_UP.load(SeqCst) => return later(),
-            "y" | "yes" => break,
-            "" | "n" | "no" => return later(),
+        let answer = crate::backend::shown_line(libc::STDIN_FILENO, OFFER_CAP, || CTRL_C_AFTER_LOGIN.load(SeqCst));
+        if HUNG_UP.load(SeqCst) {
+            return later();
+        }
+        let word = answer.map(|a| String::from_utf8_lossy(&a).trim().to_lowercase());
+        match word.as_deref() {
+            Ok("y" | "yes") => break,
+            Ok("" | "n" | "no") => return later(),
             _ => {}
         }
-        if answer.len() > OFFER_CAP {
-            match clear_window() {
-                Ok(()) => crate::out::line("That was too long for an answer, so this window was cleared, in case it was a token."),
-                Err(why) => crate::out::line(format_args!("{why}; close this window to drop it")),
+        // Anything else may be a token, or the first line of a paste that holds one, and it is drawn.
+        crate::backend::flush_input();
+        match clear_window() {
+            Ok(()) => crate::out::line("This window was cleared, in case a token was pasted here."),
+            Err(why) => crate::out::line(format_args!("\n{why}; close this window to drop it")),
+        }
+        if let Err(why) = word {
+            if why == crate::backend::INTERRUPTED {
+                crate::out::line("the setup-token offer was stopped by Ctrl-C");
+            } else {
+                crate::out::line(format_args!("the setup-token offer could not be read: {why}"));
             }
+            return later();
         }
         if wrong {
             crate::out::line("That wasn't y either, so this step is skipped.");
@@ -2692,8 +2691,8 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     }
 }
 
-/// The bytes of an answer to the setup-token offer. A longer line may be a token. Its rest is read and
-/// dropped, so none is left for the window's Enter read.
+/// The bytes of an answer to the setup-token offer. The rest of a longer line is read and dropped, so none
+/// is left for the window's Enter read.
 const OFFER_CAP: usize = 16;
 
 /// #1817: how a child ended, in a line's words: its exit code, or the signal that ended it.

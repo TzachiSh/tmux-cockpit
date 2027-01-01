@@ -415,7 +415,7 @@ pub fn secret_line(fd: libc::c_int, cap: usize) -> Result<Vec<u8>, String> {
 }
 
 /// One line from the terminal on `fd`, drawn as it is typed: the terminal's settings stay as they are,
-/// so its own Backspace works. It keeps `cap` + 1 bytes of a longer line and drops the rest, and gives the
+/// so its own Backspace works, and a Ctrl-D after some letters ends nothing. It keeps `cap` + 1 bytes of a longer line and drops the rest, and gives the
 /// Errs of [`secret_line`]. Ctrl-C is a SIGINT here. Its handler, the caller's, makes `stopped` true, and
 /// the read ends with [`INTERRUPTED`], as it does when `stopped` is true already.
 pub fn shown_line(fd: libc::c_int, cap: usize, stopped: impl Fn() -> bool) -> Result<Vec<u8>, String> {
@@ -485,14 +485,14 @@ fn unechoed(fd: libc::c_int, cap: usize) -> Result<Option<Vec<u8>>, String> {
 /// The byte of a Ctrl-C.
 const CTRL_C: u8 = 0x03;
 
-/// [`line_of`]'s Err for a terminal that closed mid-line (#2553). With ICANON off a read gives end
-/// of file only on a terminal that hung up, and a closed window can give it before the process sees
-/// its SIGHUP, so the bytes before it are no line the user ended.
-const CLOSED: &str = "the terminal closed before Enter";
+/// [`line_of`]'s Err for an input that ends mid-line (#2553), whose bytes are no line the user ended. The
+/// terminal hung up, which a closed window can show before the process sees its SIGHUP. In [`shown_line`]
+/// it may also be a second Ctrl-D: the first one only hands over what was typed.
+const CUT: &str = "the input ended before Enter";
 
 /// The line [`unechoed`] or [`shown_line`] reads, one byte from each call of `next`: `Some` byte,
 /// `None` at end of file, or the read's error. An interrupted read is read again. Enter ends the line, and so do
-/// Ctrl-D and end of file on an empty one; end of file after bytes is [`CLOSED`]. Ctrl-C is `None`.
+/// Ctrl-D and end of file on an empty one; end of file after bytes is [`CUT`]. Ctrl-C is `None`.
 /// Backspace drops the last byte, and past `cap` + 1 bytes the rest of the line is read and dropped.
 /// Err holds no byte read.
 fn line_of(cap: usize, mut next: impl FnMut() -> io::Result<Option<u8>>) -> Result<Option<Vec<u8>>, String> {
@@ -501,7 +501,7 @@ fn line_of(cap: usize, mut next: impl FnMut() -> io::Result<Option<u8>>) -> Resu
         let b = match next() {
             Ok(Some(b)) => b,
             Ok(None) if line.is_empty() => break,
-            Ok(None) => return Err(CLOSED.to_string()),
+            Ok(None) => return Err(CUT.to_string()),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("cannot read the input: {e}")),
         };

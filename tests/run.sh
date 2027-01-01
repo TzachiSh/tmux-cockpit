@@ -6840,6 +6840,17 @@ esac
 is "a tmux buffer that is exactly the kept token goes and is counted, one that holds more stays (#1817)" \
     "said|zzpart" \
     "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
+# and when Ctrl-C ends the question with the token typed in it
+"$TMUX_REAL" -L "$ALS" kill-window -t t:1
+HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
+    "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
+until_cap "$ALS" t:1 '*Enter to skip:*'
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+until_cap "$ALS" t:1 "*$alstv*" && alsoff=seen || alsoff=unseen
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 C-c
+until_cap "$ALS" t:1 '*stopped by Ctrl-C*Enter closes this window*'
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in *"$alstv"*) alsoff="$alsoff|kept" ;; *) alsoff="$alsoff|gone" ;; esac
+is "a token pasted at the setup-token question goes from the window at Ctrl-C too (#1817)" "seen|gone" "$alsoff"
 end_block "$alsd" -L "$ALS"
 unset alsd alsh alsp alstv alsts alstc alsoff
 fi
