@@ -1,5 +1,5 @@
 //! The status line (#1627), which scripts/agent-context hands its payload as `cockpit-tui hook
-//! statusline`: the pane's context fill, its allowance (#1600) and its session's title (#2091) as pane
+//! statusline`: the pane's context fill, its allowance (#1600), its session's title (#2091) and its branch's pull request (#3439) as pane
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.

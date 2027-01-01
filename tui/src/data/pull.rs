@@ -111,19 +111,19 @@ impl Said {
 ///
 /// Claude Code names no pull request before it has found one, so a line with none says something only where the pane named
 /// one before. After a switch of the branch its line can still have the one of the branch before, so the same one counts
-/// for no second branch.
+/// for no second place, and it is held at a detached head until a line has none. A branch that is renamed, or checked out in
+/// another folder, looks the same, so it gets its number back only after such a line.
 pub fn heard(had: &str, pull: Option<Pull>, here: impl Fn() -> Option<Place>, now: u64) -> Option<Option<String>> {
     if had.is_empty() && pull.is_none() {
         return None; // most lines, which read no folder
     }
-    let (old, here) = (Said::parse(had), here());
-    let (Some(place), true) = (here, old.is_some() || pull.is_some()) else {
-        return (!had.is_empty()).then_some(None);
+    let Some(place) = here() else {
+        return pull.is_none().then_some(None);
     };
-    match old {
-        Some(o) if o.place == place && o.pull == pull => return None,
-        Some(o) if o.place.branch != place.branch && pull.is_some() && o.pull == pull => return None,
-        Some(o) if o.place != place && pull.is_none() => return Some(None),
+    match Said::parse(had) {
+        Some(o) if o.pull == pull && (pull.is_some() || o.place == place) => return None,
+        Some(o) if o.place == place => {}
+        _ if pull.is_none() => return Some(None),
         _ => {}
     }
     Some(Some(Said { pull, place, at: now }.value()))
@@ -144,7 +144,7 @@ mod tests {
     /// Two panes' lines in turn, and what the board shows for the branch after each.
     #[test]
     fn a_branch_has_the_open_pull_request_that_the_newest_status_line_names() {
-        let (pay, main) = (Place::new("/shop", "pay").unwrap(), Place::new("/shop", "main").unwrap());
+        let [pay, main, far] = [("/shop", "pay"), ("/shop", "main"), ("/far", "pay")].map(|(t, b)| Place::new(t, b));
         let gh = |n: u64| format!(r#"{{"number":{n},"url":"https://github.com/acme/shop/pull/{n}","review_state":"pending"}}"#);
         let (twelve, fourteen) = (gh(12), gh(14));
         let mr = r#"{"number":7,"url":"https://gitlab.com/acme/shop/-/merge_requests/7","kind":"mr"}"#;
@@ -161,17 +161,29 @@ mod tests {
             (0, "null", &main, None, "main has none"),
             (1, mr, &pay, Some("!7"), "a merge request of GitLab"),
             (1, new, &pay, None, "a kind cockpit doesn't know"),
+            (0, &twelve, &pay, Some("#12"), "it is open again"),
+            (0, &twelve, &None, Some("#12"), "a detached head"),
+            (0, &twelve, &main, Some("#12"), "a late line after the detached head"),
+            (
+                0,
+                &twelve,
+                &far,
+                Some("#12"),
+                "a late line in another folder, on a branch of that name",
+            ),
+            (0, "null", &None, None, "a detached head, and the line has caught up"),
         ]
         .into_iter()
         .enumerate()
         {
             let pull = Pull::read(&serde_json::from_str(line).unwrap());
-            if let Some(v) = heard(&held[pane], pull, || Some(here.clone()), i as u64) {
+            if let Some(v) = heard(&held[pane], pull, || here.clone(), i as u64) {
                 held[pane] = v.unwrap_or_default();
             }
             let said: Vec<Said> = held.iter().filter_map(|v| Said::parse(v)).collect();
-            assert_eq!(of(&pay, said.iter()).map(Pull::name).as_deref(), shown, "{why}: {held:?}");
-            assert_eq!(of(&main, said.iter()), None, "{why}: {held:?}");
+            let of = |p: &Option<Place>| of(p.as_ref().unwrap(), said.iter()).map(Pull::name);
+            assert_eq!(of(&pay).as_deref(), shown, "{why}: {held:?}");
+            assert_eq!((of(&main), of(&far)), (None, None), "{why}: {held:?}");
         }
         // the address is outside text
         let repo = |url: &str| Pull::read(&serde_json::json!({"number": 3, "url": url})).unwrap().repo;
