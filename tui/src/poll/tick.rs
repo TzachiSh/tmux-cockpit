@@ -200,7 +200,7 @@ impl Tick {
                         self.err(E_IVAL);
                         Some((IVAL_RETRY, false))
                     }
-                    TmuxError::Failed(_) | TmuxError::Unreachable => None,
+                    TmuxError::Failed(_) | TmuxError::Cut(_) | TmuxError::Unreachable => None,
                 };
             }
         };
