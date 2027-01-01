@@ -40,7 +40,14 @@ put_on() {
     if ! git -C "$1" show-ref --verify --quiet "refs/heads/$2"; then
         git -C "$1" switch -q --no-track -c "$2" "$from" || return 1
     elif [ "$at" = "$2" ] && ! git -C "$1" merge-base --is-ancestor "$from" "refs/heads/$2"; then
-        say "the branch $2 here lacks commits that GitHub has"; return 1
+        say "the branch $2 here lacks commits that GitHub has"
+        if git -C "$1" merge-base --is-ancestor "refs/heads/$2" "$from"; then
+            printf -v at %q "$2:$2"
+            say "it has none of its own, so if no folder has it open, this brings it up to date: git fetch --no-write-fetch-head origin $at"
+        else
+            say "it has commits of its own too, so the branch's owner has to merge the two"
+        fi
+        return 1
     else
         git -C "$1" switch -q "$2" || return 1
     fi
