@@ -472,15 +472,18 @@ A `/rename` inside Claude Code gives the pane a name the same way, at the next p
 A pane you did not name has a name and a description from cockpit, from the session's title or the folder,
 by the end of its Claude's first turn (#3112). No Claude is asked for them (#3230). A Claude can name its own pane with
 `<plugin>/scripts/cockpit-msg name <Name> "<description>"` (#3064), and its own
-replaces cockpit's. Such a name goes when that Claude ends. A Claude is told the command when its pane has
-its own name or yours, so give it to any other one yourself. A name you typed is never replaced by one,
+replaces cockpit's. Such a name goes when that Claude ends. To have a Claude name its pane,
+give it the command yourself. A name you typed is never replaced by one,
 and an empty name typed here lets the agent name the pane again. The description says what it does
 now, and the border and the board show it after the name, in place of the session's name. The
-agent can describe a pane you named too. In Claude Code's default
-permission mode the command asks you first. To let it run without a question, add the rule
-`Bash(<plugin>/scripts/cockpit-msg name *)` to `permissions.allow` in your settings, with the plugin's
-full path. Cockpit does not change your permission settings. Run `install.sh --hooks` once more to
-get the note after a compaction too.
+agent can describe a pane you named too.
+
+Cockpit asks a Claude for a new description when the one it wrote is 30 minutes old or the branch has changed, but only
+at a prompt in auto mode or with permissions bypassed (#3404). In Claude Code's other modes the command would stop the
+agent to ask you, or be refused, so there a description that a Claude wrote can go out of date. Cockpit does not see an
+allow rule of yours, so that stays so with the rule `Bash(<plugin>/scripts/cockpit-msg name *)` in
+`permissions.allow`, which ends the question when you tell a Claude to run the command. Cockpit does not change your
+permission settings. Run `install.sh --hooks` once more to get the note with the pane's name after a compaction too.
 
 A row is there only when nothing on screen does its job: Browse folder and
 Switch branch appear when the border has no room for the path or the branch
