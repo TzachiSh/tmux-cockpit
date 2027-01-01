@@ -379,7 +379,7 @@ its own, so it never takes over the click that selects a window.
 Cockpit's popups and menus have a blue border with round corners (#3238). It says the name of the open view in bold,
 in the text's colour, and after it a dim fact, such as the folder. A name that is too long is cut at its end, and a window's number
 or a program after it stays, as in `public-api-with-a-limit…:0` and `for build-of-the-sh… (zsh)`. A folder or a branch is cut in the middle. `@cockpit_popup_corners square` makes the corners square. On tmux
-next-3.9 a popup is a pane, whose corners tmux draws square.
+3.9 a popup is a pane of its window: tmux draws its corners square, and every client that shows the window sees the popup and can type into it.
 
 What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`
 other than tmux's own counts for cockpit's windows too. A popup or menu of your own keeps its look. Cockpit reads

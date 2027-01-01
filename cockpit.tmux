@@ -64,7 +64,7 @@ declare -F own_tmpdir >/dev/null ||
 tmux set-option -gu @cockpit_load_hint
 # Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
 # gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
-# wake, [12] the open panels, [13] a new session's number, [14] the pane that is opened. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
+# wake, [12] the open panels, [13] a new session's number, [14] the pane that is opened, [15] the popups of a client that left. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -128,6 +128,19 @@ else
     tmux set-option -gq @cockpit_agents_glob "|$inner|" ';' set-option -gq @cockpit_agents_made "|$inner|"
 fi
 [ -z "$agents_hint" ] || fix_hint=${fix_hint:+$fix_hint · }${agents_hint#"${fix_hint:+cockpit: }"}
+# #1248: where a popup is a pane of a window (tmux 3.9), a popup opens on the pane its client is on, names that
+# client's pid in its command, and ends when that client has left. popup_open reads @cockpit_popup_client for the
+# first two, from the client's own row, and scripts/popup-left does the third at each detach: tmux sends a client
+# that loses its terminal the same hook. A tmux that did not say which kind it is gets none of it, and the load says so.
+popup_pane='' popup_hint=''
+popup_is_pane
+case $? in
+    0) popup_pane=1
+       tmux set-option -g @cockpit_popup_client '#{client_pid} #{window_id} #{pane_id}' \; \
+           set-hook -g 'client-detached[15]' "run-shell -b $(fesc "$(shq "$DIR/scripts/popup-left")")" ;;
+    2) popup_hint="cockpit: tmux didn't answer, so a popup may open out of sight or stay after you leave. Press prefix R" ;;
+esac
+[ -z "$popup_hint" ] || fix_hint=${fix_hint:+$fix_hint · }${popup_hint#"${fix_hint:+cockpit: }"}
 # Kept beside load_hint, not in it: the tests of a free load_hint below also decide the restore, and
 # a list or a saved value to fix must not hold the automatic saves.
 tmux set-option -gu @cockpit_fix_hint
@@ -154,6 +167,7 @@ tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 # own look only then. An empty value is the user's too, and a read that fails says nothing, so both leave it alone.
 is_stock() {
     local v
+    case $1 in popup-*) [ -z "$popup_pane" ] || return 0 ;; esac   # no such option there (#1248), so nothing of the user's
     v=$(tmux show-option -gv "$1" 2>/dev/null) && [ "$v" = "$2" ]
 }
 # --- status line and borders -----------------------------------------------------
