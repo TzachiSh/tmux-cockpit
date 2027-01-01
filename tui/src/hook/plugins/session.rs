@@ -135,8 +135,9 @@ impl Plugin for Session {
         let (mut remind, mut fill) = (None, None);
         match &ev.body {
             // #3064: a prompt says once that the description is of another branch, or is old. Only of one
-            // a claude wrote: cockpit's own is made again at the next Stop
-            Body::UserPromptSubmit(_) if held == Desc::Given => {
+            // a claude wrote: cockpit's own is made again at the next Stop. And only where the command it asks for
+            // does not stop the turn for the user's yes (#3404)
+            Body::UserPromptSubmit(e) if held == Desc::Given && e.runs_unasked() => {
                 let moved = session::moved(&seen, &had);
                 remind = session::desc(&seen, &had)
                     .filter(|_| moved.is_some() || session::old(&had, cx.now))

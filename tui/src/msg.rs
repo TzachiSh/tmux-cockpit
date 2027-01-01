@@ -871,7 +871,7 @@ const SENDERS_MAX: usize = 3;
 /// the session and that the earlier one's background shells and sub-agents are not running in it,
 /// then for one `resume restart` started that cockpit restarted it ([`RESTARTED_BY`], #2671),
 /// then the unread mail ([`waiting`]). Any other note is the time and the mail. Last comes the
-/// pane's name and how to set one ([`Named::words`](crate::name::Named::words), #3064). A note with
+/// pane's name ([`Named::words`](crate::name::Named::words), #3064). A note with
 /// none of these is not made. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
 /// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
 /// refusal of the mail's, the second part is the refusal, and the note says the process sentences
@@ -901,15 +901,12 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
             said = true;
         }
     });
-    if let Some(named) = &note.named
-        && let Ok(cmd) = launcher.and_then(|l| launcher_word(&Os, l))
-    {
+    if let Some(named) = &note.named {
         let beside = match named {
-            Named::Agent(n) => crate::name::beside_words(&note.pane, n, false),
-            Named::User(n) => crate::name::beside_words(&note.pane, n, true),
+            Named::Agent(n) | Named::User(n) => crate::name::beside_words(&note.pane, n),
             Named::No | Named::Cockpits => Ok(String::new()),
         };
-        if let Some(words) = named.words(&cmd, note.desc.as_deref(), beside.as_deref().unwrap_or_default()) {
+        if let Some(words) = named.words(note.desc.as_deref(), beside.as_deref().unwrap_or_default()) {
             text.push(' ');
             text.push_str(&words);
             said = true;

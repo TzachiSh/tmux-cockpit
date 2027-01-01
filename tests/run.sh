@@ -6227,8 +6227,8 @@ hk() { printf '{"hook_event_name":"%s","session_id":"0b5e7c1a-3f2d-4e8b-9a6c-1d2
 hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
-    [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
-    [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x","permission_mode":"auto"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = ask ] && { hk session UserPromptSubmit ",\"prompt\":\"x\",\"permission_mode\":\"\${d:-auto}\"" 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
     v=
     [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d > "$OWD/said.\$n" 2>&1
         r=\$(grep -o 'sessionTitle":"[^"]*' "$OWD/said.\$n" || echo '":"-'); grep -q '"systemMessage":"cockpit: ' "$OWD/said.\$n" && r="\$r!"
@@ -6255,12 +6255,15 @@ ow_got="$(ow_say 0 Builder 'a#[fg=red]b "#(touch ran)"') $(ow_say 1 Builder sell
 ow_got="$ow_got $(ow_say 0 prompt)"; git -C "$OWD/w" symbolic-ref HEAD refs/heads/other
 ow_got="$ow_got$(ow_say 0 prompt)$(ow_say 0 prompt)"
 # a prompt asks after a description of 30 minutes or with no time, once, and after a fresh one not
-ow_at() { "$TMUX_REAL" -L "$OWN" set-option -p -t %0 @cockpit_desc_at "$(($(date +%s) - $1))"; ow_say 0 ask; }
+ow_at() { "$TMUX_REAL" -L "$OWN" set-option -p -t %0 @cockpit_desc_at "$(($(date +%s) - $1))"; ow_say 0 ask "${@:2}"; }
 ow_old="$(ow_say 0 ask) $(ow_at 1700) $(ow_at 1800)$(ow_say 0 ask) "
+# nor in a mode where Claude Code would ask the user for the command, or refuse it, or one it does not name
+for ow_i in default acceptEdits plan dontAsk other; do ow_old="$ow_old$(ow_at 1800 "$ow_i")"; done
+ow_old="$ow_old$(ow_say 0 ask bypassPermissions) "
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_desc_at; ow_old="$ow_old$(ow_say 0 ask)$(ow_say 0 ask)"
 ow_old="$ow_old $(ow_say 0 Builder "$(printf %046d 0)")$(ow_say 1 Builder2 "$(printf %045d 0)" | tail -c 3)"; ow_say 1 Builder sells >/dev/null
-is "a prompt reminds a claude once of a description that is 30 minutes old or has no time, and a new one has up to 45 columns" \
-   "0 0 10 10 :1:0" "$ow_old"
+is "a prompt reminds a claude once of a description that is 30 minutes old or has no time, only in a mode that runs the command without asking, and a new one has up to 45 columns" \
+   "0 0 10 000001 10 :1:0" "$ow_old"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work sells) $(ow_names)"
 OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; echo hi > "$OWD/sum"; echo body > "$OWD/body"
@@ -6298,21 +6301,19 @@ ow_title 4 'Draw the cart'; ow_fill="$ow_fill|$(ow_say 4 ask)$(ow_say 4 stop) $(
 ow_fill="$ow_fill|$(ow_say 4 Painter 'Draws the cart') $(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
 is "a claude that gave no name or description is asked for none and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays" \
    "0stop:0 W=w on other|0stop:0 FixCheckoutTests=Fix the checkout tests (touch ran)|0stop:0 mine=w on other|0stop:0 W=Draw the cart|Painter+Draws the cart:0 0stop:0 Painter=Draws the cart" "$ow_fill"
-# after a compaction: what the note says of the pane, d its description, n that its number is not needed
+# after a compaction: what the note says of the pane, d its description, c that it asks for a command
 ow_note() {
     ow_say "$1" note >/dev/null
     printf '%s%s%s ' "$(grep -o 'This pane is named [A-Za-z0-9]*\|The user named this pane' "$OWD/said.$1")" \
-        "$(grep -q 'Its description now' "$OWD/said.$1" && echo ' d')" "$(grep -q 'without the number' "$OWD/said.$1" && echo ' n')"
+        "$(grep -q 'Its description now' "$OWD/said.$1" && echo ' d')" "$(grep -q 'cockpit-msg' "$OWD/said.$1" && echo ' c')"
 }
 ow_fill="$(ow_note 4)|$(ow_note 5)|$(ow_note 6)"
 "$TMUX_REAL" -L "$OWN" set-option -g @cockpit_agents_glob '|claude|'
 HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TMUX="$TMUX_REAL -L $OWN" "$COCKPIT_TUI_BIN" layout save >/dev/null 2>&1
 ow_fill="$ow_fill|$(cat "$OWD"/state/tmux-cockpit/layouts/*.json | grep -o '"role":"[A-Za-z]*"\|"desc":"[A-Za-z][^"]*"' | LC_ALL=C sort | tr '\n' ' ')"
-# another project has a Builder: the number stays while this one has a Builder1
-ow_fill="$ow_fill|$(ow_say 4 Builder1 w) $(ow_say 5 Builder2 w) $(ow_note 5)"; ow_say 4 Painter w >/dev/null
-ow_fill="$ow_fill|$(ow_note 5)"
-is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word" \
-   "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" |Builder1+w:0 Builder2+w:0 This pane is named Builder2 d |This pane is named Builder2 d n " "$ow_fill"
+ow_say 5 Builder2 w >/dev/null
+is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and no start note asks for a command" \
+   "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" " "$ow_fill"
 # #3151: 7 has a name from cockpit. What a prompt or a start gives Claude Code as the session's title, - for nothing
 ow_t() { ow_say "$1" "title${ow_v:-$1}" "${2:-UserPromptSubmit} ,\"prompt\":\"x\"${3:-}"; }
 ow_was() { printf ',"session_title":"%s"' "$1"; }
