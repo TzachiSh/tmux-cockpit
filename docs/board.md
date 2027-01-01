@@ -63,6 +63,7 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    │ lower one.                                                                            │  │
 │    │ 60 a minute · 100 a minute                                                            │  │
 │    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
+│    Session  2  limits                                                                         │
 │    Folder   api                                                                               │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
 │▎ ! Server                    Adds a rate limit to the API                           Asks  4m  │
