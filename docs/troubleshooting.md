@@ -345,8 +345,8 @@ buffer, as after cuts on both unsets, cannot be told either (#2774). These stay 
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
   `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves
   the load hint's one-shot armed, which shows a hint with no save to offer once more at the next
-  session change. No press runs the command of an older one: each text of `@cockpit_act` first
-  unsets that option.
+  session change. A key whose command is cut runs nothing and says `cockpit: tmux took
+  too long. Press the key again`.
 - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
@@ -399,6 +399,14 @@ the pane's client, held until a key, and its reason is in `tui.log`:
 
 A SessionEnd and a SessionStart off delete the copy like the pane's own buffer. A claude that
 exits with no SessionEnd while a late take left a copy leaves that buffer until the server exits.
+
+## Keys
+
+**A key says it needs `command-alias[7741]`.**
+The number keys, `prefix u`, the move menu, the full screen key, and the board or the review in a
+window run their command through that one entry of tmux's `command-alias`. It is there only during
+the press, and nothing of it is written to a file. An alias of your own at that number stays as it
+is, and the key does nothing but say so. Give yours another number.
 
 ## Full screen
 
