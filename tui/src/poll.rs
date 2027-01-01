@@ -459,7 +459,7 @@ fn take_back(msg: &str, guard: Option<&str>) {
 
 /// Whether `pid` is a live poller: its /proc comm is [`NAME`]. A pid published in a tmux option
 /// outlives its process and the kernel hands the number on (AGENTS.md).
-fn alive(pid: &str) -> bool {
+pub(crate) fn alive(pid: &str) -> bool {
     let comm = format!("/proc/{pid}/comm");
     all_digits(pid) && fs::read(comm).is_ok_and(|c| c.trim_ascii_end() == NAME.to_bytes())
 }
@@ -522,6 +522,45 @@ fn slot_of(key: &str) -> String {
     } else {
         format!("{SLOT}_{key}")
     }
+}
+
+/// Ends the poller of each folder that `is` names, and waits until it is gone. A process descriptor is opened before
+/// the check, so the signal meets the poller that was checked, whatever its number is by then.
+pub(crate) fn end_dirs(is: impl Fn(&str) -> bool) -> Result<(), String> {
+    let all = tmux_said(&["show-options", "-g"]).map_err(|e| format!("tmux gave no list of cockpit's checks: {e}"))?;
+    let keys = all
+        .lines()
+        .filter_map(|l| l.strip_prefix(&format!("{DIR_OPT}_"))?.split(' ').next());
+    for key in keys.filter(|k| all_digits(k)) {
+        let pid = match is(&global_option(&dir_opt_of(key))?) {
+            true => global_option(&slot_of(key))?,
+            false => continue,
+        };
+        let Ok(n) = pid.parse::<libc::pid_t>() else { continue };
+        // SAFETY: two calls with plain numbers, and the descriptor is owned right after it is made.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, n, 0) } as i32;
+        if fd < 0 || !alive(&pid) {
+            continue;
+        }
+        let fd = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) };
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                std::os::fd::AsRawFd::as_raw_fd(&fd),
+                libc::SIGTERM,
+                0,
+                0,
+            )
+        };
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while alive(&pid) {
+            if std::time::Instant::now() > end {
+                return Err("cockpit's own check of the account does not end".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    Ok(())
 }
 
 /// The dir option beside a dir poller's slot for `key`, naming the dir that slot is for.
@@ -684,6 +723,9 @@ fn start(dir: Option<&str>) -> Result<(), String> {
         Some(d) => {
             if Own::from_env(Some(std::ffi::OsStr::new(d)), None).config == Config::Bad {
                 return Ok(());
+            }
+            if let Some(why) = crate::data::accounts::renamed(Path::new(d)) {
+                return Err(format!("no poller for {d}: {why}"));
             }
             let key = key_of(d);
             let opt = dir_opt_of(&key);

@@ -16,7 +16,7 @@
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
 //! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's, session's
-//! (#2672) and statusline's, logs its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
+//! (#2672), needs-input's (#1507) and statusline's, logs its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
 //! returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
 //! to stdout but `--abi`'s number, the line a plugin plans ([`dispatch::sub`]) and the status line.
 //!
@@ -46,7 +46,7 @@ mod dispatch;
 mod env;
 mod event;
 mod input;
-mod plan;
+pub(crate) mod plan;
 pub(crate) mod plugin;
 pub(crate) mod plugins;
 pub(crate) mod review;
@@ -78,8 +78,12 @@ pub(crate) use review::queued;
 /// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238). It was 19
 /// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254), and 20 until the state verbs wrote `behind`, `@cockpit_turn` and
 /// `@cockpit_behind`, and no count of held tasks (#3238). It was 21 until `session` kept `@cockpit_desc_at` and asked
-/// after a description 30 minutes old too (#3281).
-pub const ABI: u32 = 22;
+/// after a description 30 minutes old too (#3281). It was 22 until `session`'s words on the pane's name asked for no
+/// command, and its prompt asked only where Claude Code runs the command without a question (#3404). It was 23
+/// until `session` kept where its claude takes messages (#3406), and 24 until the state verbs marked a claude with a key or
+/// token of its own (#3408). It was 25 until `hook_run` handed stdout on for `needs-input`, the board's answer to an ask
+/// (#1507).
+pub const ABI: u32 = 26;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +156,8 @@ pub enum Verb {
     /// (#1658), a skill's or an MCP server's first use in its `used/` file (#3238), and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
     /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
-    /// in one call (#1330, #1403, #2112).
+    /// in one call (#1330, #1403, #2112). For an AskUserQuestion it then waits for the board's answer
+    /// ([`crate::ask::answer`], #1507).
     NeedsInput,
     /// PostToolUseFailure or StopFailure, as the payload names it: a failed tool's running, as
     /// PostToolUse's, unless the person stopped it, and a failed turn's error with auto mode's
@@ -419,7 +424,7 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
                 room,
                 &statusline::Look::shipped(Payer::Login {
                     name: None,
-                    answered: true,
+                    answer: crate::data::Answer::Seen,
                 }),
                 statusline::mark(payload).as_deref(),
             ),
@@ -429,7 +434,13 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     let done = env.map(|env| {
         let Some(pane) = env.pane() else { return (None, Ok(())) };
         let (look, rl) = seen.write(pane);
-        (Some(look), rl.map_or(Ok(()), |rl| keep(&env, pane, rl, time)))
+        let kept = look.payer.limits().then(|| keep(&env, pane, rl, time)).transpose();
+        let (filed, edge) = kept.as_ref().ok().cloned().flatten().unwrap_or_default();
+        seen.mark(pane, &look, filed);
+        if let Some((root, name, mine)) = edge {
+            auto_edge(&root, &name, mine);
+        }
+        (Some(look), kept.map(drop))
     });
     let (look, kept) = done.unwrap_or_else(|why| (Some(statusline::Look::shipped(Payer::Unknown)), Err(why)));
     if let Some(look) = look {
@@ -438,15 +449,25 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     kept.map_err(Fault::from)
 }
 
-/// Keeps the reading `rl` of `pane` for its account ([`plan::note`], #1603), and starts auto mode when
-/// it closes that account.
-fn keep(env: &env::Env, pane: &str, rl: &str, time: Option<Duration>) -> Result<(), String> {
-    let mut edge = None;
+/// A closing edge that auto mode is to act on: the state folder, the account, and the try.
+type Closing = (std::path::PathBuf, String, Due);
+
+/// Keeps the reading `rl` of `pane` for its account ([`plan::note`], #1603): whether that is done, and the edge when it
+/// closes that account. With none, a start that waits is tried again.
+fn keep(env: &env::Env, pane: &str, rl: Option<&str>, time: Option<Duration>) -> Result<(bool, Option<Closing>), String> {
+    let (mut edge, mut filed, mut file) = (None, false, None);
     files(env, time, |root, now| {
         let kept = |n: &str| crate::data::accounts::reading(root, n);
         let waits = |n: &str| due::read(root, n);
-        let Some(n) = plan::note(pane, rl, now, &crate::data::note_account_at, &kept, &waits) else {
-            return Ok(Vec::new());
+        if rl.is_none() && !due::any(root) {
+            return Ok(Vec::new()); // most lines, so tmux is not asked for the account
+        }
+        let n = match plan::note(pane, rl, now, &crate::data::note_account_at, &kept, &waits) {
+            Ok(Some(n)) => n,
+            other => {
+                filed = other.is_ok(); // no reading for the file, now or later
+                return Ok(Vec::new());
+            }
         };
         match n.edge {
             plan::Edge::None => {}
@@ -454,22 +475,22 @@ fn keep(env: &env::Env, pane: &str, rl: &str, time: Option<Duration>) -> Result<
                 due::take(root, &n.name);
             }
             // Before the reading, which uses the edge up. An edge that cannot be kept
-            // keeps no reading either, so the next one makes the edge again. It is
+            // keeps no reading either, so the next line makes the edge again. It is
             // unsaid, as any write that cannot happen is ([`apply`]).
             plan::Edge::Try(told) => {
                 let mine = Due::new(now, told);
                 if due::write(root, &n.name, mine).is_err() {
                     return Ok(Vec::new());
                 }
-                edge = Some((root.to_path_buf(), n.name, mine));
+                edge = Some((root.to_path_buf(), n.name.clone(), mine));
             }
         }
-        Ok(vec![n.op])
+        file = Some((root.to_path_buf(), n.name));
+        Ok(n.op.into_iter().collect())
     })?;
-    if let Some((root, name, mine)) = edge {
-        auto_edge(&root, &name, mine);
-    }
-    Ok(())
+    // a write that failed is unsaid, so the file tells
+    filed |= file.is_some_and(|(root, n)| matches!(crate::data::accounts::reading(&root, &n), Ok(Some(k)) if Some(k.as_str()) == rl));
+    Ok((filed, edge))
 }
 
 /// #1604: auto mode at the closing edge of account `name`, kept as `mine` under `root`

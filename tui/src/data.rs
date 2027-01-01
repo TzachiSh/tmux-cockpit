@@ -13,6 +13,7 @@ pub mod info;
 pub mod sessions;
 // an agent's subagents (#313)
 pub mod subagents;
+pub mod tasks;
 pub mod transcript;
 // what a tool call does, in plain words (#3281)
 pub(crate) mod words;
@@ -715,6 +716,9 @@ pub enum TmuxError {
     Unreachable,
     /// A tmux that ran and failed, in its words: tmux's own, or how it exited.
     Failed(String),
+    /// tmux's format time limit cut each try of a call of [`tmux_owned`]'s, in [`cut_words`]. What
+    /// the call was to do is not done, and it says nothing of a pane or a buffer.
+    Cut(String),
 }
 
 impl std::fmt::Display for TmuxError {
@@ -722,7 +726,7 @@ impl std::fmt::Display for TmuxError {
         match self {
             TmuxError::NoAnswer => f.write_str(&no_answer(None)),
             TmuxError::Unreachable => f.write_str(UNREACHABLE),
-            TmuxError::Failed(said) => f.write_str(said),
+            TmuxError::Failed(said) | TmuxError::Cut(said) => f.write_str(said),
         }
     }
 }
@@ -744,7 +748,7 @@ impl std::fmt::Display for ReadFail {
             ReadFail::Call { word, err } => match err {
                 TmuxError::NoAnswer => f.write_str(&no_answer(Some(word))),
                 TmuxError::Unreachable => write!(f, "tmux {word} failed: {UNREACHABLE}"),
-                TmuxError::Failed(said) => write!(f, "tmux {word} failed: {said}"),
+                TmuxError::Failed(said) | TmuxError::Cut(said) => write!(f, "tmux {word} failed: {said}"),
             },
             ReadFail::Listing(why) => f.write_str(why),
         }
@@ -840,7 +844,7 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
 }
 
 /// `a` as tmux takes it whole: tmux reads a `;` at the end of an argument as the end of its command, so a name
-/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] and [`tmux_waits`] pass each
+/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] passes each
 /// argument through here. A `;` alone does end a command, so a value that can be just `;` goes through
 /// [`crate::branch::semi_esc`], whose `\;` stays.
 fn whole(a: &str) -> String {
@@ -880,26 +884,6 @@ fn tmux_on(c: &[String], args: &[&str], input: Stdio) -> Result<String, TmuxErro
         Some(code) => format!("tmux exited {code}"),
         None => "tmux was killed by a signal".into(),
     }))
-}
-
-/// The exit status of a tmux call that waits for the person, as a popup does until it closes, so it has no
-/// [`TMUX_WAIT`]. Any word from tmux is its refusal.
-pub(crate) fn tmux_waits(args: &[&str]) -> Result<i32, String> {
-    let argv = tmux_argv();
-    let (Some(bin), false) = (argv.first(), refuses(&argv)) else {
-        return Err(UNREACHABLE.into());
-    };
-    let ran = Command::new(bin)
-        .args(&argv[1..])
-        .args(args.iter().map(|a| whole(a)))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
-    if !said.is_empty() {
-        return Err(said);
-    }
-    ran.status.code().ok_or("tmux was killed by a signal".into())
 }
 
 pub fn readonly() -> bool {
@@ -1005,14 +989,17 @@ fn replaced_test(pane: &str, up: &[String]) -> String {
 /// `args` in one tmux call, behind this process's test when it has one ([`speaks_for`]). The test
 /// is an unset of the option it names, first in the call and without `-q`: tmux fails on `refused`
 /// and drops the rest of the call (cmd-queue.c, `cmdq_remove_group`). A name that tmux's format time
-/// limit cut is empty, which is no refusal: the call goes again, and the last of [`READ_TRIES`]
-/// goes without the test. A name cut later in the call reads the same, and is sent again too.
+/// limit cut is empty, which is no refusal: the call goes again, [`READ_TRIES`] times in all and
+/// each behind the test, then fails ([`TmuxError::Cut`]). A name cut later in the call reads the same, and
+/// is sent again too. Only the name after `option:` tells the two apart, as tmux calls an empty one
+/// ambiguous or invalid by its version (#3446). `am_tmux` in scripts/agent-state is this rule for a
+/// script.
 pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
     let Some((pane, test)) = SPEAKS.get() else { return tmux_said(args) };
     let call = [&["set-option", "-gu", "-t", pane, test, ";"], args].concat();
-    for n in 1..READ_TRIES {
+    for n in 1..=READ_TRIES {
         match tmux_said(&call) {
-            Err(TmuxError::Failed(said)) if said.starts_with("ambiguous option:") => cut_line("claude test", Some(pane), n),
+            Err(TmuxError::Failed(said)) if said.ends_with("option:") => cut_line("claude test", Some(pane), n),
             Err(TmuxError::Failed(said)) if said == "invalid option: refused" => {
                 REPLACED.store(true, Ordering::Relaxed);
                 return Err(TmuxError::Failed(said));
@@ -1020,7 +1007,7 @@ pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
             r => return r,
         }
     }
-    tmux_said(args)
+    Err(TmuxError::Cut(cut_words(&format!("claude test {pane}"))))
 }
 
 /// `text` in a file in memory, for a tmux call to read: as an argument it shows in `ps`.
@@ -1062,6 +1049,14 @@ pub(crate) fn tmux_keep(text: &str, pane: &str) -> Result<String, WriteError> {
     let name = format!("cockpit-unsent-{}-{at}-{}", pane.trim_start_matches('%'), std::process::id());
     tmux_write_in(&["load-buffer", "-b", &name, "-"], in_memory(text)?.into())?;
     Ok(name)
+}
+
+/// The newest text that [`tmux_keep`] put into a buffer for `pane`.
+pub(crate) fn last_kept(pane: &str) -> Option<String> {
+    let its = format!("cockpit-unsent-{}-", pane.trim_start_matches('%'));
+    let all = tmux(&["list-buffers", "-F", "#{buffer_name}"])?;
+    let name = all.lines().filter(|n| n.starts_with(&its)).max()?;
+    tmux(&["show-buffer", "-b", name])
 }
 
 /// Starts the sh command `cmd` in the background of a tmux job, outside this process's tree, so it
@@ -1404,6 +1399,10 @@ pub struct Pane {
     /// Whether that call still runs, and the seconds since it was made
     pub doing_runs: bool,
     pub doing_since: Option<u64>,
+    /// The commands that the turn waits for, the one that runs longest first
+    pub commands: Vec<words::Command>,
+    /// The commands of `behind` that are known, each with its entry's id
+    pub tasks: Vec<words::Command>,
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
@@ -1463,21 +1462,28 @@ pub struct Pane {
     /// (Field::Allowance), as the fetch saw it; `None` when the pane has none, it is not the shim's
     /// shape, or no window of it is still open
     pub allow: Option<Allowance>,
-    /// #1601: the name of the account (#1814, its config folder) whose dir the pane's claude uses,
-    /// from the hooks' `@cockpit_cfg` (Field::Cfg); `?` when they could not record that dir:
-    /// Claude Code's env scrub hid it, or it holds a control character (Field::CfgUnseen). `None`
-    /// with one account or none, as there is no other to tell it from, none with that dir, or no
-    /// hook state on the pane. Set by the fetch only
+    /// #1601: the name of the account that pays for the pane's claude ([`named_account`]), `?` where nobody can tell
+    /// (#3408). `None` with one account or none, as there is no other to tell it from, and for an ended claude whose
+    /// account is not known. Set by the fetch only
     pub account: Option<String>,
+    /// the number of its session, `@cockpit_num` (Field::SessionNum), none for a tenth session
+    pub session_num: Option<u8>,
+    /// That account's email, or why nobody can tell it
+    pub account_more: String,
+    /// its claude pays with a key or token of its own (#3408)
+    pub own_key: bool,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
     pub turn: Option<(u64, Option<u64>)>,
-    /// What still runs behind a turn that ended, the oldest known start first. Empty in any state but
-    /// [`State::Behind`]
+    /// What still runs behind a turn that ended, the oldest known start first. While a turn runs or waits for you, what it
+    /// runs in the background, without its agents. Empty in any other state
     pub behind: Vec<crate::behind::Behind>,
     /// When a running turn that is quiet did something last ([`crate::behind::QUIET`])
     pub quiet_at: Option<u64>,
     /// When a client last opened the pane while something still ran behind its turn ([`crate::behind::OPENED`])
     pub opened: Option<u64>,
+    /// How many messages of other agents it has not read, and whether its mod is the one that wakes it for them
+    pub unread: usize,
+    pub wakes: bool,
     /// The board was opened from this pane. Set by the board
     pub here: bool,
     /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
@@ -1487,8 +1493,12 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// #1507: the transcript [`Pane::ask`] was read from, which names the session its answer goes to
+    pub ask_in: Option<std::path::PathBuf>,
     /// The first question of `ask`, as it may be shown
     pub question: Option<words::Asked>,
+    /// While it waits for you: the hooks named a call that waits for your yes ([`words::permit`])
+    pub permit: bool,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
@@ -1618,7 +1628,8 @@ impl Busy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
     pub used: u8,
-    pub left: u64,
+    /// None for a window that has not begun: nothing of it is used, and no reset is set.
+    pub left: Option<u64>,
     pub warn: bool,
     pub out: Option<u64>,
 }
@@ -1678,12 +1689,13 @@ impl Allowance {
         let (at, [w5, w7]) = reading_fields(s)?;
         // None: no such window, or none open now
         let age = now.saturating_sub(at);
-        let window = |w: Option<(u8, u64)>, line: Option<u8>, kind: (u64, u64)| {
+        let window = |w: Option<(u8, Option<u64>)>, line: Option<u8>, kind: (u64, u64)| {
             let (used, reset) = w?;
-            let left = reset.saturating_sub(now);
+            let left = reset.map(|r| r.saturating_sub(now));
             let warn = line.is_some_and(|l| 100 - used <= l);
-            let out = runs_out(used, left, age, kind).map(|s| s.saturating_sub(age));
-            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn, out })
+            let out = left.and_then(|left| runs_out(used, left, age, kind)).map(|s| s.saturating_sub(age));
+            left.is_none_or(|l| (1..=RESET_MAX).contains(&l))
+                .then_some(Window { used, left, warn, out })
         };
         let (five, week) = (window(w5, lines.five, FIVE), window(w7, lines.week, WEEK));
         let a = Allowance { age, five, week };
@@ -1693,20 +1705,23 @@ impl Allowance {
 
 /// #1603: a reading's fields: the minute it was read, then the 5-hour and the weekly window, each
 /// its used share and its reset, or `None` ([`reading_fields`]).
-pub(crate) type Fields = (u64, [Option<(u8, u64)>; 2]);
+pub(crate) type Fields = (u64, [Option<(u8, Option<u64>)>; 2]);
 
 /// #1603: the fields of `@panestate_rl` as scripts/agent-context writes them, for
 /// [`Allowance::parse`] and for an account's kept reading: the minute it was read, then each
 /// window's used share and reset in epoch seconds, `None` for `-_-`, the one spelling of a window
-/// the payload lacked. `None` for a value of another shape: another count of fields, a share over
+/// the payload lacked. A reset alone is `-` for a window that has not begun. `None` for a value of another shape: another count of fields, a share over
 /// 100, a number not plain digits.
 pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
     let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
-    let window = |u: &str, r: &str| -> Option<Option<(u8, u64)>> {
+    let window = |u: &str, r: &str| -> Option<Option<(u8, Option<u64>)>> {
         if (u, r) == ("-", "-") {
             return Some(None);
         }
-        Some(Some((u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?, num(r)?)))
+        Some(Some((
+            u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?,
+            if r == "-" { None } else { Some(num(r)?) },
+        )))
     };
     let f: Vec<&str> = s.split('_').collect();
     let [at, u5, r5, u7, r7] = f[..] else { return None };
@@ -1805,6 +1820,8 @@ impl Hash for Pane {
             doing_more,
             doing_runs,
             doing_since: _,
+            commands,
+            tasks,
             said,
             said_all,
             said_now,
@@ -1831,26 +1848,62 @@ impl Hash for Pane {
             desc,
             allow: _,
             account,
+            account_more,
+            own_key,
+            session_num,
             state_from_transcript,
             turn,
             behind,
             quiet_at,
             opened,
+            unread,
+            wakes,
             here,
             spent,
             ask,
+            // where the ask is read from is never drawn
+            ask_in: _,
             // it goes with the id of `ask`
             question: _,
+            permit,
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, doing_more, said, said_all,
-            asked, loc, pm, win, job, agent_name, model, role, desc,
+            id,
+            wher,
+            name,
+            cmd,
+            title,
+            msg,
+            sess,
+            claude,
+            path,
+            dir,
+            root,
+            queued,
+            pid,
+            review,
+            panel,
+            doing,
+            doing_more,
+            said,
+            said_all,
+            asked,
+            loc,
+            pm,
+            win,
+            job,
+            agent_name,
+            model,
+            role,
+            desc,
+            account_more,
         ]
         .hash(h);
-        (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind, session_num, own_key, permit).hash(h);
         (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
-        (turn, behind, quiet_at, opened, here).hash(h);
+        (commands, tasks).hash(h);
+        (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`.
@@ -1939,6 +1992,11 @@ impl Pane {
         }
         let first = self.behind.first().and_then(|b| b.start.map(|t| (t, b.seen)));
         first.or_else(|| self.turn?.1.map(|end| (end, true)))
+    }
+
+    /// The command of its task `b`, when it is known.
+    pub(crate) fn command_of(&self, b: &crate::behind::Behind) -> Option<&words::Command> {
+        self.tasks.iter().find(|c| c.id == b.id)
     }
 
     pub fn label(&self) -> &str {
@@ -2080,8 +2138,9 @@ struct Facts {
     call_runs: bool,
     /// the API's error that ended the turn, `""` for none
     failed: String,
-    /// the calls that have no result yet
+    /// the calls that have no result yet, and the commands among them, the oldest first
     open: Vec<words::Call>,
+    commands: Vec<words::Command>,
     text: String,
     /// all of the text that `text` is the first line of
     said: String,
@@ -2216,7 +2275,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
-    let fa = read_facts(&t.to_string_lossy());
+    let path = t.to_string_lossy();
+    let fa = read_facts(&path);
     let found = transcript_candidates(&fa);
     // @panestate wins, with one exception below; the transcript speaks for panes the hooks
     // never touched. A pane bound to a job is the poller's: no @panestate is its idle, never
@@ -2240,7 +2300,16 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
     }
+    p.ask_in = fa.ask.is_some().then(|| t.clone());
     (p.ask, p.question) = (fa.ask, fa.question);
+    if p.state == State::Running {
+        p.commands = fa.commands;
+    } else if !matches!(p.state, State::Behind | State::NeedsInput) {
+        p.behind.clear();
+    }
+    if !p.behind.is_empty() {
+        p.tasks = fold::commands(&path, &p.id, &mut p.behind, sessions::now());
+    }
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
         (p.doing_more, p.doing_runs) = (c.more.clone(), fa.call_runs);
@@ -2499,6 +2568,15 @@ macro_rules! spent_mine {
         "#{&&:#{@cockpit_claude_pid},#{m:* #{@cockpit_claude_pid},#{@cockpit_spent}}}"
     };
 }
+
+/// #2671: whether [`RESTARTED`] names the pane's process and that one runs: cockpit restarts the claude there, and
+/// the new one has not said its start yet. As a tmux format, by a macro as [`spent_mine!`]. tmux 3.8 gives a dead pane no pid.
+macro_rules! restarting {
+    () => {
+        "#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}}"
+    };
+}
+pub(crate) use restarting;
 
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
@@ -2884,7 +2962,7 @@ pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list,
 /// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
 /// an agent's, so a claude whose hooks set no @panestate, and whose pane shows no version-shaped
 /// name, is not seen. An unread list is [`agents_read`]'s to refuse, which its caller asks first.
-/// [`agents_on`]'s, the layout save's ([`layout_panes`]) and `cockpit-tui resume`'s (#2066). The
+/// [`agents_paid`]'s, the layout save's ([`layout_panes`]) and `cockpit-tui resume`'s (#2066). The
 /// refusal names the fix, the plugin's load: cockpit.tmux sets the list whenever it is empty.
 pub(crate) fn agents_named() -> Result<(), &'static str> {
     match agents_listed() {
@@ -3007,9 +3085,8 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{@cockpit_role_by},#{?#{@cockpit_role_auto},2,1},}",
     // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
     concat!("\u{1f}", clean_option!("@cockpit_desc")),
-    // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
-    // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
-    "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
+    // #3064: Restarting, 1 while [`restarting!`]. Last, so no reader of Subs to Desc moves.
+    concat!("\u{1f}#{?", restarting!(), ",1,}"),
     // #3062: Panel what the pane's open panel does ([`crate::panel::app::App::sign`]). Last, so no
     // reader of Subs to Restarting moves.
     concat!("\u{1f}", clean_option!("@cockpit_panel")),
@@ -3027,6 +3104,11 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_behind")),
     concat!("\u{1f}", clean_option!("@cockpit_quiet")),
     concat!("\u{1f}", clean_option!("@cockpit_opened")),
+    // how many messages of other agents wait unread, and whether the claude there now has a mod that takes wakes (crate::msg)
+    concat!("\u{1f}", clean_option!("@cockpit_unread")),
+    "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
+    // SessionNum the number that the go keys give the session (#3287). Last, so no reader before it moves.
+    concat!("\u{1f}", clean_option!("@cockpit_num")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3093,6 +3175,9 @@ pub enum Field {
     Behind,
     Quiet,
     Opened,
+    Unread,
+    Mail,
+    SessionNum,
 }
 
 impl Field {
@@ -3102,7 +3187,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Opened.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::SessionNum.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3269,7 +3354,9 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
         if !p.other {
-            p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
+            if accounts.len() > 1 {
+                (p.account, p.account_more) = named_account(&f, &accounts, p.ended);
+            }
             // #3254: the reading is the login's, so a billed pane shows none
             p.allow = unsentinel(f[Field::Bill.i()])
                 .is_empty()
@@ -3398,10 +3485,22 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         turn: crate::behind::turn(&own(f[Field::Turn.i()].into())),
         behind: match state {
             State::Behind => crate::behind::parse(f[Field::Behind.i()]),
+            State::Running | State::NeedsInput => {
+                use crate::behind::Kind;
+                let mut all = crate::behind::parse(&own(f[Field::Behind.i()].into()));
+                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow));
+                all.sort_by_key(|b| b.start.unwrap_or(u64::MAX));
+                all
+            }
             _ => Vec::new(),
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
         opened: f[Field::Opened.i()].parse().ok(),
+        unread: f[Field::Unread.i()].parse().unwrap_or(0),
+        wakes: f[Field::Mail.i()] == "1",
+        session_num: f[Field::SessionNum.i()].parse().ok(),
+        permit: words::permit(f[Field::Ask.i()]),
+        own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
         ..Default::default()
     };
@@ -3472,29 +3571,85 @@ fn row_options(f: &[&str]) -> Candidates {
     Candidates::from_options(f[Field::Dir.i()], f[Field::Cwd.i()])
 }
 
-/// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (Field::Cfg) and
-/// @cockpit_cfg_unseen (Field::CfgUnseen), for a pane whose hooks recorded them: one @panestate
-/// (Field::State) marks, or, with @panestate unset as the hooks leave it for `off` (SessionStart,
-/// SessionEnd, idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs
-/// (Field::Cmd, Field::State and Field::Sess, [`session_runs`], #2013, #2039). Each row here passed
-/// [`row_pane`], whose agent test is the rule's own, @panestate set, an agentish command or an
-/// agent in the process tree, so the rule is asked with `tree` true (#2050). That gives the answer
-/// the tree's own verdict would: [`one_row`] does not keep it. None for any other pane: one whose
-/// claude ended and that runs another agent, as SessionEnd leaves the session id and the dir
-/// behind, one whose @cockpit_session is no session id, or a claude whose hooks never ran, which
-/// has no dir on record, not the default. A claude started where an older one ended is named by the
-/// ended session's account until its SessionStart hook records its own dir. A claude behind a
-/// wrapper, whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to
-/// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts
-/// the account mod's bill in its place (#1817).
+/// #1601: the account in `listed` whose folder the claude that the hooks of a pane last named uses, off a FIELDS row's
+/// @cockpit_cfg (Field::Cfg). `?` where the hooks saw no folder (Field::CfgUnseen). None for a pane they recorded none
+/// for: [`recorded`]. It says nothing of who pays ([`login_of`]), nor whether that claude still runs, so an act that must not
+/// happen while a claude uses the folder asks this ([`agents_in`]).
+fn uses(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    recorded(f)
+        .then(|| accounts::name_of(listed, f[Field::Cfg.i()], cfg_unseen(f[Field::CfgUnseen.i()])))
+        .flatten()
+}
+
+/// The account in `listed` that the claude in a pane logs in to, off its FIELDS row: that of the folder it [`uses`], while the
+/// claude the hooks named is the one that runs there ([`runs_now`]). `?` for one with a key or token of its own (#3408).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
-    // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
-    let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]));
-    if unsentinel(f[Field::State.i()]).is_empty() && !live {
-        None
-    } else {
-        accounts::name_of(listed, f[Field::Cfg.i()], cfg_unseen(f[Field::CfgUnseen.i()]))
+    runs_now(f).then(|| login_on_record(f, listed)).flatten()
+}
+
+/// [`login_of`] of the claude the hooks last named, whether it runs or not.
+fn login_on_record(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    let own = f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK;
+    uses(f, listed).map(|n| if own { accounts::UNSEEN.into() } else { n })
+}
+
+/// Whether the hooks recorded a claude for the pane of a FIELDS row: one @panestate (Field::State) marks, or, with
+/// @panestate unset as the hooks leave it for `off` (SessionStart, SessionEnd, idle_prompt), `interrupted` and
+/// `input-ended`, a pane whose claude session runs (Field::Cmd, Field::State and Field::Sess, [`session_runs`], #2013,
+/// #2039). Each row here passed [`row_pane`], whose agent test is the rule's own, @panestate set, an agentish command or an
+/// agent in the process tree, so the rule is asked with `tree` true (#2050). A claude behind a wrapper, whose pane runs a
+/// shell, is none while @panestate is unset.
+fn recorded(f: &[&str]) -> bool {
+    !unsentinel(f[Field::State.i()]).is_empty()
+        || session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]))
+}
+
+/// #3408: whether the claude that the record of a FIELDS row is of runs in its pane now, and no other. The hooks name it by
+/// its process (Field::ClaudePid), and a SessionEnd takes the name off but leaves the folder. With none named it runs only as
+/// the process that cockpit itself started there and no hook has spoken for (Field::Restarting), as of an account with no
+/// cockpit hooks. One in a sandbox has no process here, so [`agents::claude_ended`] answers for it. One that is not in front
+/// runs still, behind an editor it opened, but where a claude is in front that is another one.
+fn runs_now(f: &[&str]) -> bool {
+    let (named, stored, pane) = (f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]);
+    if f[Field::Restarting.i()] == "1" {
+        return true;
     }
+    if agents::sandboxed(named) {
+        return !agents::claude_ended(named, stored, pane);
+    }
+    match named_front(named) {
+        Ok(()) | Err(NotFront::Unread) => true,
+        Err(NotFront::Behind) => !agentid::is_claude(f[Field::Cmd.i()], true),
+        Err(NotFront::Unnamed | NotFront::Ended) => false,
+    }
+}
+
+/// #3408: what the board says of the account that pays for a FIELDS row's agent: its name ([`account_of`]) and its email, or
+/// [`accounts::UNSEEN`] and why nobody can tell. One that `ended` has the account it had, and none where that is not known.
+fn named_account(f: &[&str], listed: &[(String, std::path::PathBuf)], ended: bool) -> (Option<String>, String) {
+    let bill = unsentinel(f[Field::Bill.i()]);
+    let login = if ended { login_on_record(f, listed) } else { login_of(f, listed) };
+    let name = login.and_then(|l| billed(l, &bill, listed)).filter(|n| n != accounts::UNSEEN);
+    if let Some((name, dir)) = name.and_then(|n| listed.iter().find(|(l, _)| *l == n)) {
+        return (Some(name.clone()), accounts::email(name, dir));
+    }
+    if ended {
+        return (None, String::new());
+    }
+    let why = match f[Field::CfgUnseen.i()] {
+        _ if !(recorded(f) && runs_now(f)) => "Claude has not told cockpit its folder yet. Send it a prompt".into(),
+        _ if !bill.is_empty() && !listed.iter().any(|(n, _)| *n == bill) => {
+            format!("it bills {}, which is no account here", accounts::shown(&bill))
+        }
+        crate::panestate::LOGIN_MARK => "Claude was started with a key or token of its own".into(),
+        crate::panestate::SCRUB_MARK => "Claude Code hides its folder from cockpit".into(),
+        crate::panestate::CFG_BAD_MARK => "its folder's name has a character that cockpit can't keep".into(),
+        _ => match f[Field::Cfg.i()] {
+            "" => "its folder ~/.claude can't be read".into(),
+            dir => format!("its folder {} is no account here", crate::store::home_path(dir)),
+        },
+    };
+    (Some(accounts::UNSEEN.into()), crate::pick::clean(&why))
 }
 
 /// #1817: the account that pays for a pane's model requests, off a FIELDS row: the bill
@@ -3514,15 +3669,26 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
     listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
+/// Whether an answer came on the login a pane's payload has limits of ([`RL_FROM`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// None since the bill last changed.
+    None,
+    /// One that a status line before this one has filed: this one only draws it again.
+    Seen,
+    /// One that no status line has filed yet ([`newer`]).
+    New,
+}
+
 /// #3238: who pays for the claude whose status line runs, and so whose limits its payload has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Payer {
     /// Nobody knows: the pane's record was not read whole, or its bill names no account.
     Unknown,
     /// The account the claude is logged in to. It has a `name` with two accounts or more, once the
-    /// hooks recorded this claude's folder. The payload's limits are its own once `answered`, by an
-    /// answer since the bill last changed ([`RL_FROM`], #3254).
-    Login { name: Option<String>, answered: bool },
+    /// hooks recorded this claude's folder. The payload's limits are its own by an answer since the bill
+    /// last changed ([`RL_FROM`], #3254).
+    Login { name: Option<String>, answer: Answer },
     /// The account the account mod bills (#1817). No run has shown whose limits the payload has then.
     Billed(String),
 }
@@ -3545,25 +3711,29 @@ impl Payer {
     /// hooks recorded the pane's claude, a status line knows more, its own session: until the
     /// SessionStart hook wrote that id, and the folder in the same call, the record is of the claude before or of none.
     /// A resume after a crash has the same id, so a record whose claude has ended is not its own either.
-    /// `api` is the payload's time spent on answers. The mark [`RL_FROM`] says whether one came on this login.
-    pub(crate) fn of(sid: &str, api: &str, read: Option<[&str; 7]>) -> Payer {
-        let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
+    /// `line` is the payload's own mark, [`RL_FROM`]'s text with no [`RL_OWN`], or `-` with no time spent on answers.
+    pub(crate) fn of(sid: &str, line: &str, read: Option<[&str; 7]>) -> Payer {
+        let Some([claude, session, cfg, unseen, bill, pool, mark]) = read else {
             return Payer::Unknown;
         };
         // the mark is set next, so this is said once for a claude and once more after a change of the bill
-        if from.is_empty() && api == "-" {
+        if bill.is_empty() && mark.is_empty() && line == "-" {
             log("status line: no limits: Claude Code's payload has no cost.total_api_duration_ms, which says whose they are");
         }
         let ended = agents::split_key(claude).is_some() && !agents::alive(claude);
         let mine = crate::board::is_session_id(sid) && session == sid && !ended;
         let listed = accounts::read_with(&|| Ok(pool.to_string())).map_or(vec![], |r| r.accounts);
         let login = (mine && listed.len() > 1)
-            .then(|| accounts::name_of(&listed, cfg, cfg_unseen(unseen)))
+            .then(|| accounts::name_of(&listed, cfg, no_login(unseen)))
             .flatten();
         if bill.is_empty() {
             return Payer::Login {
                 name: login.filter(|n| n != accounts::UNSEEN),
-                answered: from == RL_OWN || grew(from, sid, api),
+                answer: match mark.strip_prefix(RL_OWN) {
+                    last if newer(last.unwrap_or(mark), line) => Answer::New,
+                    Some(_) => Answer::Seen,
+                    None => Answer::None,
+                },
             };
         }
         login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
@@ -3571,7 +3741,18 @@ impl Payer {
 
     /// Whether the payload's limits are the login's own.
     pub(crate) fn limits(&self) -> bool {
-        matches!(self, Payer::Login { answered: true, .. })
+        matches!(
+            self,
+            Payer::Login {
+                answer: Answer::Seen | Answer::New,
+                ..
+            }
+        )
+    }
+
+    /// Whether they are those of an answer that no status line has filed before.
+    pub(crate) fn new_limits(&self) -> bool {
+        matches!(self, Payer::Login { answer: Answer::New, .. })
     }
 
     /// The account's name, when it is known and there is more than one.
@@ -3586,10 +3767,16 @@ impl Payer {
 
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (Field::CfgUnseen), says they saw no config dir,
 /// so the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a
-/// control character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
+/// control character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`no_login`]'s and
 /// [`session_cfg`]'s.
 fn cfg_unseen(mark: &str) -> bool {
-    matches!(mark, "1" | "bad")
+    matches!(mark, crate::panestate::SCRUB_MARK | crate::panestate::CFG_BAD_MARK)
+}
+
+/// Whether `mark` says that the dir the hooks recorded does not name the account that the claude logs in to: they saw none
+/// ([`cfg_unseen`]), or the claude has a key or token of its own (#3408).
+fn no_login(mark: &str) -> bool {
+    cfg_unseen(mark) || mark == crate::panestate::LOGIN_MARK
 }
 
 /// #2003: the config dir of the pane's last claude session, off its session id `session`
@@ -3824,7 +4011,8 @@ pub struct LayoutPane {
     pub claude_session: Option<String>,
     /// #2974: `claude_session`, `cfg` and `resume_dir` are not those of the claude whose argv `runs`
     /// holds ([`others_session`]), as with two claudes in one shell and the older one back in front,
-    /// until its next prompt. An argv that resumes that session is its own.
+    /// until its next prompt. An argv that resumes that session is its own. Never for a pane that holds no
+    /// session id, as there is none to take for another agent's.
     pub other_named: bool,
     /// #3037: its claude runs in a sandbox ([`agents::apart`]), which a resume starts it without
     pub apart: bool,
@@ -3948,7 +4136,8 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     let id = unsentinel(f[Field::Sess.i()]);
     let resumes = matches!(&runs, Runs::Claude(Some(argv)) if !id.is_empty() && argv.contains(&id));
     let apart = read.as_ref().is_some_and(|pid| agents::apart(pid, f[Field::Pid.i()]));
-    let other_named = !resumes && read.is_some_and(|pid| others_session(f, &pid));
+    // a pane that holds no session id has none of another agent's: its save says that no id was saved
+    let other_named = !id.is_empty() && !resumes && read.is_some_and(|pid| others_session(f, &pid));
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
     let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
     Some(LayoutPane {
@@ -4234,12 +4423,12 @@ pub fn lent(named: &str, stored: &str, cmd: &str) -> bool {
 /// program in front there. They store the command tmux named the pane by, and it is another's when
 /// the one in front is neither that nor a shell, or is no claude and the claude they named is
 /// seen behind it.
-/// After a claude that quit, only its session is left, which is no other agent's. For what is shown
-/// only.
+/// After a claude that quit, only its session is left, which is no other agent's. A dead pane has no program in front,
+/// and tmux names it by the first word of the command that started it. For what is shown only.
 fn other_in_front(f: &[&str]) -> bool {
     let (cmd, named, stored) = (f[Field::Cmd.i()], f[Field::ClaudePid.i()], f[Field::AgentCmd.i()]);
     let empty = |x: Field| unsentinel(f[x.i()]).is_empty();
-    if is_shell(cmd) {
+    if is_shell(cmd) || f[Field::Pid.i()].is_empty() {
         return false;
     }
     if named.is_empty() && stored.is_empty() {
@@ -4562,8 +4751,6 @@ pub struct PaneDir {
     pub dir: String,
     /// @cockpit_session as the pane holds it, empty when unset (#1575)
     pub session: String,
-    /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
-    pub label: Option<Label>,
     /// The pane's name and description ([`ROLE`], [`crate::name::DESC`]), empty when unset (#3064)
     pub name: String,
     pub desc: String,
@@ -4579,7 +4766,7 @@ pub struct PaneDir {
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
 /// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Each row's
 /// folder is the one rule's ([`pane_dir`]). Cockpit's own panes are left out (#1248). Each
-/// carries the session its pane publishes (#1575) and its label ([`row_label`], #2683).
+/// carries the session its pane publishes (#1575).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
 pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
@@ -4615,7 +4802,6 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     let ended =
         f[Field::Restarting.i()].is_empty() && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
     let lent = ended && pane.as_ref().is_some_and(|p| p.other);
-    let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))
         .map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w)
@@ -4625,7 +4811,6 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         agent,
         dir,
         session: if lent { String::new() } else { unsentinel(f[Field::Sess.i()]) },
-        label,
         name: unsentinel(f[Field::Role.i()]),
         desc: unsentinel(f[Field::Desc.i()]),
         project: fleet::project_at(f[Field::Path.i()]),
@@ -4755,16 +4940,14 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
 
 /// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
 /// the status line, which files its reading under the pane's account, and `None` for a
-/// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
+/// pane with a bill (@cockpit_bill, Field::Bill). The outer `None` is no answer from tmux. No run has shown whose allowance the status line
 /// reports once the account mod sends the pane's model requests on another account's token, so it
 /// files none rather than one under the wrong account.
-pub fn note_account_at(pane: &str) -> Option<String> {
+pub fn note_account_at(pane: &str) -> Option<Option<String>> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    unsentinel(f[Field::Bill.i()])
-        .is_empty()
-        .then(|| account_of(&f, &accounts::listed()))
-        .flatten()
+    let login = unsentinel(f[Field::Bill.i()]).is_empty();
+    Some(login.then(|| account_of(&f, &accounts::listed())).flatten())
 }
 
 /// #1604: the pane options the hooks write about the claude a pane runs, which a restart of the
@@ -4889,21 +5072,34 @@ pub fn draft_of(mark: &str, claude: &str) -> Draft {
 /// (`hook::session::calls`). The one list of them.
 pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said", RL_FROM];
 
-/// #3254: `<session id>_<time>`, the payload's time spent on answers (hook/statusline.rs) at the first
-/// status line of the session since the pane's bill last changed. The payload repeats the limits of the
-/// last answer, so they are the login's only once that time has grown ([`grew`]), and the mark is
-/// [`RL_OWN`] from then on. Each write that changes the bill unsets it.
+/// #3254: `<session id>_<time>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, what the session's last status line showed: the
+/// payload's time spent on answers and its limits (hook/statusline.rs). It starts with [`RL_OWN`] once an answer came on the
+/// pane's login since its bill last changed, and moves to a new answer only after the account's file has it, so a line whose
+/// run was cut off is filed by the next one. Each write that changes the bill unsets it.
 pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
-/// What [`RL_FROM`] holds once an answer came on the login: every later one is on it too until the bill
+/// What [`RL_FROM`] starts with once an answer came on the login: every later one is on it too until the bill
 /// changes, also in the session that `/clear` starts.
-pub(crate) const RL_OWN: &str = "own";
+pub(crate) const RL_OWN: &str = "own_";
 
-/// Whether the mark `from`, `<session id>_<time>`, is of the session `sid` and its time has grown to
-/// `api`, so an answer came. Another session's time proves nothing: `/clear` starts it at 0 again.
-fn grew(from: &str, sid: &str, api: &str) -> bool {
-    let time = |t: &str| t.parse::<u64>().ok();
-    let then = from.split_once('_').filter(|(s, _)| *s == sid).and_then(|(_, t)| time(t));
-    then.zip(time(api)).is_some_and(|(then, now)| now > then)
+/// Whether the payload's mark `line` shows an answer that `mark`, the pane's with no [`RL_OWN`], does not: the one rule of a
+/// new reading. The payload repeats the last answer's limits, so the time has grown, or a window has another share or reset
+/// under the same time, as a refused request may take none. Both only in one session: `/clear` starts the time at 0 again, and
+/// a resumed conversation may bring old limits.
+fn newer(mark: &str, line: &str) -> bool {
+    let parts = |m: &str| {
+        let (sid, rest) = m.split_once('_')?;
+        let (time, limits) = rest.split_once('_')?;
+        Some((
+            sid.to_string(),
+            time.parse::<u64>().ok()?,
+            reading_fields(&format!("0_{limits}"))?.1,
+        ))
+    };
+    let Some((then, now)) = parts(mark).zip(parts(line)) else {
+        return false;
+    };
+    let moved = || then.2.into_iter().zip(now.2).any(|(a, b)| a.zip(b).is_some_and(|(a, b)| a != b));
+    then.0 == now.0 && (now.1 > then.1 || now.1 == then.1 && moved())
 }
 
 /// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`
@@ -5341,29 +5537,20 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Refus
     Ok(())
 }
 
-/// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
-/// runs, not ended, by its own read and agent test ([`row_pane`]), off the one pane listing
-/// ([`pane_listing`]). A claude started outside tmux, or one whose hooks have not run or saw no
-/// dir, is no such pane. `Err` when the board cannot name panes for the account: tmux gives no
-/// list, or cut it at each read ([`listing_why`], #2718), the agent list is unread
-/// ([`agents_read`]) or empty ([`agents_named`], #2056), the accounts cannot be read
-/// ([`accounts::read`]), or `name` is not among them.
-pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+/// The panes whose agent runs, not ended, by the board's own read and agent test ([`row_pane`]), each with the account that
+/// `of` gives its FIELDS row, off the one pane listing ([`pane_listing`]). It looks up no session and reads no
+/// transcript, so it never waits for a `claude agents`. A claude started outside tmux is no such pane. `Err` when the
+/// board cannot name panes: tmux gives no list, or cut it at each read ([`listing_why`], #2718), or the agent list is
+/// unread ([`agents_read`]) or empty ([`agents_named`], #2056).
+fn agents_with(of: impl Fn(&[&str]) -> Option<String>) -> Result<Vec<Pane>, String> {
     let rows = pane_listing("account panes", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(e) => format!("tmux gave no list of panes: {e}"),
         e => listing_why(e),
     })?;
     agents_read()?;
     agents_named()?;
-    let found = accounts::read()?;
-    let listed = &found.accounts;
-    if !listed.iter().any(|(n, _)| n == name) {
-        return Err(found.with_pool_note(format!(
-            "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
-        )));
-    }
     let (mut procs_t, mut skipped) = (None, 0);
-    let on: Vec<String> = rows
+    let on = rows
         .iter()
         .filter_map(|l| {
             let f: Vec<&str> = l.split(SEP).collect();
@@ -5372,12 +5559,46 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
                 skipped += 1;
                 return None;
             }
-            let (p, _) = row_pane(&f, &mut procs_t, true)?;
-            (!p.ended && account_of(&f, listed).as_deref() == Some(name)).then_some(p.id)
+            let (mut p, _) = row_pane(&f, &mut procs_t, true)?;
+            p.account = of(&f);
+            (!p.ended).then_some(p)
         })
         .collect();
     skipped_rows("accounts list-panes", skipped);
     Ok(on)
+}
+
+/// An account of a list of them, off a FIELDS row.
+type AccountOf = fn(&[&str], &[(String, std::path::PathBuf)]) -> Option<String>;
+
+/// [`agents_with`] the account of `listed` that pays for each ([`account_of`]).
+pub(crate) fn agents_paid(listed: &[(String, std::path::PathBuf)]) -> Result<Vec<Pane>, String> {
+    agents_with(|f| account_of(f, listed))
+}
+
+/// The panes that account `name` pays for ([`agents_paid`]). One whose hooks have not run or saw no dir is none of them.
+/// `Err` also when the accounts cannot be read ([`accounts::read`]), or `name` is not among them.
+pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+    agents_of(name, account_of)
+}
+
+/// #1815: the panes whose claude uses the folder of account `name` ([`uses`]), whoever pays, for a write to that folder, as
+/// Claude Code writes there too. One that started where another ended counts for that one's folder until its own hook says
+/// where it is. `Err` as [`agents_on`] has it.
+pub(crate) fn agents_in(name: &str) -> Result<Vec<String>, String> {
+    agents_of(name, uses)
+}
+
+/// The panes that `of` names account `name` for, off their FIELDS rows.
+fn agents_of(name: &str, of: AccountOf) -> Result<Vec<String>, String> {
+    let found = accounts::read()?;
+    if !found.accounts.iter().any(|(n, _)| n == name) {
+        return Err(found.with_pool_note(format!(
+            "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
+        )));
+    }
+    let on = agents_with(|f| of(f, &found.accounts))?.into_iter();
+    Ok(on.filter(|p| p.account.as_deref() == Some(name)).map(|p| p.id).collect())
 }
 
 /// A name the board shows, an agent's as Field::AgentName holds it or a folder's as the session
@@ -5476,8 +5697,10 @@ fn cap(text: &str) -> String {
 
 /// #284: the screen on the board, `n` rows of `w` cells of the selected agent's visible
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
-/// one tmux command, so the two describe the same moment. `None` when it fails.
-pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
+/// one tmux command, so the two describe the same moment. `None` when it fails. A pane wider
+/// than `w` has the lines that its program broke in one piece first ([`whole_lines`]).
+/// `asked`: the questions that the board shows itself, whose dialog is left out ([`crate::panel::last::without_question`]).
+pub fn screen(id: &str, n: usize, w: usize, asked: &[String]) -> Option<String> {
     if n == 0 {
         return Some(String::new());
     }
@@ -5494,71 +5717,151 @@ pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
         "-p",
         "-t",
         id,
-        "#{cursor_flag} #{cursor_y}",
+        "#{cursor_flag} #{cursor_y} #{pane_width}",
     ])?;
     let out = strip_osc(&out);
-    let (body, cursor) = split_cursor(&out)?;
-    let v = view(body, cursor, n, w);
+    let (body, cursor, pane) = split_cursor(&out)?;
+    // the board has a box of its own under it (#3281)
+    let body = crate::panel::last::without_empty_box(body);
+    let body = crate::panel::last::without_question(body, asked);
+    let cursor = cursor.filter(|y| *y < body.split('\n').count());
+    let (body, cursor) = match pane > w {
+        true => whole_lines(body, cursor, pane),
+        false => (body.to_string(), cursor),
+    };
+    let v = view(&body, cursor, n, w);
     // the rows the cap took come back blank, so the newest stays where it was
     let kept = cap(&v);
     let lost = v.matches('\n').count() - kept.matches('\n').count();
     Some("\n".repeat(lost) + &kept)
 }
 
-/// A capture's rows and its cursor row, `None` when the cursor is hidden, off
-/// the `#{cursor_flag} #{cursor_y}` line that ends it. `None` without that line.
-pub fn split_cursor(out: &str) -> Option<(&str, Option<usize>)> {
+/// A capture's rows, its cursor row, `None` when the cursor is hidden, and the pane's width, off
+/// the `#{cursor_flag} #{cursor_y} #{pane_width}` line that ends it. `None` without that line.
+pub fn split_cursor(out: &str) -> Option<(&str, Option<usize>, usize)> {
     let out = out.strip_suffix('\n').unwrap_or(out);
     let (body, tail) = out.rsplit_once('\n').unwrap_or(("", out));
-    let (flag, y) = tail.split_once(' ')?;
-    let y: usize = y.parse().ok()?;
+    let (flag, rest) = tail.split_once(' ')?;
+    let (y, width) = rest.split_once(' ')?;
+    let (y, width): (usize, usize) = (y.parse().ok()?, width.parse().ok()?);
     match flag {
-        "1" => Some((body, Some(y))),
-        "0" => Some((body, None)),
+        "1" => Some((body, Some(y), width)),
+        "0" => Some((body, None, width)),
         _ => None,
     }
 }
 
-/// The lines of a visible `screen` that fill `rows` rows of `w` cells, a long line wrapped ([`wrap_row`]). Its used
+/// The rows of a pane `pane` cells wide, each text that its program broke at a blank in one line again, and the line its
+/// cursor's row is in. Claude Code breaks its own text, so tmux knows of no long line there (`-J` joins none), and a
+/// narrower board would break each row a second time. A row goes on in the next one when that one's first word did not
+/// fit behind it and stands where the text above starts, with no sign of a list. An empty row, a frame or a table ends
+/// the text, and so does the cursor's row, which stays a line of its own. So does a break that can be inside a word: in a
+/// row that is one word or as wide as the pane, beside a character of two cells, as in Chinese, and between two words
+/// that are together too long for a row, as the parts of an address are.
+fn whole_lines(screen: &str, cursor: Option<usize>, pane: usize) -> (String, Option<usize>) {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    let indent = |t: &str| t.len() - t.trim_start().len();
+    let (mut out, mut at): (Vec<String>, Option<usize>) = (vec![], None);
+    // the row above without the blanks at its end, and the cell its text started at
+    let (mut above, mut col) = (String::new(), 0);
+    for (y, raw) in screen.split('\n').enumerate() {
+        let row = plain_row(raw);
+        let row = row.trim_end();
+        let word = row.split_whitespace().next().unwrap_or("");
+        let before = above.split_whitespace().last().unwrap_or("");
+        let wide = |c: Option<char>| c.is_some_and(|c| c.width() == Some(2));
+        let goes_on = !word.is_empty()
+            && ![above.as_str(), row].iter().any(|t| t.contains(is_frame))
+            && indent(row) == col
+            && item(row, false) == indent(row)
+            && above.get(item(&above, false)..).is_some_and(|t| t.contains(' '))
+            && above.width() < pane
+            && above.width() + 1 + word.width() > pane
+            && col + before.width() + word.width() <= pane
+            && !wide(before.chars().last())
+            && !wide(word.chars().next())
+            && cursor.is_none_or(|c| c != y && c + 1 != y);
+        match out.last_mut().filter(|_| goes_on) {
+            Some(line) => *line = format!("{} {}", bare(line, false), bare(raw, true)),
+            None => {
+                out.push(raw.to_string());
+                col = row[..item(row, false)].width();
+            }
+        }
+        if cursor == Some(y) {
+            at = Some(out.len() - 1);
+        }
+        above = row.to_string();
+    }
+    (out.join("\n"), at)
+}
+
+/// A captured row without the blanks at its start or, without `start`, at its end. Every escape stays, as the colours
+/// of the text behind it hang on them.
+fn bare(raw: &str, start: bool) -> String {
+    let (mut parts, mut rest) = (vec![], raw);
+    while let Some(c) = rest.chars().next() {
+        let (part, tail) = rest.split_at(if c == '\x1b' { escape(rest) } else { c.len_utf8() });
+        parts.push(part);
+        rest = tail;
+    }
+    let blank = |p: &&str| matches!(*p, " " | "\t");
+    let text = |p: &&str| !blank(p) && !p.starts_with('\x1b');
+    let (from, to) = match start {
+        true => (0, parts.iter().position(text).unwrap_or(parts.len())),
+        false => (parts.iter().rposition(text).map_or(0, |i| i + 1), parts.len()),
+    };
+    let keep = |(i, p): (usize, &&str)| (!(from..to).contains(&i) || !blank(p)).then(|| p.to_string());
+    parts.iter().enumerate().filter_map(keep).collect()
+}
+
+/// The part of a visible `screen` that fills `rows` rows of `w` cells, a long line wrapped ([`wrap_row`]). Its used
 /// part runs to the cursor's row or the last row with text, whichever is lower; rows past it
 /// are never content. A used part that fits is all of it from row 0, as the pane
 /// looks. A taller one:
-/// - with the cursor shown (vim, less, a shell): the cursor sits a third down, as in tmux's
+/// - with the cursor shown (Claude Code, vim, a shell): the cursor sits a third down, as in tmux's
 ///   choose-tree preview (screen-write.c, `screen_write_preview`), or lower when the used part ends before
 ///   the rows do.
-/// - with the cursor hidden (Claude Code, htop): the view ends at the last row
+/// - with the cursor hidden (htop): the view ends at the last row
 ///   with text.
+///
+/// It is counted in the rows that are drawn, so it can start and end inside a long line. The first line is whole, and
+/// the reader keeps the last `rows` rows. The last one is cut.
 pub fn view(screen: &str, cursor: Option<usize>, rows: usize, w: usize) -> String {
     let mut lines: Vec<&str> = screen.split('\n').collect();
     let text = lines.iter().rposition(|l| !plain_row(l).trim().is_empty());
     let Some(end) = text.max(cursor) else {
         return String::new();
     };
-    let used = end + 1;
-    if lines.len() < used {
-        lines.resize(used, "");
+    lines.resize(end + 1, "");
+    let wrapped: Vec<_> = lines.iter().map(|l| wrap_row(&plain_row(l), w)).collect();
+    let over = |n: usize| wrapped[..n].iter().map(Vec::len).sum::<usize>();
+    let last = over(lines.len()).saturating_sub(rows);
+    let top = cursor.map_or(last, |c| over(c).saturating_sub(rows / 3).min(last));
+    // the line that holds the drawn row `at`, and which of its rows that is
+    let line = |at: usize| {
+        let n = (0..end).find(|n| over(n + 1) > at).unwrap_or(end);
+        (n, at - over(n))
+    };
+    let (from, _) = line(top);
+    let (to, row) = line((top + rows).min(over(lines.len())) - 1);
+    if let Some((shown, _)) = wrapped[to].get(row).filter(|_| row + 1 < wrapped[to].len()) {
+        lines[to] = head(lines[to], shown.end);
     }
-    let tall: Vec<usize> = lines[..used].iter().map(|l| wrap_row(&plain_row(l), w).len()).collect();
-    // from line `at` up, the first line that still fits in `room` rows
-    let up = |at: usize, mut room: usize| {
-        let mut top = at;
-        while top > 0 && tall[top - 1] <= room {
-            top -= 1;
-            room -= tall[top];
+    lines[from..=to].join("\n")
+}
+
+/// The captured row `raw` up to the byte `to` of its text ([`plain_row`]).
+fn head(raw: &str, to: usize) -> &str {
+    let mut at = 0;
+    while let Some(c) = raw[at..].chars().next() {
+        let next = at + if c == '\x1b' { escape(&raw[at..]) } else { c.len_utf8() };
+        if plain_row(&raw[..next]).len() > to {
+            break;
         }
-        top
-    };
-    let last = up(used, rows);
-    let top = cursor.map_or(last, |c| up(c, rows / 3).min(last));
-    let mut room = rows;
-    let fits = |t: &&usize| {
-        let left = room.checked_sub(**t);
-        room = left.unwrap_or(0);
-        left.is_some()
-    };
-    // a line taller than all the rows shows what it can
-    let n = tall[top..].iter().take_while(fits).count().max(1);
-    lines[top.min(end)..(top + n).min(used)].join("\n")
+        at = next;
+    }
+    &raw[..at]
 }
 
 /// `text` from the cell `col` on as the terminal lays it out: a tab pads to the next stop of 8, and a
@@ -5585,15 +5888,39 @@ fn plain_row(l: &str) -> String {
     let (mut out, mut rest) = (String::new(), l);
     while let Some(k) = rest.find('\x1b') {
         out.push_str(&rest[..k]);
-        // a CSI runs to its final byte, 0x40..=0x7e; any other escape is two bytes
-        let esc = &rest[k + 1..];
-        let len = match esc.strip_prefix('[') {
-            Some(csi) => csi.find(|c: char| ('\x40'..='\x7e').contains(&c)).map_or(csi.len(), |e| e + 1) + 1,
-            None => esc.chars().next().map_or(0, char::len_utf8),
-        };
-        rest = &esc[len.min(esc.len())..];
+        rest = &rest[k + escape(&rest[k..])..];
     }
     lay_text(&(out + rest), &mut 0)
+}
+
+/// The bytes of the escape `s` starts with. A CSI runs to its final byte, 0x40..=0x7e; any other escape is two bytes.
+fn escape(s: &str) -> usize {
+    let esc = &s[1..];
+    1 + match esc.strip_prefix('[') {
+        Some(csi) => 1 + csi.find(|c: char| ('\x40'..='\x7e').contains(&c)).map_or(csi.len(), |e| e + 1),
+        None => esc.chars().next().map_or(0, char::len_utf8),
+    }
+}
+
+/// A character of a frame or a table.
+fn is_frame(c: char) -> bool {
+    ('\u{2500}'..='\u{257f}').contains(&c)
+}
+
+/// The byte at which the text of a list's item starts, `  1. ` and `❯ `: leading blanks, then marks and numbers that end
+/// in a blank. With `plain` a number without a dot is one too, as in a diff.
+fn item(text: &str, plain: bool) -> usize {
+    let end = text.trim_end().len();
+    let mut item = end - text[..end].trim_start().len();
+    while let Some((mark, _)) = text[item..end].split_once(' ')
+        && let number = mark.trim_end_matches('.')
+        && !mark.is_empty()
+        && (number.chars().all(|c| c.is_ascii_digit()) && (plain || number != mark) || mark.chars().all(|c| !c.is_alphanumeric()))
+    {
+        item += mark.len();
+        item += text[item..end].len() - text[item..end].trim_start().len();
+    }
+    item
 }
 
 /// How a screen's row `text` goes over rows of `w` cells: the bytes each one shows, and the blanks before them, which put
@@ -5604,22 +5931,13 @@ pub fn wrap_row(text: &str, w: usize) -> Vec<(std::ops::Range<usize>, usize)> {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
     let cells = |t: &str| t.graphemes(true).map(|g| g.width()).sum::<usize>();
-    let frame = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
     // a table's row starts and ends in one of these, and holds text
-    let border = |c: char| frame(c) && !"\u{2502}\u{2503}\u{2551}".contains(c);
-    let end = text.trim_end_matches(|c: char| c == ' ' || frame(c)).len();
+    let border = |c: char| is_frame(c) && !"\u{2502}\u{2503}\u{2551}".contains(c);
+    let end = text.trim_end_matches(|c: char| c == ' ' || is_frame(c)).len();
     if w == 0 || text.trim().starts_with(border) && text.trim().ends_with(border) || cells(&text[..end]) <= w {
         return vec![(0..text.len(), 0)];
     }
-    // `  1. ` and `❯ `: leading blanks, then marks and numbers that end in a blank
-    let mut item = end - text[..end].trim_start().len();
-    while let Some((mark, _)) = text[item..end].split_once(' ')
-        && !mark.is_empty()
-        && (mark.trim_end_matches('.').chars().all(|c| c.is_ascii_digit()) || mark.chars().all(|c| !c.is_alphanumeric()))
-    {
-        item += mark.len();
-        item += text[item..end].len() - text[item..end].trim_start().len();
-    }
+    let item = item(&text[..end], true);
     let pad = Some(cells(&text[..item])).filter(|n| *n <= w / 3).unwrap_or(0);
     let (mut out, mut from, mut left) = (vec![], 0, 0);
     while from < end {

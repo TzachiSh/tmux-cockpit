@@ -3,17 +3,19 @@
 //! place of the details.
 
 use super::top::{self, Plan};
-use super::{Nav, View, commits_in_rows, screen};
-use crate::chrome;
+use super::{Nav, View, asker, commits_in_rows, needs, screen};
+use crate::ask::popup::Popup;
+use crate::chrome::{self, Drawn, Hit};
 use crate::data::Pane;
 use crate::fit::ROOM_FROM;
 use crate::theme::Theme;
 use ansi_to_tui::IntoText;
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -29,12 +31,14 @@ pub(super) const LIST_LOW: u16 = 3;
 /// From this height it has an empty row under the agent.
 const GAP_FROM: u16 = 11;
 
-/// The agent whose screen the board shows, by pane id, and the rows and cells of it that are read.
+/// The agent whose screen the board shows, by pane id, the rows and cells of it that are read, and its questions that the
+/// board shows itself, so that each stands there once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot {
     pub id: String,
     pub rows: usize,
     pub cols: usize,
+    pub asked: Vec<String>,
 }
 
 /// The rows that the list asks for with the agents under the done line hidden, and with them shown.
@@ -74,13 +78,54 @@ pub(super) fn split(area: Rect, live: bool) -> (Rect, Option<Rect>) {
     (Rect { width, ..area }, Some(side))
 }
 
-/// The rows the agent has in `at`, and the text of its screen under it.
-fn parts(at: Rect) -> (Rect, Rect) {
+/// The columns the box goes out of `at` at the left.
+fn margin(at: Rect) -> u16 {
+    u16::from(at.width >= 46)
+}
+
+/// What the box under the screen holds.
+enum Holds<'a> {
+    Message,
+    /// the answers of the question the agent asks, and which one each line is of
+    Answers(&'a Popup, Vec<(Line<'static>, Option<usize>)>),
+    /// why no answer is given in it, or how to get to them
+    Says(Vec<Line<'static>>),
+}
+
+/// The columns that the border and the margins of the box for an answer take. The first of them is the mark's.
+const AROUND: u16 = 6;
+
+/// The rows of the screen that a box under it leaves.
+const SCREEN: u16 = 3;
+
+/// The least rows over the list in which a person writes: the agent and an empty row, [`SCREEN`], the box at its highest and
+/// the line over the list.
+const WRITES: u16 = 2 + SCREEN + 6 + 1;
+
+/// The row the agent has in `at`, the text of its screen under it, and under that the box, which asks for `rows`. A box
+/// that nobody writes in goes where it leaves no room for the screen.
+fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
     let over = (1 + u16::from(at.height >= GAP_FROM)).min(at.height);
+    let under = at.height - over;
+    let rows = match under.saturating_sub(SCREEN) {
+        room if room < 3 && !writes => 0,
+        // one row of words, and one for what the box says
+        room => rows.min(room.max(4)).min(under),
+    };
+    // an empty row over the box, where the screen has rows to give
+    let air = u16::from(rows > 0 && under - rows > 2 * SCREEN);
     let text = Rect {
         y: at.y + over,
-        height: at.height - over,
+        height: under - rows - air,
         ..at
+    };
+    // its border stands in the margin, where that has two columns
+    let out = margin(at);
+    let below = Rect {
+        x: at.x.saturating_sub(out),
+        y: text.bottom() + air,
+        width: at.width + out,
+        height: rows,
     };
     (
         Rect {
@@ -88,6 +133,7 @@ fn parts(at: Rect) -> (Rect, Rect) {
             ..at
         },
         text,
+        below,
     )
 }
 
@@ -175,7 +221,7 @@ impl Nav {
         let at = chrome::room(side.unwrap_or(area)).body;
         let (plan, _) = self.head(ps, area);
         let air = u16::from(plan.air).min(at.height);
-        let height = if side.is_some() {
+        let height = if side.is_some() || self.covers(ps, area) {
             at.height
         } else {
             self.over(ps, area).min(at.height).saturating_sub(1)
@@ -187,14 +233,109 @@ impl Nav {
         })
     }
 
+    /// Whether a person writes a message or an answer.
+    pub(super) fn busy(&self) -> bool {
+        self.msg.writes().is_some() || self.ask.as_ref().is_some_and(|a| a.on)
+    }
+
+    /// Whether the screen and its box have the whole board of `area`, as they do while a person writes in a low window, or
+    /// on a board that is low as it has few agents.
+    pub(super) fn covers(&self, ps: &[Pane], area: Rect) -> bool {
+        let area = screen(area);
+        let few = self.low(area.height) || self.head(ps, area).1 < WRITES;
+        self.live && self.busy() && few && split(area, true).1.is_none()
+    }
+
+    /// The agent whose screen shows: the one a person writes to, else the selected one.
+    pub(super) fn watched<'a>(&self, ps: &'a [Pane]) -> Option<&'a Pane> {
+        let answers = self.ask.as_ref().filter(|a| a.on).map(|a| a.pane.as_str());
+        match self.msg.writes().or(answers) {
+            Some(id) => ps.iter().find(|p| p.id == id),
+            None => self.pane(ps),
+        }
+    }
+
+    /// What the box holds under the screen in `at`. `narrow`: the screen stands in the place of the frame with the question.
+    fn holds(&self, ps: &[Pane], at: Rect, narrow: bool, th: &Theme) -> Holds<'_> {
+        // a question that ended stays while a person is at it
+        let Some(p) = self
+            .watched(ps)
+            .filter(|p| self.msg.writes().is_none() && (needs(p) || self.busy()))
+        else {
+            return Holds::Message;
+        };
+        let w = usize::from((at.width + margin(at)).saturating_sub(AROUND));
+        let dim = Style::new().fg(th.meta);
+        let Some(a) = self.ask.as_ref().filter(|a| a.pane == p.id) else {
+            let says = if p.ask.is_some() {
+                " It asks something. Enter opens it"
+            } else {
+                " It asks for your OK. Enter opens it"
+            };
+            return Holds::Says(vec![Line::styled(says, dim)]);
+        };
+        let over = 1 + u16::from(at.height >= GAP_FROM);
+        let room = usize::from(at.height.saturating_sub(over + SCREEN + 2));
+        if let Some(lines) = a.boxed(th, w + 1, narrow).filter(|l| l.len() <= room) {
+            return Holds::Answers(a, lines);
+        }
+        let asks = p.question.as_ref().map(|q| th.g.trunc(&q.text, w)).filter(|_| narrow);
+        let asks = asks.map(|q| Line::styled(format!(" {q}"), Style::new().fg(th.value)));
+        let how = Line::from(vec![
+            Span::styled(" a", Style::new().fg(th.accent)),
+            Span::styled(" shows the question and its answers", dim),
+        ]);
+        Holds::Says(asks.into_iter().chain([how]).collect())
+    }
+
+    /// Whether the question a person is at stands in the box on a board of `area`, not in a window of its own, and the
+    /// columns its own words get there.
+    pub(super) fn boxed(&self, ps: &[Pane], area: Rect, th: &Theme) -> Option<usize> {
+        self.ask.as_ref().filter(|a| a.on && self.page.is_none())?;
+        let at = self.live_at(ps, area)?;
+        let narrow = split(screen(area), true).1.is_none();
+        let fits = matches!(self.holds(ps, at, narrow, th), Holds::Answers(..));
+        fits.then(|| usize::from((at.width + margin(at)).saturating_sub(AROUND)))
+    }
+
+    /// Whether the answers of the selected agent's question stand in the box beside the frame that has the question.
+    pub(super) fn answers_beside(&self, ps: &[Pane], area: Rect, th: &Theme) -> bool {
+        let side = split(screen(area), self.live).1;
+        let at = self.live_at(ps, area).filter(|_| side.is_some());
+        at.is_some_and(|at| matches!(self.holds(ps, at, false, th), Holds::Answers(..)))
+    }
+
+    /// Where the parts of the agent's screen stand on a board of `area`.
+    fn live_parts(&self, ps: &[Pane], area: Rect, th: &Theme) -> Option<(Rect, Rect, Rect)> {
+        let at = self.live_at(ps, area)?;
+        let narrow = split(screen(area), true).1.is_none();
+        let rows = match self.holds(ps, at, narrow, th) {
+            Holds::Message => self.msg.rows(at.width + margin(at), self.watched(ps), th),
+            Holds::Answers(_, lines) => lines.len() as u16 + 2,
+            Holds::Says(lines) => lines.len() as u16 + 2,
+        };
+        Some(parts(at, rows, self.busy()))
+    }
+
+    /// How wide the box is on a board of `area`, or 0.
+    pub(super) fn box_width(&self, ps: &[Pane], area: Rect) -> u16 {
+        self.live_at(ps, area).map_or(0, |at| at.width + margin(at))
+    }
+
     /// The screen that a board of `area` shows, none while it is hidden or has no room, or with no agent selected.
-    pub(super) fn shot(&self, ps: &[Pane], area: Rect) -> Option<Shot> {
-        let (_, text) = parts(self.live_at(ps, area)?);
-        let p = self.pane(ps).filter(|_| text.height > 0)?;
+    pub(super) fn shot(&self, ps: &[Pane], area: Rect, th: &Theme) -> Option<Shot> {
+        let (_, text, _) = self.live_parts(ps, area, th)?;
+        let p = self.watched(ps).filter(|_| text.height > 0)?;
         Some(Shot {
             id: p.id.clone(),
             rows: text.height.into(),
             cols: text.width.into(),
+            asked: self
+                .ask
+                .iter()
+                .filter(|a| a.pane == p.id)
+                .flat_map(|a| a.ask.questions.iter().map(|q| q.text.clone()))
+                .collect(),
         })
     }
 
@@ -210,10 +351,12 @@ impl Nav {
     }
 }
 
-/// Draws the screen of agent `i` of the panes on a board of `area`, the newest line on the last row, and in a wide window
-/// the line at its left.
-pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, i: Option<usize>) {
-    let Some(at) = nav.live_at(v.panes, area) else { return };
+/// Draws the agent's screen on a board of `area`, the newest line on the last row, with the box for a message under it,
+/// and in a wide window the line at its left. A tap on the box goes in.
+pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, drawn: &mut Drawn) {
+    let Some((who, text, below)) = nav.live_parts(v.panes, area, v.th) else {
+        return;
+    };
     let th = v.th;
     let (_, side) = split(screen(area), true);
     if let Some(side) = side {
@@ -225,13 +368,59 @@ pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, i: Option<usi
         };
         f.render_widget(Paragraph::new(line).style(Style::new().fg(th.faint)), edge);
     }
-    let Some(i) = i else { return };
-    let (who, text) = parts(at);
+    let p = nav.watched(v.panes);
+    if below.height > 0 && (p.is_some() || nav.msg.writes().is_some()) {
+        let at = nav.live_at(v.panes, area).unwrap_or_default();
+        match nav.holds(v.panes, at, side.is_none(), th) {
+            Holds::Message => nav.msg.draw(f, below, p, th),
+            Holds::Answers(a, lines) => {
+                let rows = answer_box(f, below, p, lines.iter().map(|l| l.0.clone()).collect(), th);
+                for (row, (_, i)) in rows.rows().zip(&lines) {
+                    if let Some(i) = i.filter(|_| a.on && !v.lost) {
+                        drawn.add(row, Hit::Answer(i));
+                    }
+                }
+            }
+            Holds::Says(lines) => {
+                answer_box(f, below, p, lines, th);
+            }
+        }
+        if !nav.busy() && !v.lost {
+            drawn.add(below, Hit::Key(KeyCode::Tab.into()));
+        }
+    }
+    let Some(p) = p else { return };
     let word = side.map(|_| "Live");
-    f.render_widget(top::first(&v.panes[i], nav.clock, usize::from(who.width), word, th), who);
-    let pv = v.pvs.get(i).map(|o| o.as_deref());
+    f.render_widget(top::first(p, nav.clock, usize::from(who.width), word, th), who);
+    let pv = v
+        .panes
+        .iter()
+        .position(|o| o.id == p.id)
+        .and_then(|i| v.pvs.get(i))
+        .map(|o| o.as_deref());
     let rows = screen_lines(pv, usize::from(text.height), usize::from(text.width), true, th);
     f.render_widget(Paragraph::new(rows), text);
+}
+
+/// Draws the box for the answer to agent `p` in `at`, and says where its lines stand.
+fn answer_box(f: &mut Frame, at: Rect, p: Option<&Pane>, lines: Vec<Line<'static>>, th: &Theme) -> Rect {
+    // a question that ended waits for nobody
+    let color = Style::new().fg(if p.is_some_and(needs) { th.needs } else { th.accent });
+    let title = format!(" Answer {} ", p.map(asker).unwrap_or_default());
+    let title = th.g.trunc(&title, usize::from(at.width.saturating_sub(4)));
+    let block = Block::bordered()
+        .border_set(th.g.round)
+        .border_style(color)
+        .title(Line::styled(title, color.add_modifier(Modifier::BOLD)));
+    let inner = block.inner(at);
+    let text = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(AROUND - 3),
+        ..inner
+    };
+    f.render_widget(block, at);
+    f.render_widget(Paragraph::new(lines), text);
+    text
 }
 
 /// The mark on a screen line cut at the pane's edge, one cell in both tiers:

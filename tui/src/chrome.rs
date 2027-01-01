@@ -199,6 +199,8 @@ pub enum Input {
     Row(usize),
     /// a tap on this answer: the first one lights it, and the next one gives it
     Answer(usize),
+    /// text pasted, for a screen that turned that on
+    Paste(String),
     /// anything else of the mouse
     Mouse(MouseEvent),
     /// nothing to do but to draw again: the window changed, or a tap came too soon
@@ -263,6 +265,11 @@ impl Taps {
         Ok(())
     }
 
+    /// A letter or a number went to the question on screen, so the next Enter is meant for it.
+    pub fn chose(&mut self) {
+        self.asked.end();
+    }
+
     /// Whether the key that came last was a tap on its hint.
     pub fn tapped(&self) -> bool {
         self.tapped
@@ -298,6 +305,7 @@ impl Taps {
         Ok(Some(match backend::read()? {
             Event::Key(k) if k.code == KeyCode::Enter && !self.asked.takes_enter(self.ms()) => Input::Nothing,
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
+            Event::Paste(s) => Input::Paste(s),
             Event::Mouse(m) => {
                 let hit = self.drawn.at(&m);
                 let acts = matches!(hit, Some(Hit::Key(_) | Hit::Answer(_)));
@@ -389,10 +397,16 @@ pub fn ends(text: &str) -> (&str, &str) {
     text.split_at(at.unwrap_or(text.len()))
 }
 
-/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
-pub fn title(g: &Glyphs, w: usize, name: &str, fact: Fact<'_>) -> String {
+/// `name` and `fact` as a border of `w` cells has room for them, each as text.
+pub fn title_parts(g: &Glyphs, w: usize, name: &str, fact: Fact<'_>) -> (String, String) {
     let name = g.trunc(&crate::pick::clean(name), w);
     let fact = fact.cut(g, w.saturating_sub(name.width() + FACT_GAP.len()));
+    (name, fact)
+}
+
+/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
+pub fn title(g: &Glyphs, w: usize, name: &str, fact: Fact<'_>) -> String {
+    let (name, fact) = title_parts(g, w, name, fact);
     let mut t = format!(" #{{E:@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
     if !fact.is_empty() {
         t += &format!("{FACT_GAP}#{{E:@cockpit_popup_fact}}{}", fact.replace('#', "##"));

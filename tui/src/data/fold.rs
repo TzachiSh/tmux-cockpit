@@ -4,8 +4,9 @@
 //! window from a fold over a longer stretch: a fact whose row lies before `ws` is
 //! one the window never saw.
 
-use super::{Facts, State, activein, first_line, rfc3339, transcript, words};
+use super::{Facts, State, activein, first_line, rfc3339, tasks, transcript, words};
 use crate::ask::model::Ask;
+use crate::behind::Behind;
 use crate::panel::view::unmark;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -13,6 +14,7 @@ use std::collections::HashMap;
 use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::SystemTime;
 
 use super::transcript::INTERRUPT;
@@ -33,6 +35,27 @@ enum Over {
     Ended,
     /// the interrupt marker
     Interrupted,
+}
+
+/// A call with no tool_result yet.
+#[derive(Clone)]
+struct Open {
+    /// the offset of its row
+    off: u64,
+    id: String,
+    call: words::Raw<words::Call>,
+    at: Option<SystemTime>,
+}
+
+/// What is known of a task that runs in the background.
+#[derive(Clone)]
+enum Task {
+    /// its Bash call, and when that was made
+    Runs(words::Raw<words::Call>, Option<SystemTime>),
+    /// the notice of its end, and the second of that
+    Ended(u64),
+    /// the transcript was looked through and has no Bash call and no end for it
+    Lost,
 }
 
 #[derive(Clone, Default)]
@@ -56,7 +79,9 @@ pub(super) struct Fold {
     saw: Option<u64>,
     /// The calls with no tool_result yet, by id. An AskUserQuestion is open until a user row carries
     /// its tool_result: answers, dismissals and denials write one, an interrupt does not.
-    open: Vec<(u64, String, words::Raw<words::Call>)>,
+    open: Vec<Open>,
+    /// By id, the background tasks that began or ended here, and those [`tasks`] looked for. No window hides one.
+    tasks: HashMap<String, Task>,
     /// #453, #1506: the newest tool_use's id, its words and, for an AskUserQuestion, the ask read
     /// whole: the pane's open ask only while that ask is the one still open
     last_use: At<(String, words::Raw<words::Call>, Option<Question>)>,
@@ -97,7 +122,14 @@ impl Fold {
                 // a tool_result closes its ask, whatever else the row is
                 for b in c.as_array().into_iter().flatten() {
                     let Some(id) = b["tool_use_id"].as_str() else { continue };
-                    self.open.retain(|(_, a, _)| a != id);
+                    if let Some(task) = v["toolUseResult"]["backgroundTaskId"].as_str()
+                        && let Some(o) = self.open.iter().find(|o| o.id == id)
+                        // a quick command's end can stand before this row
+                        && !matches!(self.tasks.get(task), Some(Task::Ended(_)))
+                    {
+                        self.tasks.insert(task.into(), Task::Runs(o.call.clone(), o.at));
+                    }
+                    self.open.retain(|o| o.id != id);
                     if self.last_use.as_ref().is_some_and(|(_, (u, _, _))| u == id) {
                         self.over = Some((off, (id.to_string(), words::End::of(&v, b))));
                     }
@@ -156,8 +188,13 @@ impl Fold {
                             let ask = name == "AskUserQuestion";
                             let call = words::Raw::call(name, &b["input"]);
                             if !id.is_empty() {
-                                self.open.retain(|(_, a, _)| *a != id);
-                                self.open.push((off, id.clone(), call.clone()));
+                                self.open.retain(|o| o.id != id);
+                                self.open.push(Open {
+                                    off,
+                                    id: id.clone(),
+                                    call: call.clone(),
+                                    at: ts,
+                                });
                             }
                             let q = ask.then(|| crate::ask::model::parse(&id, &b["input"])).flatten();
                             let q = q.map(|a| (a.clone(), words::Raw::asked(&a)));
@@ -182,6 +219,11 @@ impl Fold {
                     }
                 }
             }
+            Some("queue-operation") => {
+                if let Some((id, at)) = transcript::task_end(&v) {
+                    self.tasks.insert(id, Task::Ended(at));
+                }
+            }
             _ => {}
         }
     }
@@ -202,12 +244,8 @@ impl Fold {
 
     /// The facts of the rows that start at or after `ws`.
     pub(super) fn view(&self, ws: u64) -> Facts {
-        let open: Vec<&(u64, String, words::Raw<words::Call>)> = self.open.iter().filter(|(o, _, _)| *o >= ws).collect();
-        let asks: Vec<&str> = open
-            .iter()
-            .filter(|(_, _, c)| c.shown().asks())
-            .map(|(_, id, _)| id.as_str())
-            .collect();
+        let open: Vec<&Open> = self.open.iter().filter(|o| o.off >= ws).collect();
+        let asks: Vec<&str> = open.iter().filter(|o| o.call.shown().asks()).map(|o| o.id.as_str()).collect();
         let (text, said) = since(&self.text, ws)
             .map(|(t, all)| (t.clone(), all.shown().clone()))
             .unwrap_or_default();
@@ -222,8 +260,9 @@ impl Fold {
             call: last.map(|(_, c, _)| c.shown().clone()),
             call_end,
             call_at: last.and(self.used_at),
-            call_runs: last.is_some_and(|(u, _, _)| open.iter().any(|(_, id, _)| id == u)),
-            open: open.iter().map(|(_, _, c)| c.shown().clone()).collect(),
+            call_runs: last.is_some_and(|(u, _, _)| open.iter().any(|o| o.id == *u)),
+            commands: open.iter().filter_map(|o| command(&o.call, o.at)).collect(),
+            open: open.iter().map(|o| o.call.shown().clone()).collect(),
             text,
             said,
             // a turn that began before the rows read here began before the text too
@@ -259,6 +298,12 @@ impl Fold {
     }
 }
 
+/// The command of a Bash call made `at`.
+fn command(call: &words::Raw<words::Call>, at: Option<SystemTime>) -> Option<words::Command> {
+    let at = at.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+    call.shown().command.clone().map(|c| words::Command { at, ..c })
+}
+
 /// #1330 A2: what the model call read, input + cache_read + cache_creation tokens. Output
 /// is what it wrote, not what it read (the subagent parser adds it: it counts spend). A sum
 /// of 0 is no model call (a row the harness writes itself may carry an all-zero usage) and
@@ -284,6 +329,8 @@ fn model(id: &str) -> String {
 
 /// One transcript's fold and where it stands in the file.
 struct Track {
+    /// tells it from every other, one of the same file too
+    id: u64,
     /// (device, inode): another file at the path starts the fold over
     file: (u64, u64),
     len: u64,
@@ -320,7 +367,9 @@ impl Track {
     fn new(file: (u64, u64), len: u64, mtime: SystemTime, base: u64) -> Self {
         let fold = Fold::default();
         let skip = base > 0;
+        static IDS: AtomicU64 = AtomicU64::new(0);
         Track {
+            id: IDS.fetch_add(1, Relaxed),
             file,
             len,
             mtime,
@@ -422,7 +471,57 @@ pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max:
         fa = t.view(ws(max), &partial);
     }
     // No window starts before `len - max`: an ask older than that is never seen again.
-    t.fold.open.retain(|(o, _, _)| *o >= ws(max));
+    t.fold.open.retain(|o| o.off >= ws(max));
     TRACKS.with(|c| c.borrow_mut().insert(path.to_string(), t));
     fa
+}
+
+/// For how long a new task waits for its rows to reach the fold before it is looked for.
+const NEW: u64 = 5;
+
+/// Takes out of `behind`, the tasks of `pane` as its hooks noted them, those whose end the transcript at `path` holds, and
+/// returns the commands it has of the others, each with its start from the agent's call where no hook saw it. One it doesn't know yet is asked of [`tasks`]. The last [`windowed`] of
+/// `path` is what it goes by.
+pub(super) fn commands(path: &str, pane: &str, behind: &mut Vec<Behind>, now: u64) -> Vec<words::Command> {
+    TRACKS.with(|c| {
+        let mut c = c.borrow_mut();
+        let Some(t) = c.get_mut(path) else { return vec![] };
+        for (id, found) in tasks::landed(path, t.id) {
+            // what the fold saw meanwhile is newer
+            t.fold.tasks.entry(id).or_insert_with(|| match found {
+                Some(tasks::Found::Call(input, at)) => Task::Runs(words::Raw::call("Bash", &input), at),
+                Some(tasks::Found::Ended(at)) => Task::Ended(at),
+                None => Task::Lost,
+            });
+        }
+        let known = &t.fold.tasks;
+        behind.retain(|b| !matches!(known.get(&b.id), Some(Task::Ended(at)) if b.over(*at)));
+        let old = |b: &&Behind| b.start.is_none_or(|s| s + NEW <= now);
+        let ids: Vec<(String, Option<u64>)> = behind
+            .iter()
+            .filter(|b| b.noted() && !known.contains_key(&b.id))
+            .filter(old)
+            .map(|b| (b.id.clone(), b.since()))
+            .collect();
+        if !ids.is_empty() {
+            tasks::ask(tasks::Look {
+                path: path.into(),
+                pane: pane.into(),
+                fold: t.id,
+                ids,
+            });
+        }
+        let of = |b: &Behind| match known.get(&b.id)? {
+            Task::Runs(call, at) => command(call, *at).map(|c| words::Command { id: b.id.clone(), ..c }),
+            _ => None,
+        };
+        let found: Vec<words::Command> = behind.iter().filter_map(of).collect();
+        // a start that no hook saw is the agent's call
+        for b in behind.iter_mut().filter(|b| b.seen || b.start.is_none()) {
+            if let Some(at) = found.iter().find(|c| c.id == b.id).and_then(|c| c.at) {
+                (b.start, b.seen) = (Some(at), false);
+            }
+        }
+        found
+    })
 }

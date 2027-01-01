@@ -421,9 +421,10 @@ What this deliberately does **not** do, and why:
   (claude-code issue #63190).
 - **No review daemon, server, or port.** What *does* outlive the popup is
   one directory per review under
-  `$XDG_STATE_HOME/tmux-cockpit/review/<server>-<pane>-<root>/` (`~/.local/state` if not absolute),
-  where `<server>` is the path of the tmux server's socket, as two servers can have a pane of one
-  number,
+  `$XDG_STATE_HOME/tmux-cockpit/review/<socket>-<pane>-<server>-<root>/` (`~/.local/state` if not absolute),
+  where `<socket>` is the path of the tmux server's socket, as two servers can have a pane of one
+  number, and `<server>` the pid and the start of the server's process, as a pane number comes
+  again after tmux restarts,
   created `0700`, holding `comments.md`, the base `b` chose
   (`comments.md.base`), revdiff's history while a review runs, the batches already delivered
   (`delivered.md`). It exists so a dropped SSH client,
@@ -437,6 +438,13 @@ What this deliberately does **not** do, and why:
   in it: delete the file when you have what you need from it. `prefix + i` prints the
   directory for the pane you are on, with how many comments are not sent yet and
   how many are delivered.
+  After tmux restarts no pane loads a review of the server before, as its pane is gone. The
+  directory stays where it is, with its `comments.md` as plain text: `ls -t` in
+  `~/.local/state/tmux-cockpit/review` lists the newest first, and `cat` reads one. A review
+  begun before the name had the server in it (#3428) has no `<server>` in its name. The server
+  that wrote it still loads it, when that server started before 2027-01-15 and the pane has no
+  directory under the new name. In every other case, and after a restart, it stays on disk in
+  the same way and no pane loads it.
   There is no garbage collector; `rm -rf ~/.local/state/tmux-cockpit/review`
   is the purge.
   The spillover file an oversized review lands in is the delivery vehicle,

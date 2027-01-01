@@ -11,10 +11,10 @@ folders in your home, with nothing to set (#1814):
 - `~/.claude`, Claude Code's default, is `main`.
 - Each `~/.claude-<name>` folder is `<name>`: `~/.claude-2` is `2`. The name is letters, digits,
   `-` and `_`, and not `main`. A link to a folder listed already is left out.
-- Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when its
-  name is one Add account gives, `~/.claude-2` to `~/.claude-999` with no leading zero, and it is
-  a folder, not a link (#2714). Use is a login in its `.claude.json` or a `projects` folder,
-  which a session on any login leaves. So a folder another tool made under that name, holding
+- Such a folder is an account when it shows use, when `@cockpit_pool` names it, or when
+  Add account made it, which marks it with an empty file in it, `.cockpit-made` (#2714). Use is a
+  login in its `.claude.json` or a `projects` folder, which a session on any login leaves. So
+  a folder another tool made under that name, holding
   only its own settings, is none. One used is an account whether or not it is still logged in:
   the picker asks its claude and marks one that is not (#1846). The pool is read only when a
   folder needs it.
@@ -32,28 +32,40 @@ folders in your home, with nothing to set (#1814):
   run with no tmux, so a folder only the pool lets in has no hooks row there.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
-With two accounts or more, the board names the account on each agent's tile, before its
-allowance, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart. The toolbar shows a
-name only where it is sure: none where the tile has a `?`, none until the hooks recorded this very claude, and neither a name nor a limit
+With two accounts or more, the board names the account on each agent's row and tile, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart. The toolbar shows a
+name only where it is sure: none where the board says `account ?`, none until the hooks recorded this very claude, and neither a name nor a limit
 when tmux cut its read of the pane.
 
 - The name is that of the folder the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
   runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all, so
-  the tile shows `?` and never guesses the default
+  the board says `account ?` and never guesses the default
   ([Agent view and background jobs](reference/states.md#agent-view-and-background-jobs)). So it
   does for a dir with a control character in it, a byte 0x00-0x1F or 0x7F in any locale, which the
   hooks cannot record. A dir holding a C1 character or U+2028/U+2029 is recorded since #2404, in a
   UTF-8 locale too.
+- A claude started with a key or token of its own pays with that, and not with its folder's login, so the board says
+  `account ?` (#3408). The hooks look for the login variables below (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and
+  the like) in their own environment and in the one their claude was started with. They keep only that one is set, as
+  `@cockpit_cfg_unseen key`, never which one or its value. Claude Code never hands `CLAUDE_CODE_OAUTH_TOKEN` to a hook, so
+  one that only a settings file sets is not seen. Nor is a key from `apiKeyHelper`, and with the env scrub on, one from a
+  settings file. Where a claude has such a variable and uses its login all the same, as after a no to the key, it still
+  says `account ?`.
+  One that ran before cockpit was updated to this keeps the name of its folder's account until its next hook. `m` and auto
+  mode leave an agent whose own key pays.
+- A pane in a folder that is no account says `account ?` too. So does a claude whose hooks have said nothing yet, also in a pane
+  where another one ran before: a name holds only for the very process the hooks named, or the one that `m` or `R` resumed there.
+  Where `m` starts a new session, it says `account ?` until the first hook, and all the time in an account without cockpit's hooks.
 - The board reads a transcript under the `projects` dir of any account, after its
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
   state folder (`XDG_STATE_HOME`, else `~/.local/state`), from the status line of any pane on
-  that account. A pane whose last answer came before another's, and whose reading gives a window
-  a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
+  that account, and from the accounts picker, which asks for it (below). A status line counts only when it shows a new answer: one that is
+  drawn again has the last answer's figures, which can be hours old. One that gives a window a lower share under the same reset
+  does not replace a reading younger than 61 minutes, as a slow answer can end after a newer one. `cockpit-tui accounts` lists each
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
   window 99.01% used reads 100%. A line says `no reading` when no pane on the account has
-  passed a reading yet, `reset since its reading` when each window of its reading has reset
+  passed a reading yet and the picker has read none, `reset since its reading` when each window of its reading has reset
   since, `cannot read its reading: <why>` for a file it cannot read, and
   `not a reading: "<text>"` for one that holds no reading.
   So does an `accounts/` folder that is a link, another user's or open to others: no
@@ -67,13 +79,44 @@ pane, and the board then names no account for that pane
 ([reference/states.md](reference/states.md), #1601, #2401).
 
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
-pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
+pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + q` does that for you. It
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
-5-hour and the weekly window a bar of what is used, the share used and the time to the reset,
-`5h ━━━───────  35% 1h59m`. A window that is low has a `⚠`, and its time has its colour. One that runs
-ahead of its pace is low too: a line under the list says when it is used up for the chosen account, `⚠ 5h runs out in 45m`. With no room for the times, as on a phone, a low window has
-its own in the place of the bar, `⚠ 5h 92% 48m`, and the others have none. No
-column moves when an account turns low, but in a window too narrow for bars. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
+5-hour and the weekly window a bar of what is used, the share used and the time to the reset. An account
+reads as its folder is named, `main` or `account work` for `~/.claude-work`. A window that is low has a `⚠`, and its time has its colour. One that runs
+ahead of its pace is low too: a line under the list says when it is used up for the chosen account, `⚠ 5h runs out in 45m`.
+`none` stands for a limit that the account doesn't have, and `0%` for one of which nothing is used: it has no reset time yet.
+In a wide window the limit of one model has a column, `Fable 42%  4d`. Else the line under the list says it for the
+chosen account. Where there is no room for the header, as on a phone, each row has `5h` and `7d` in it, and only a low
+window has its time. The popup is as wide as the emails need and as high as its rows, and no column moves when an answer comes.
+Short of room, the bars get shorter, down to 4 cells, before the limit of one model loses its column. As at 97 columns, they go before an email is cut, and a low window keeps its `⚠` and its colour.
+
+With two accounts or more, each row ends with the number of Claude agents in this tmux server that the account pays for, by
+the board's own list: an agent billed to another account counts there. A line of its own under the list names those of the
+chosen account, as many as fit, `On account 2: Cleanup, Helper, 4 more`. On a phone that line has the number too, `2 agents: …`.
+Agents whose account the board can't tell count for none, and a last line names them, `1 agent, account unknown: Docs`.
+The picker reads them as it opens and with `r`.
+
+**How it gets the limits.** It opens with the readings that are kept. It asks each account whose reading is more than
+5 minutes old, or that it has not asked for 5 minutes, as only its own question gives the limit of one model. It asks them all at once, and `r` asks all of them. Add account asks once after the login. Nothing asks in the background.
+The question is `claude -p /usage`, which makes no model request and uses nothing of the limits. It needs Claude Code 2.1.273.
+It runs in safe mode, so it starts no hook, plugin or MCP server, in the empty folder `tmux-cockpit/anthropic-none`, with
+the environment of the login check below. Cockpit never reads the login's token. The 5-hour and the weekly limit go
+into the account's reading, the file the status line writes too, and the newer one wins. Only a change of the plan lowers a share before its reset. So one
+that is 1 lower under the same reset is the kept share rounded otherwise: that one stays, and the row is as new as the answer. One that is
+lower still, or a model's share under its kept one, shows that the answer is old: nothing of it is kept, and the row goes on saying how old its reading is.
+Once the kept figure is 61 minutes old, no answer is older, so a lower share is kept, as after a change of the plan. The limit of one model goes into
+`tmux-cockpit/accounts/<name>.model`, and the status line doesn't know it, so it can be older and then says so. Nothing else
+of the answer is kept. Claude Code first adds up the old conversations of the account's folder, so an account with
+gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
+in the same folder and environment just before, so a `claude` that picks its version by the folder is asked as the one checked.
+
+The line under the list says `reading…` while the chosen account is asked, and how old its reading is once that is over
+5 minutes. A row with no reading yet says `reading…` itself. When the
+limits can't be read, a row with nothing to show says why, and the line under the list says what to do. Claude Code can
+give figures up to 60 minutes old when its own request is refused, and doesn't say so. Cockpit sees it only where a share is
+lower than the kept one, as above. Else the row shows them as new.
+
+The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
 only draws the email. A long email is cut at its end, in the list and in the title.
@@ -86,7 +129,7 @@ in its place, in the column or the title, and the reason is logged in `tmux-cock
 `accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_running` while it has room, `@thm_error` when it is low, which is at its
 warning line ([Allowance warnings](#allowance-warnings)) or ahead of its pace, and `@thm_needs` when it is used up. The
 toolbar under Claude Code's text box goes by the same rules. A reading 5 minutes old or
-more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
+more is drawn dim. As the picker opens it
 asks each account's `claude auth status` whether that folder is logged in: a name is faint until its
 answer comes, but for the lit one, a folder that is not logged in says `not logged in` in place of its windows, and one
 whose claude gives no answer says `login unknown`. Each check runs for at most 10 s, and one still
@@ -120,12 +163,52 @@ too. With no account at all, the key shows why. With no state folder, when neith
 `XDG_STATE_HOME` nor `HOME` is an absolute path, it says so and opens no picker. The key is bound
 with one account or none too.
 
-Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
+**Rename an account.** The picker's `n` asks for a new name of the chosen account. Its name is its folder's, so the folder moves
+from `~/.claude-2` to `~/.claude-work`. `main` can't be renamed, as its folder is Claude Code's own. The name follows the rules of a new
+account's, below. Nothing moves while a Claude runs on the folder, in tmux or outside it, or while the account pays for an agent
+on another one: the picker names them, and what you typed stays. Cockpit finds them by the processes of this computer, by the
+folder's `sessions/` files and by what its hooks noted for each pane, also where the account shows as `account ?`. It can't see a
+Claude on another computer that shares your home, nor one in a container whose folder its hooks didn't see.
+
+Nothing moves either while another account uses the folder by a link, such as a shared `projects`, or while another `~/.claude-*` is
+itself a link to it, as the agents there would lose what the link leads to. The picker names the link and where to point it after
+the rename.
+
+With the folder go the account's reading, its token, `@cockpit_pool` in tmux and in cockpit's saved settings, the folder in each
+saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder each whole path that lies under it is corrected in
+`settings.json`, `settings.local.json`, `.claude.json`, the lists of plugins, Claude Code's own guard for `rm` and the links, and no
+other byte of them. Your login comes along as the file it is, and old conversations aren't touched: they open with
+`--resume` as before.
+
+The picker names what it leaves to you: files of your own in the folder that still have the old path, such as `CLAUDE.md` or a hook's script, a file that a linked folder leads to, as another account's `plugins`, each line of your tmux.conf that still says the old name, and each open shell that still
+points at the old folder. A Claude started there makes that folder again, empty. Only the tmux server you are in is changed. In another one the
+options and the environment keep the old name, and the picker can't see them.
+
+All of it happens or nothing. A step that fails takes the others back, and the picker says why. The steps are first written to
+`tmux-cockpit/rename.json` under the state folder: the names, the folders and which files change, none of their text. So a rename that
+was cut off, as by a stop of the computer, is ended by the next start of cockpit or of the picker. It is put back, or finished when every
+step was done. It is finished too when there is another folder with the old name by then. That one stays as it is, and the picker
+names it. When it can go neither way, the picker says what is in the way and which folder has your login and conversations, and the
+account still starts. While a Claude runs on the folder, it waits and says so. What cockpit
+can't tell ends no rename: when tmux doesn't answer, when the tmux server it was begun in still runs beside yours, or when neither name
+has the folder that was renamed, the picker says that the rename isn't finished, and `rename.json` stays. The folder is known by its
+inode, so one that a backup brought back is another one. Then look at it, and delete `rename.json` to leave everything as it is. The token
+and the saved layouts can then still have the account's other name. A file that has the new name's path before the rename is named, and nothing
+is changed, as the way back could not tell the two apart.
+
+Add account, the picker's `a`, asks for the new account's name under the list. Enter makes
+`~/.claude-<name>` with it at once, and Enter with no name makes the next free `~/.claude-<N>`, from
+2 up. A name has letters, digits, `-` and `_`, and at most 12 of them. One that breaks this, `main`,
+or one whose folder is there already is refused with the reason, and what you typed stays. `esc`
+goes back to the list. An account whose folder you named yourself may have a longer name. The folder
+gets an empty file, `.cockpit-made`, which only you can read. It says that Add account made the
+folder, and a folder without it is an account all the same once it is used. Then Add account opens
 a window beside this one that runs `claude auth login` under it, with your own Anthropic
 configuration folder, since a sign-in to a Console account without an API key is kept there as a
 profile (#2612). If tmux refuses that window, the folder goes again. If tmux does not answer in
-2 s, the window may still open, so the folder stays, and Add account names it and says it is
-empty and safe to remove if no Add account window opens (#2695). Once the login ends, by itself, by
+2 s, the window may still open, so the folder stays, and Add account names it and says that
+nobody is logged in there and it is safe to remove, if no Add account window opens (#2695). Once the
+login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
 profile from your environment, and Anthropic profiles read from the same empty
@@ -142,11 +225,11 @@ not cut them short: they run to their end with no window to show what they did. 
 `/dev/null`, which the window opens before the login; when it cannot, it says so there.
 
 Once logged in, the window says so with the login's email,
-`account <N> is logged in as <email>, its folder <dir>`, or says
-`account <N> is logged in with no account email (an API key or token login), its folder <dir>`
+`account <name> is logged in as <email>, its folder <dir>`, or says
+`account <name> is logged in with no account email (an API key or token login), its folder <dir>`
 for a login by API key or token, which leaves no email in the folder's `.claude.json`. A
 `.claude.json` that cannot be read, or that is not JSON, is not taken for such a login: the window says
-`account <N> is logged in, but its config could not be read: <why>, its folder <dir>`. When another
+`account <name> is logged in, but its config could not be read: <why>, its folder <dir>`. When another
 account has the same login, the same email in the same organization (`oauthAccount.organizationUuid`
 in both `.claude.json` files), the window says
 `account <M> has the same login (<email>, same organization); both folders stay. If you didn't mean
@@ -168,8 +251,9 @@ and `install.sh --check` names each folder (#2062).
 
 Before that, the window offers a setup-token for the new account, for a switch through the account
 mod ([An account's setup-token](#an-accounts-setup-token)). Enter skips it, the default, and says
-how to keep one later. The answer is read with echo off, as the paste is, so a token pasted there by
-mistake is not drawn, and a long line is read to its end and dropped. `y` names the login to sign in
+how to keep one later. The answer shows as you type it. Any other answer than `y` or `n` is asked once
+more. It may be a token pasted there by mistake, so the window clears its screen and the pane's tmux
+history at once, also after Ctrl-C, and keeps nothing of it. `y` names the login to sign in
 as, runs `claude setup-token` under the new folder, then asks for the paste as `cockpit-tui accounts
 token` does, with echo off, into the same file. A paste that is not one setup-token is asked once
 more. `claude setup-token` draws the token on the window's screen, so once it has run the window
@@ -305,7 +389,7 @@ its key outranks the account's sign-in
 would run on the helper's key while the tile names the account. The refusal names the file, and so
 does one for a file that cannot be read or is no JSON (#2606). A project's `.claude/settings.json`
 is not read. A switch through the account mod is not refused: the mod sends the bill's token in
-place of the request's own key.
+place of the helper's key.
 
 In the tmux call that starts a new session, right after `respawn-pane`, the switch unsets each pane
 option that the hooks, auto mode and the account mod wrote about the old claude (`CLAUDE_RECORD` in
@@ -316,9 +400,9 @@ and the new claude starts in that folder. Until the new claude's hooks run, the 
 and names no account, and a layout save records no config dir for the pane. A restart that resumes
 names the new account at once: right after `respawn-pane`, in the same call, it writes that account's
 folder in `@cockpit_cfg`, so the tile is right for a claude with no cockpit hooks too. It unsets what
-the account mod wrote, the old account's allowance and the spent mark. The rest stays until the new
-claude's hooks write theirs, so after a resume that failed `o` can bring the session back, under the
-new account.
+the account mod wrote, the old account's allowance and the spent mark. It ends the old claude's
+state too, so the tile shows none until the new claude's hooks write one. After a resume that failed
+the pane is not on the board any more. It stays open with claude's words, and the message names its window.
 
 It moves only a claude between turns, and none of whose background subagents still runs, since
 a restart would lose a turn still running and end those subagents, and through the account mod

@@ -82,7 +82,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_review_key` | `r` | **Board, second key.** Opens the board too. There r reviews an agent's changes. | a tmux key name, or off | after a reload |
 | `@cockpit_info_key` | `i` | **Info.** Opens the info screen of the pane. | a tmux key name, or off | after a reload |
 | `@cockpit_branch_key` | `b` | **Branches.** Opens the branches of the pane's repo, where you switch to one. | a tmux key name, or off | after a reload |
-| `@cockpit_start_key` | `y` | **Accounts.** Opens the accounts, where you start Claude on one of them. | a tmux key name, or off | after a reload |
+| `@cockpit_start_key` | `q` | **Accounts.** Opens the accounts, where you start Claude on one of them. | a tmux key name, or off | after a reload |
 | `@cockpit_move_key` | `M` | **Move the window.** Moves the window to another session, or to a new one. | a tmux key name, or off | after a reload |
 | `@cockpit_fullscreen_key` | `e` | **Full screen.** Hides the bar and the borders of the session, and shows them again. | a tmux key name, or off | after a reload |
 | `@cockpit_reload_key` | `R` | **Reload.** Loads the tmux config and cockpit again. | a tmux key name, or off | after a reload |
@@ -158,6 +158,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_used` | `on` | **Hook: skills.** Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_ask` | `on` | **Hook: questions.** Waits up to an hour for your answer from the board, while the question stands in the agent's pane too. Off, you answer in the pane alone. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 
 ### Download
 
@@ -225,7 +226,7 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_bg_poll` | `10` | the seconds between two looks at background agents, or `off`. After `off`, a number set on the settings screen or with `cockpit-tui settings set` counts at once. One set with a plain `tmux set -g` counts once a window opens or a pane closes. A reload starts the check too, but it brings back an `off` that was saved on the screen |
 | `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/`: `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none ([Hook trace](#hook-trace)) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate`, `writes` or `used`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
+| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate`, `writes`, `used` or `ask`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`. An entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet where the bar has its touch buttons (under 100 columns, or as `@cockpit_touch` says) and under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. So a narrow window on a computer gets the big buttons too, unless this is `pc`. Read when the panel opens, for the client that opens it, and handed to the panel as `COCKPIT_PANEL_MODE`. Any other word counts as `auto`, and the check of the settings names it |
@@ -257,11 +258,12 @@ it), `@cockpit_desc_branch` (a sum of the branch's name then, #3064) and `@cockp
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
 `@cockpit_titled` (the session, and its title inside Claude Code as cockpit left it last, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
-`@cockpit_rl_from` (whether an answer came on the pane's login since its bill last changed, #3254),
+`@cockpit_rl_from` (whether an answer came on the pane's login since its bill last changed, #3254, and the last one it showed),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
-could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
+could not record it: `1` when the env scrub hid it, `bad` when it holds a control character, or `key`, that the claude
+has a key or token of its own and the dir is not the account that pays),
 `@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
 `@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`),
 `@cockpit_agent_cmd` (the command tmux named the pane by then, or at the last prompt, #3009),
@@ -297,7 +299,7 @@ describes.
 | `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
 | `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b`, the one goto's `switch-client -c` moves. Empty, or holding a control character, is none, and then a goto to a pane in another worktree moves nothing and says so in the popup (#2590) |
 | `COCKPIT_TMUX_REVIEW` | set by `scripts/agent-state` for its hook verbs: the `tmux-review` beside the script's real file, which the review-gate plugin runs at a `Stop` for the ◆. Unset or empty, the plugin keeps the mark, and its reason reads `tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set` |
-| `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which the start note names as the command that lists the mail (#2672) and that names the pane (#3064). Unset or empty, the session verb fails with `COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg`, and the note keeps only its process sentences, when it has them |
+| `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which a prompt's reminder names as the command that describes the pane (#3064). Unset or empty, that reminder is not printed and the session verb fails with `COCKPIT_MSG is not set, so the reminder of the description cannot name cockpit-msg` |
 | `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_icons`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
 | `COCKPIT_CLAUDE` | the `claude` binary cockpit runs: the panel's call, the accounts and restart commands, the agents lookup of the board and the info screen, and the poller's read. Unset or empty is `claude` on `PATH`. The poller reads it from the tmux server's environment |
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode` and the client that opens the panel. Unset or empty is `auto`, which is tablet under Termux. Any other value: the panel exits 2 before it draws |
@@ -342,29 +344,12 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | `prefix + w` | the board: a list of every agent pane, who waits for you first, and `v` shows them as live tiles. It needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup. After `r`, `f`, `x`, `m`, `R`, a refused `o` or a cancelled `L` (the layout saves) the board comes back on the same pane, with a note when the action left one; `r` leaves none. `i` never leaves the board. `@cockpit_board_return off` makes them one-way, but a `✕` note still brings the board back once |
 | `prefix + R` | reload the tmux config, the file tmux actually loaded, XDG included. `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu. The client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`). `@cockpit_move_key` rebinds, `off` restores stock. Also `prefix + a M` |
-| `prefix + y` | the accounts picker: a row per account with its login's email and what is used of its 5-hour and weekly limit, a closed one too; `1` to `9` or Enter opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in. The menu's `Accounts…` row opens it too. `@cockpit_start_key` rebinds, `off` disables. See [Accounts](../accounts.md#accounts), and tmux-yank and prefix + y below when you use tmux-yank |
+| `prefix + q` | the accounts picker: a row per account with its login's email and what is used of its 5-hour and weekly limit, a closed one too; `1` to `9` or Enter opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` asks for a name and logs a new `~/.claude-<name>` in. The menu's `Accounts…` row opens it too. It replaces stock `display-panes`, the pane numbers, which `bind-key <key> display-panes` in your tmux.conf puts on another key. `@cockpit_start_key` rebinds, `off` restores stock. See [Accounts](../accounts.md#accounts) |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf. A bare `;` ends the `set`
 command there, and tmux refuses it.
 
 Every key on one page, a line each: [KEYS.md](../../KEYS.md).
-
-### tmux-yank and prefix + y
-
-tmux-yank binds `prefix + y` as well, to copy the command line, and tmux keeps the last binding
-of a key. tpm loads plugins at its run line, in the order of your `@plugin` lines. So with
-tmux-yank listed after cockpit, or with cockpit loaded by its own `run-shell` line before tpm's,
-`prefix + y` is tmux-yank's. This line, after tpm's run line, gives it back to the accounts picker:
-
-```tmux
-run '~/.tmux/plugins/tpm/tpm'
-bind-key y switch-client -T cockpit \; send-keys -K y
-```
-
-It presses `y` in cockpit's own key table, which holds the picker. A reload runs your config again
-in the same order, so the line still comes last. `examples/full.tmux.conf` ends with it. To keep
-tmux-yank's copy-line on `prefix + y`, leave the line out and give the picker another key with
-`@cockpit_start_key`. The menu's `Accounts…` row (`prefix + a y`) opens it either way.
 
 ## Review options
 
@@ -382,7 +367,7 @@ set -g @cockpit_sessions_key   s       # off keeps stock choose-tree
 set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
 set -g @cockpit_branch_key     b       # the branch popup; off disables
-set -g @cockpit_start_key      y       # the accounts picker; off disables
+set -g @cockpit_start_key      q       # the accounts picker; off restores stock display-panes
 set -g @cockpit_popup_corners  square  # round unless set
 set -g @cockpit_popup_width    80%     # the most a popup takes; unset, each fits its screen
 set -g @cockpit_popup_height   80%
@@ -403,7 +388,7 @@ columns each has the whole width. From 100 columns:
 | branches, layout saves, the files of a clicked line | 92 | 26 |
 | info | 92 | 20 |
 | sessions | 92 | one for each session and 5 more, at least 14 |
-| accounts | 92 | 14 |
+| accounts | 92, or more for the longest email and every column | one for each account and 6 more, 7 with two accounts, 8 when the account of an agent is unknown, and one fewer without a header |
 
 A popup leaves 4 of those rows free, or none when there are under 30. The viewer over a pane covers that pane.
 
@@ -514,7 +499,7 @@ span and is counted on stderr. A session of all zeros is refused, as OTLP has no
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are seven: `subagent-log`,
+`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are eight: `subagent-log`,
 which writes the subagent log (docs/reference/states.md, "Subagent event log"), `session`, which
 keeps a pane's session id, folder and transcript as its options (#2112, docs/reference/states.md,
 "Session identity"), `wake`, which wakes the board's poller when a session starts, takes a prompt or
@@ -524,8 +509,8 @@ subagent's start or a tool call's start or end (#2112, docs/reference/states.md,
 unwired" and "Hooks"), `review-gate`, which ends a turn on a /goal concession or at the rewake cap,
 hands over a queued review, and flags a finished turn's unreviewed diff with the ◆ (#52, #2112,
 docs/review.md, "Review the agent's changes"), `writes`, which lists the file a file tool wrote
-in its session's list (#1658, the same section), and `used`, which notes the skills and MCP servers a
-session used (#3238, docs/reference/states.md, "Context fill and usage: the statusLine").
+in its session's list (#1658, the same section), `used`, which notes the skills and MCP servers a
+session used (#3238, docs/reference/states.md, "Context fill and usage: the statusLine"), and `ask`, which waits for the board's answer to an agent's question while its dialog stays open (#1507, docs/ask.md, "The flow").
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
@@ -537,7 +522,7 @@ session used (#3238, docs/reference/states.md, "Context fill and usage: the stat
   subagent's start or a tool call's start or end. `review-gate` off leaves the ◆ and its reason
   as they are at each `Stop`, keeps no rewake count, ends no turn and hands over no queued review,
   and observed it makes no drain call either. `writes` off lists no file, so a file it
-  wrote is in no list and flags every pane on its tree with the ◆. `used` off keeps the toolbar's numbers as they are. With `@cockpit_trace` `on`, each call's line names
+  wrote is in no list and flags every pane on its tree with the ◆. `used` off keeps the toolbar's numbers as they are. `ask` off or observed waits for no answer, so a question is answered in its pane alone. With `@cockpit_trace` `on`, each call's line names
   the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
   `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as

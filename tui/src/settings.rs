@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 mod carry;
 mod claude;
-mod saved;
+pub(crate) mod saved;
 mod screen;
 
 /// When a changed value counts.
@@ -177,7 +177,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 90] = [
+pub static ALL: [Setting; 91] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -187,7 +187,7 @@ pub static ALL: [Setting; 90] = [
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
     key("@cockpit_branch_key", "Branches", "Opens the branches of the pane's repo, where you switch to one.", "b"),
-    key("@cockpit_start_key", "Accounts", "Opens the accounts, where you start Claude on one of them.", "y"),
+    key("@cockpit_start_key", "Accounts", "Opens the accounts, where you start Claude on one of them.", "q"),
     key("@cockpit_move_key", "Move the window", "Moves the window to another session, or to a new one.", "M"),
     key("@cockpit_fullscreen_key", "Full screen", "Hides the bar and the borders of the session, and shows them again.", "e"),
     key("@cockpit_reload_key", "Reload", "Loads the tmux config and cockpit again.", "R"),
@@ -235,6 +235,7 @@ pub static ALL: [Setting; 90] = [
     row("@cockpit_plugin_review-gate", "Hook: review", "Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_writes", "Hook: files", "Keeps the list of files a session wrote, so that ◆ leaves out the files of another session.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_used", "Hook: skills", "Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows.", SWITCH, "on", HOOK).of(BACKGROUND),
+    row("@cockpit_plugin_ask", "Hook: questions", "Waits up to an hour for your answer from the board, while the question stands in the agent's pane too. Off, you answer in the pane alone.", SWITCH, "on", HOOK).of(BACKGROUND),
 
     row("@cockpit_tui_fetch", "Download at a load", "At each load, downloads cockpit's program when it is missing, old or not the chosen version. When no download fits, it builds it.", ON_OFF, "off", When::Reload).of(DOWNLOAD).change(Change::Never),
     row("@cockpit_tui_version", "Version to download", "The release to download. Unset, it is the one this cockpit needs.", Allowed::Rule("a release tag, as cockpit-tui-v1.2.3", tag, "nothing is downloaded"), "", When::Next("download")).of(DOWNLOAD).change(Change::Never),
@@ -546,17 +547,16 @@ fn safe(v: &str) -> String {
 /// raw text, as a key after a line break starts a word there.
 fn no_secret(v: &str) -> String {
     let text = crate::panel::redact::redact_clean(v).0;
-    let mut parts = text.split("://");
-    let mut out = parts.next().unwrap_or_default().to_string();
-    for p in parts {
-        let word = p.find(char::is_whitespace).unwrap_or(p.len());
-        // after a `:` a `/` may be in a password, else it ends the host
-        let host = p[..word].find('/').filter(|&at| !p[..at].contains(':')).unwrap_or(word);
-        let p = p[..host].rfind('@').map_or(p.to_string(), |at| format!("[hidden]{}", &p[at..]));
-        out.push_str("://");
-        out.push_str(&p);
+    let (mut out, mut from) = (String::new(), 0);
+    while let Some(at) = text[from..].find("://").map(|n| from + n) {
+        out.push_str(&text[from..at + 3]);
+        from = at + 3;
+        if let Some(user) = crate::panel::redact::user_part(&text, at) {
+            out.push_str(crate::panel::redact::HIDDEN);
+            from = user.end;
+        }
     }
-    out
+    out + &text[from..]
 }
 
 /// The names tmux is asked for, for [`shown`].
@@ -1174,7 +1174,7 @@ mod tests {
     const OWN: &str = "agentview attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
         cfg_any cfg_unseen cwd desc_auto desc_at desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
         layout_last made poll_dir poll_err poll_pid quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
-        sandboxed session spent started subs transcript turn";
+        mail sandboxed session socket spent started subs transcript turn unread";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
     const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
     /// How the names begin that cockpit makes while it runs.

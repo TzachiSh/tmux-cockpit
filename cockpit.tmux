@@ -77,6 +77,18 @@ lhint() {                     # [-e] <text>, -e for an error, as dmsg's
     case $1 in -e) load_hint=$ERR_MARK${2//#/##} ;; *) load_hint=${1//#/##} ;; esac
 }
 
+# The agents cockpit knows, a|b|c, which cockpit-tui is built with too (data::KNOWN).
+read -r known < "$DIR/scripts/lib/agent-names"
+# A rename of an account that was cut off is ended before anything reads the account's name: its note is there then. It looks
+# for agents on the folder, and a new server has no list of them yet. The list is made below, as a saved setting can change it.
+rename_hint=''
+# shellcheck source=scripts/lib/xdg.sh
+if . "$DIR/scripts/lib/xdg.sh" && state_home && [ -e "$REPLY/tmux-cockpit/rename.json" ]; then
+    tmux set-option -goq @cockpit_agents_glob "|$known|" ';' set-option -goq @cockpit_agents_made "|$known|"
+    rename_hint=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" accounts settle 2>&1) || { err_line "$rename_hint"; rename_hint=$REPLY; }
+    rename_hint=${rename_hint:+cockpit: ${rename_hint%%$'\n'*}}
+fi
+
 # The settings the user changed (#3129) are set before the first option is read, so they win over
 # tmux.conf and each reader still asks tmux alone. The mark is there when an earlier load set some: with
 # the file gone, they go back. The binary checks each value, and its line says what does not count.
@@ -88,9 +100,8 @@ if cockpit_saved_file; [ -e "$REPLY" ] || [ -n "$cockpit_xdg_wrong" ] ||
           fix_hint="your saved settings don't count now: $REPLY. Press prefix R"; }
     fix_hint=${fix_hint:+cockpit: ${fix_hint%%$'\n'*}}
 fi
+[ -z "$rename_hint" ] || fix_hint=$rename_hint${fix_hint:+ · ${fix_hint#cockpit: }}
 
-# The agents cockpit knows, a|b|c, which cockpit-tui is built with too (data::KNOWN).
-read -r known < "$DIR/scripts/lib/agent-names"
 # The formats match a glob ("|a|b|c|"), since #{m/r:} recompiles its regex on every evaluation. Each
 # load makes it from the list, so nobody sets it (#3114). It is never empty: tmux treats an empty
 # pattern as matching every command.
@@ -210,14 +221,14 @@ tmux set-option -g @cockpit_opened_mark "if-shell -F '#{&&:#{&&:#{pane_active},#
 for h in window-pane-changed session-window-changed client-session-changed; do
     tmux set-hook -g "${h}[14]" "run-shell -C '#{E:@cockpit_opened_mark}'"
 done
-# Moving, killing or closing changes the summaries without a state transition, so
-# these hooks recount every window and session (agent-state sweep). Debounced (#258):
+# Moving, also a pane into another window (pane-moved), killing or closing changes the summaries
+# without a state transition, so these hooks recount every window and session (agent-state sweep). Debounced (#258):
 # each event bumps @cockpit_sweep_seq in the server, no fork, and hands its sweep the
 # new value; a sweep that finds a newer one after its pause leaves the work to it. The bump's
 # set carries -q: a cut on its name (docs/troubleshooting.md) then ends only that set, and the
 # sweep runs with the seq as it was, which its test still reads as its own (#2774).
 tmux set-option -g @cockpit_state_cmd "$(shq "$DIR/scripts/agent-state")"
-for h in window-linked window-unlinked pane-exited after-kill-pane session-closed; do
+for h in window-linked window-unlinked pane-moved pane-exited after-kill-pane session-closed; do
     tmux set-hook -g "${h}[9]" 'set-option -gqF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
 done
 # The poller's wake (#2255): a title that moves, a pane or window that comes or goes, a layout
@@ -463,7 +474,7 @@ rk=$(key @cockpit_review_key r)
 rlk=$(key @cockpit_reload_key R)
 mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
-ak=$(key @cockpit_start_key y)
+ak=$(key @cockpit_start_key q)
 brk=$(key @cockpit_branch_key b)
 gk=$(key @cockpit_go_key 0)
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
@@ -777,10 +788,8 @@ $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
 
 # The accounts picker (#1724) is the cockpit table's y: tm's popup, drawn when it opens, as each
-# row is an account's newest reading. prefix y and the menu's Accounts… row press that y (#1814).
-# So a plugin that binds prefix y after this load, as tpm does with tmux-yank listed after
-# cockpit, leaves the picker one tmux.conf line away: the one examples/full.tmux.conf has after
-# tpm's. tm runs the row's `accounts start` on the pane, and says so when the board is older
+# row is an account's newest reading. prefix q and the menu's Accounts… row press that y (#1814),
+# as q closes a tmux menu. tm runs the row's `accounts start` on the pane, and says so when the board is older
 # than the plugin. Add account's login window runs @cockpit_tui_cmd, after `exec` in its own
 # shell (#1815), so the value stays one shell word, as shq makes it.
 tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")"
@@ -855,7 +864,7 @@ fi
 # or a menu of the user's own keeps its look. With the bar off tmux's theme colours are its own or the user's, and the
 # text that cockpit draws in a popup or in the panel can't be read on their background. So both get cockpit's background,
 # text and blue by their values, for the light or the dark of the client that opens them (#3305). A menu can't: its style takes no format, and
-# tmux draws its text in its own colour, so its line keeps its colour too. popup_open, kill-menu and the move menu read
+# tmux draws its text in its own colour, so its line keeps its colour too. popup_open and the move menu read
 # the flags from an option, the popup's as a format of the client, as cockpit-panel reads the panel's.
 corners=$(tmux show-option -gqv @cockpit_popup_corners)
 frame() {                     # <popup or menu>
@@ -1215,8 +1224,8 @@ fi
 # The automatic saves on window and pane changes and on a new Claude session (#1691 task 6).
 # Two bumps, ls_bump's, alike but for their save's trigger. @cockpit_layout_bump_exit is for a
 # pane or window that went away: the [10] hooks on pane-exited, after-kill-pane and window-unlinked
-# run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the window-linked and
-# after-split-window hooks run it, and so does cockpit-tui's hook with a new session id or a launch
+# run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the window-linked, pane-moved
+# and after-split-window hooks run it, and so does cockpit-tui's hook with a new session id or a launch
 # of claude under the id the pane holds (tui/src/hook/session.rs, #2077). A bump is no fork:
 # it adds one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
 # `layout save --auto <trigger>` only when no later bump moved the seq since, so a burst makes
@@ -1246,7 +1255,7 @@ else
     tmux set-option -gu @cockpit_layout_bump
     tmux set-option -gu @cockpit_layout_bump_exit
 fi
-for h in window-linked after-split-window; do
+for h in window-linked pane-moved after-split-window; do
     tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump}'"
 done
 for h in pane-exited after-kill-pane window-unlinked; do

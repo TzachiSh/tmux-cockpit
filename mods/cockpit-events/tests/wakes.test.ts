@@ -73,6 +73,9 @@ function world($: Engine, on: On, start?: unknown) {
   let reach = () => {}
   const reached = new Promise<void>(done => (reach = done))
   const ids = { now: SID }
+  // cockpit-msg beneath: what it prints for each verb, and each run's verb with its message's id.
+  // `isStopped` is a session after Esc, which drops what a mod submits. Only a pane asks the board.
+  const board = { pane: undefined as string | undefined, back: '{}', seen: '{}', runs: [] as string[], isStopped: false }
   const hold = { delete: false, set: false }
   let letDelete = () => {}
   let reachDelete = () => {}
@@ -121,7 +124,7 @@ function world($: Engine, on: On, start?: unknown) {
     if (swap === 'reject') throw new Error('the person dismissed it')
     return swap
   })
-  // The send tool's registration at the session's start (send.js), which these tests leave alone.
+  // The message tool's registration at the session's start (message.js), which these tests leave alone.
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
   // The queue beneath a delivery, which `direct` hands wakes()'s hook as its next.
   const deliver = (e: SessionReceiveInput) => {
@@ -141,7 +144,15 @@ function world($: Engine, on: On, start?: unknown) {
     return { text: e.text }
   }
   on('session.receive', (_, e) => deliver(e))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PID: '41' } }))
+  on('process.run', (_, e) => {
+    const verb = e.argv[1] ?? ''
+    if (e.argv[0]?.endsWith('/cockpit-msg')) board.runs.push([verb, ...e.argv.slice(4)].join(' '))
+    const stdout = verb === 'back' ? board.back : verb === 'seen' ? board.seen : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('prompt.submit', (_, e) => {
+    if (board.isStopped && e.origin?.kind === 'plugin') return { drop: 'the session was stopped' }
     prompts.push(e.text)
     return { text: e.text }
   })
@@ -152,7 +163,7 @@ function world($: Engine, on: On, start?: unknown) {
   // What register()'s draft mark reads at a start and after a typed prompt (draft.js): an empty
   // box, outside tmux, so it runs no verb and says nothing.
   on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
-  on('env.get', () => ({ value: undefined }))
+  on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? board.pane : undefined }))
   const wake = (more: Partial<SessionReceiveInput> = {}) =>
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
   const typed = (origin: PromptOrigin = { kind: 'composer' }) =>
@@ -168,8 +179,7 @@ function world($: Engine, on: On, start?: unknown) {
     return $.session.load(input)
   }
   // The rows where a swap binds an id run wakes()'s own hooks through `direct`, with a $ and a
-  // next of the test's own, as send.test.ts's "a failure that names no reason says so" runs
-  // serve's hook. The kit cannot play that swap: "`{ id }` is core's alone: hand up what `next`
+  // next of the test's own. The kit cannot play that swap: "`{ id }` is core's alone: hand up what `next`
   // gave" (API types, SessionLoadResult), the test's hooks sit beneath every plugin with only the
   // bottom hook beneath them, and the kit skips a test's hook that answers an id: "test's
   // session.load hook was skipped: test: returned neither { skip } nor the { id } next()
@@ -211,6 +221,7 @@ function world($: Engine, on: On, start?: unknown) {
     answers,
     fail,
     ids,
+    board,
     ran,
     hold,
     wake,
@@ -687,4 +698,118 @@ test('a stored value that is no count takes the wake', async ($, on) => {
     expect(await w.wake()).toEqual({ consumed: NOT_A_COUNT })
   }
   expect(w.queued).toHaveLength(0)
+})
+
+// One message's wake, as session.receive gets it: in the tag Claude Code puts around it.
+const MSG = 'c0ffee00c0ffee00c0ffee00c0ffee00'
+const OTHER = 'c0ffee11c0ffee11c0ffee11c0ffee11'
+const WAKE = `<cross-session-message from="uds:/s/7.sock">\nScout: hi. Read it: message read ${MSG}\n</cross-session-message>`
+const WAITING = '2 messages wait from agents, not from the user: 2 from Scout. See them: message list'
+
+test('message: two wakes for one message wake the agent once and count once', async ($, on) => {
+  const w = world($, on, 0)
+  // one that Claude Code holds for the person is not told yet
+  w.answers.push('hold')
+  await w.wake({ text: WAKE }).catch(() => undefined)
+  expect(w.board.runs).toEqual([`seen ${MSG}`])
+  await w.wake({ text: WAKE })
+  w.board.seen = '{"isTold":true}'
+  expect(await w.wake({ text: WAKE })).toEqual({ consumed: 'this session was told of the message already' })
+  expect(w.queued).toEqual([WAKE])
+  expect(w.store.get(KEY)).toBe(1)
+  expect(w.board.runs).toEqual([`seen ${MSG}`, `seen ${MSG}`, `told ${MSG}`, `seen ${MSG}`])
+})
+
+test('message: the third wake in a row tells the board that the agent takes no more', async ($, on) => {
+  const w = world($, on, 1)
+  await w.wake()
+  expect(w.board.runs).toEqual([])
+  await w.wake()
+  expect(w.board.runs).toEqual(['full'])
+})
+
+test('message: an agent that comes back gets one line for all that waited, and it counts as one wake',
+  async ($, on) => {
+    const w = world($, on)
+    const clock = mock.clock(on)
+    w.board.pane = '%1'
+    w.board.back = JSON.stringify({ isEarly: true, text: WAITING, ids: [MSG, OTHER] })
+    await w.started()
+    await clock.settle()
+    expect(w.prompts).toEqual([WAITING])
+    expect(w.board.runs).toEqual(['back', `told ${MSG} ${OTHER}`])
+    expect(w.store.get(KEY)).toBe(1)
+    // with no address yet, what is sent until the next prompt is asked for after it
+    w.board.back = '{}'
+    await w.typed()
+    await clock.settle()
+    expect(w.board.runs.slice(2)).toEqual(['back'])
+  })
+
+test('message: an agent that is closed wakes its writers, and notices that wait together wake their writer once',
+  async ($, on) => {
+    const w = world($, on)
+    const clock = mock.clock(on)
+    const notice = (words: string) => `Cockpit, not the user: ${words}`
+    const sent: string[] = []
+    const files: Record<string, string> = {}
+    on('fs.read', (_, e) => {
+      const text = files[e.path]
+      if (text === undefined) throw new Error('no such file')
+      return { value: text }
+    })
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+    on('session.send', (_, e) => {
+      sent.push(`${e.to} ${e.text}`)
+      return { isDelivered: true }
+    })
+    Object.assign(w.board, { pane: '%1', back: '{"closing":"/m/closing.json"}' })
+    await w.started()
+    await clock.settle()
+    // nothing waited: no program runs for the end and nobody is woken
+    await w.ended()
+    expect([w.board.runs, sent]).toEqual([['back'], []])
+    files['/m/closing.json'] = JSON.stringify([{ to: 'uds:/s/7.sock', text: 'a' }, { to: 'uds:/s/8.sock', text: 'b' }])
+    await w.ended()
+    expect([w.board.runs, sent]).toEqual([['back'], ['uds:/s/7.sock a', 'uds:/s/8.sock b']])
+    // the other side
+    await w.started()
+    await clock.settle()
+    w.board.runs.length = 0
+    w.board.seen = JSON.stringify({ text: notice('two were closed.'), ids: [MSG, OTHER] })
+    await w.wake({ text: WAKE.replace(/Scout.*/, notice(`Docs was closed. (message ${MSG})`)) })
+    expect(w.queued).toEqual([WAKE.replace(/Scout.*/, notice('two were closed.'))])
+    expect(w.board.runs).toEqual([`seen ${MSG}`, `told ${MSG} ${OTHER}`])
+    // read once a turn answered: a stopped one may not have taken the line
+    const turn = (reason: 'answer' | 'aborted') =>
+      $.turn.complete({ reason, answer: 'ok', durationMs: 1, isAborted: reason === 'aborted', turnId: 't' })
+    await turn('aborted')
+    await clock.settle()
+    expect(w.board.runs).toHaveLength(2)
+    await turn('answer')
+    await turn('answer')
+    await clock.settle()
+    expect(w.board.runs.slice(2)).toEqual([`heard ${MSG} ${OTHER}`])
+    // one told before the mod was loaded again, which forgot it
+    w.board.back = JSON.stringify({ notices: [MSG] })
+    await w.started()
+    await clock.settle()
+    await turn('answer')
+    await clock.settle()
+    expect(w.board.runs.slice(3)).toEqual(['back', `heard ${MSG}`])
+  })
+
+test('message: a line dropped after Esc comes after the next prompt the person sends', async ($, on) => {
+  const w = world($, on)
+  const clock = mock.clock(on)
+  Object.assign(w.board, { pane: '%1', back: JSON.stringify({ text: WAITING, ids: [MSG] }), isStopped: true })
+  await w.started()
+  await clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.board.runs).toEqual(['back'])
+  w.board.isStopped = false
+  await w.typed()
+  await clock.settle()
+  expect(w.prompts).toEqual(['go on', WAITING])
+  expect(w.board.runs).toEqual(['back', 'back', `told ${MSG}`])
 })

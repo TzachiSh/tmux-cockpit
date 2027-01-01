@@ -26,7 +26,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
+pub mod both;
 mod live;
+pub mod message;
 mod top;
 use live::{Back, Shot, Wants, screen_lines};
 
@@ -575,13 +577,23 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
         Some(_) if p.is_none() => vec![],
         Some(nav) => chrome::pairs(&[
             ("Enter", "open"),
+            if p.is_some_and(needs) { ("a", "answer") } else { ("", "") },
             ("i", "all details"),
             ("r", "changes"),
             ("w", if nav.live { "hide live" } else { "live" }),
         ]),
     };
-    if v.list.is_some() {
-        ks.extend(chrome::pairs(&[("?", "signs and keys"), ("esc", "close")]));
+    ks.retain(|(k, _)| !k.is_empty() || v.list.is_none());
+    // beside the live screen the key for a message has the place of the help's, and an agent that asks takes none
+    if v.list.is_some_and(|n| n.live) && p.is_some_and(needs) {
+        ks.retain(|(k, _)| k != "r");
+        ks.extend(chrome::pairs(&[("esc", "close")]));
+    } else if v.list.is_some_and(|n| n.live) && p.is_some() {
+        ks.extend(chrome::pairs(&[(v.th.g.key_tab, "message"), ("esc", "close")]));
+    } else if v.list.is_some() {
+        // short beside an answer, so that both fit 44 columns
+        let help = if p.is_some_and(needs) { "keys" } else { "signs and keys" };
+        ks.extend(chrome::pairs(&[("?", help), ("esc", "close")]));
     }
     // a kept filter: esc clears it before it closes anything (7.1)
     if v.list.is_some_and(|n| n.filtering()) {
@@ -715,7 +727,7 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
 /// rendered text, which changes only when the printed age does. The allowance's
 /// countdown goes in the same way, as printed (#1600). Each part of it also says
 /// whether it warns, which changes its colour and not its text (#1709). Each preview,
-/// then each pane's ages, since its last words, [`lasts`] and since it is quiet, and its allowance, is one entry opened by `\u{2}`, in pane order,
+/// then each pane's ages, since its last words, [`lasts`], since it is quiet and of what it runs, and its allowance, is one entry opened by `\u{2}`, in pane order,
 /// so text that moves to another pane changes the gate's (#1855).
 pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>], now: u64) -> String {
     let previews = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}").to_string());
@@ -725,6 +737,9 @@ pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>], now: u64) -> String {
             .flatten()
             .map(fmt_age)
             .collect();
+        let tasks = p.behind.iter().map(|b| task_time(b, now));
+        let commands = p.commands.iter().filter_map(|c| c.at).map(|at| fmt_age(now.saturating_sub(at)));
+        e.extend(tasks.chain(commands));
         e.extend(
             p.allow
                 .iter()
@@ -829,10 +844,19 @@ fn age_text(s: u64, more: bool) -> String {
     format!("{}{}", fmt_age(s), if more { "+" } else { "" })
 }
 
-/// What `b`, which still runs behind an ended turn, is: in the agent's words, else its kind.
-fn runs(b: &crate::behind::Behind) -> String {
+/// For how long the task `b` has run.
+fn task_time(b: &crate::behind::Behind, now: u64) -> String {
+    b.start.map(|t| age_text(now.saturating_sub(t), b.seen)).unwrap_or_default()
+}
+
+/// What `b`, which `p` runs in the background, is: in the agent's words, else its command, else its kind.
+fn runs(p: &Pane, b: &crate::behind::Behind) -> String {
     use crate::behind::Kind;
+    if let Some(c) = p.command_of(b) {
+        return if c.desc.is_empty() { c.line.clone() } else { c.desc.clone() };
+    }
     let kind = match b.kind {
+        Kind::Shell if !b.words.is_empty() => &words::past_cd(&b.words),
         _ if !b.words.is_empty() && b.kind != Kind::More => &b.words,
         Kind::Shell => "a command",
         Kind::Agent | Kind::Call => "a subagent",
@@ -846,10 +870,16 @@ fn runs(b: &crate::behind::Behind) -> String {
 
 /// What still runs behind the ended turn of `p`, the oldest of it, and how many more do.
 fn left_running(p: &Pane) -> Option<(String, usize)> {
-    use crate::behind::{Behind, Kind};
     let (first, rest) = p.behind.split_first()?;
-    let count = |b: &Behind| if b.kind == Kind::More { b.words.parse().unwrap_or(1) } else { 1 };
-    Some((runs(first), rest.iter().map(count).sum()))
+    Some((runs(p, first), rest.iter().map(count).sum()))
+}
+
+/// How many tasks the entry `b` stands for.
+fn count(b: &crate::behind::Behind) -> usize {
+    match b.kind {
+        crate::behind::Kind::More => b.words.parse().unwrap_or(1),
+        _ => 1,
+    }
 }
 
 /// [`left_running`] with its age, on one line.
@@ -1015,8 +1045,9 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let fullest = acct_parts(p, g, Limits::Fullest).filter(|_| low).map(|mut ps| {
         let over = cells(&ps).saturating_sub(w);
         if let Some(name) = p.account.as_ref().filter(|_| over > 0) {
+            let name = crate::data::accounts::shown(name);
             match name.width().checked_sub(over).filter(|&n| n >= 3) {
-                Some(n) => ps[0].0 = g.trunc(name, n),
+                Some(n) => ps[0].0 = g.trunc(&name, n),
                 None => drop(ps.remove(0)),
             }
         }
@@ -1032,7 +1063,7 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let spent = spent_shown(p).then(|| vec![(spent_tile(g), Tone::Low)]);
     let named = spent
         .clone()
-        .map(|s| p.account.iter().map(|n| (n.clone(), Tone::Calm)).chain(s).collect::<Vec<_>>());
+        .map(|s| account(p).into_iter().map(|n| (n, Tone::Calm)).chain(s).collect::<Vec<_>>());
     let parts = accts.into_iter().chain([named, fullest, spent, ctx]).flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
@@ -1057,7 +1088,7 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
 /// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with its tone,
 /// the notice's the one of a low limit; `None` with neither.
 fn acct_parts(p: &Pane, g: &Glyphs, say: Limits) -> Option<Vec<(String, Tone)>> {
-    let name = p.account.iter().map(|n| (n.clone(), Tone::Calm));
+    let name = account(p).into_iter().map(|n| (n, Tone::Calm));
     let spent = spent_shown(p).then(|| (spent_tile(g), Tone::Low));
     let parts: Vec<(String, Tone)> = name.chain(spent).chain(p.allow.iter().flat_map(|a| allow_parts(a, say))).collect();
     (!parts.is_empty()).then_some(parts)
@@ -1139,7 +1170,7 @@ pub(crate) fn allow_parts(a: &Allowance, say: Limits) -> Vec<(String, Tone)> {
             s += ", ahead";
         }
         if w.low() || say == Limits::All {
-            s += &format!(", resets in {}", fmt_dur(w.left));
+            s += &w.left.map_or(String::new(), |l| format!(", resets in {}", fmt_dur(l)));
         }
         let tone = match w.low() {
             true if w.used == 100 => Tone::UsedUp,
@@ -1366,7 +1397,24 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
     }
     all.push((here_mark(th), "where you are, the pane you opened the board from"));
-    all.push((age(300, th), "for how long, such as waiting or working"));
+    if list {
+        all.push((
+            Span::styled(format!("{} shop", th.g.dot), Style::new().fg(th.meta)),
+            "behind a name: the agent's tmux session",
+        ));
+        all.push((
+            Span::styled("account ?", Style::new().fg(th.meta)),
+            "cockpit can't tell which account pays. i says why",
+        ));
+        all.push((
+            Span::styled("wk/", Style::new().fg(th.meta)),
+            "a worktree, a second folder of the project",
+        ));
+    }
+    all.push((
+        age(300, th),
+        "for how long: the turn, or the oldest of what runs after it. The details have the time of each command",
+    ));
     all.extend([
         (
             chrome::lit(th, true),
@@ -1483,6 +1531,14 @@ pub const KEYS: &[Key] = &[
         acts: &[Act::Next, Act::Prev],
         hint: "",
         on: On::Both,
+    },
+    Key {
+        keys: "⇥",
+        desc: "with the agent's screen open: write it a message, or answer it",
+        grp: Grp::Act,
+        acts: &[Act::Next],
+        hint: "",
+        on: On::List,
     },
     Key {
         keys: "1-9",
@@ -2038,15 +2094,12 @@ pub fn find_key(k: KeyEvent) -> Option<FindKey> {
 enum Overlay {
     /// The info screen (#252), boxed: it is several times the question window's size.
     Info(Box<crate::info::Screen>),
-    /// The question window (#1506) on the open ask of the agent `pane`.
-    Ask { pane: String, popup: Popup },
 }
 
 impl Overlay {
     fn render(&self, f: &mut Frame, area: Rect, th: &Theme) -> crate::chrome::Drawn {
         match self {
             Overlay::Info(s) => crate::info::render(f, area, th, s),
-            Overlay::Ask { popup, .. } => popup.render(f, area, th),
         }
     }
 
@@ -2057,8 +2110,45 @@ impl Overlay {
                 crate::info::Out::Stay => Step::Stay,
                 crate::info::Out::Close => Step::Close,
             },
-            Overlay::Ask { popup, .. } => popup.key(th, code, area),
         }
+    }
+}
+
+impl Nav {
+    fn popup_of(&self, p: &Pane) -> Option<Popup> {
+        let file = Popup::file_of(self.msg.files(), &p.id);
+        Some(Popup::open(p.ask.clone()?, &p.id, &asker(p), p.ask_in.clone(), file))
+    }
+
+    /// A person goes to the question of agent `p`.
+    fn answer(&mut self, p: &Pane) {
+        if self.ask.as_ref().is_none_or(|a| a.pane != p.id) {
+            self.ask = self.popup_of(p);
+        }
+        if let Some(a) = &mut self.ask {
+            a.on = true;
+        }
+    }
+
+    /// The person leaves the question. What the board's note is to say, when it had ended meanwhile.
+    fn leave_ask(&mut self) -> Option<String> {
+        let says = self.ask.as_mut()?.leave()?;
+        self.ask = None;
+        Some(says).filter(|s| !s.is_empty())
+    }
+
+    /// The box holds the question of the agent whose screen shows, if it asks one. True when that changed.
+    fn follow_ask(&mut self, ps: &[Pane], list: bool) -> bool {
+        // one that was sent stays until it is known what became of it
+        if self.ask.as_ref().is_some_and(|a| a.on || a.sent()) {
+            return false;
+        }
+        let p = self.watched(ps).filter(|p| list && self.live && needs(p) && p.ask.is_some());
+        if self.ask.as_ref().map(|a| &a.pane) == p.map(|p| &p.id) {
+            return false;
+        }
+        self.ask = p.and_then(|p| self.popup_of(p));
+        true
     }
 }
 
@@ -2066,8 +2156,8 @@ impl Overlay {
 /// on that ask; on another ! (a tool's permission prompt, a subagent's ask, an unread
 /// transcript), the jump; on an agent not waiting, the note.
 #[derive(Debug, PartialEq)]
-pub enum AskGo<'a> {
-    Popup(&'a crate::ask::model::Ask),
+pub enum AskGo {
+    Popup,
     Jump,
     NotWaiting,
 }
@@ -2079,10 +2169,10 @@ fn asker(p: &Pane) -> String {
 }
 
 /// [`AskGo`] for the agent `p`.
-pub fn ask_go(p: &Pane) -> AskGo<'_> {
+pub fn ask_go(p: &Pane) -> AskGo {
     match &p.ask {
         _ if !needs(p) => AskGo::NotWaiting,
-        Some(a) => AskGo::Popup(a),
+        Some(_) => AskGo::Popup,
         None => AskGo::Jump,
     }
 }
@@ -2161,6 +2251,10 @@ pub struct Nav {
     found: Option<bool>,
     /// how the list stood when the find field opened
     before: Option<Back>,
+    /// the box under the agent's screen
+    pub msg: message::Message,
+    /// the question of the agent whose screen shows, or of the one a person answers (#1507)
+    pub ask: Option<Popup>,
 }
 
 /// A wheel notch on the list, in rows.
@@ -2198,6 +2292,8 @@ impl Nav {
             gaps: true,
             found: None,
             before: None,
+            msg: message::Message::default(),
+            ask: None,
         }
     }
 
@@ -2319,7 +2415,11 @@ impl Nav {
     }
 
     /// The most rows of a failure note. A list cut to [`live::LIST_LOW`] rows gives it one at most, and never the selection's.
+    /// While a person writes in the box it has the key line's row alone.
     fn note_rows(&self, ps: &[Pane]) -> usize {
+        if self.msg.writes().is_some() {
+            return 1;
+        }
         let rows = self.rows(ps);
         // a popup is only as high as a short list, which is no low window
         if self.page.is_some() || self.room > usize::from(live::LIST_LOW) || rows.len() <= self.room {
@@ -2593,36 +2693,47 @@ fn place_of(p: &Pane) -> (String, String) {
     }
 }
 
-/// The agent as its row names it (#3281): its name, and where others have the same name the first words of its project that
-/// no other of them starts with, such as `tmux` for tmux-tools beside blueprint.
-fn row_label(p: &Pane, ps: &[Pane], g: &Glyphs) -> String {
+/// The account that pays for the agent, as every screen names it ([`accounts::shown`](crate::data::accounts::shown)).
+fn account(p: &Pane) -> Option<String> {
+    p.account.as_deref().map(crate::data::accounts::shown)
+}
+
+/// The agent as a message and a row in `w` columns name it: its name, and behind it what tells it from the others of `ps`. Its
+/// session where `all` have that, and where another has the same name. With two of one name in one session it is the first words
+/// of its project that no other of them starts with, such as `tmux` for tmux-tools beside blueprint.
+fn row_label(p: &Pane, ps: &[Pane], g: &Glyphs, all: bool, w: usize) -> String {
     let name = p.full_label().name(g);
-    let twins: Vec<String> = ps
-        .iter()
-        .filter(|o| o.id != p.id && o.full_label().name(g) == name)
-        .map(|o| place_of(o).0)
-        .collect();
+    let twins: Vec<&Pane> = ps.iter().filter(|o| o.id != p.id && o.full_label().name(g) == name).collect();
+    let near: Vec<String> = twins.iter().filter(|o| session(o) == session(p)).map(|o| place_of(o).0).collect();
     let whole = place_of(p).0;
-    // one that they all share tells nothing
-    if twins.iter().all(|t| *t == whole) {
-        return name;
+    // a project that they all share tells nothing
+    let behind = if near.iter().any(|t| *t != whole) {
+        let ends = whole.match_indices(['-', '_', '.', ' ']).map(|(i, _)| i).filter(|i| *i > 0);
+        let short = ends.map(|i| &whole[..i]).find(|s| !near.iter().any(|t| t.starts_with(s)));
+        short.unwrap_or(&whole)
+    } else if all || twins.iter().any(|o| session(o) != session(p)) {
+        session(p)
+    } else {
+        ""
+    };
+    beside(&name, behind, g, w)
+}
+
+/// `name` and `behind` in `w` columns. Of a label that is too long `behind` is cut first, and goes whole before the name is.
+fn beside(name: &str, behind: &str, g: &Glyphs, w: usize) -> String {
+    if behind.is_empty() {
+        return g.trunc(name, w);
     }
-    let ends = whole.match_indices(['-', '_', '.', ' ']).map(|(i, _)| i).filter(|i| *i > 0);
-    let short = ends.map(|i| &whole[..i]).find(|s| !twins.iter().any(|t| t.starts_with(s)));
-    format!("{name} {} {}", g.dot, short.unwrap_or(&whole))
+    let head = format!("{name} {} ", g.dot);
+    let left = w.saturating_sub(head.width());
+    if left < behind.width().min(SESSION_MIN) {
+        return g.trunc(name, w);
+    }
+    format!("{head}{}", g.trunc(behind, left))
 }
 
 fn tile_label(p: &Pane, g: &Glyphs, w: usize) -> String {
-    let name = p.full_label().name(g);
-    let head = format!("{name} {} ", g.dot);
-    let whole = format!("{head}{}", session(p));
-    if whole.width() <= w {
-        return whole;
-    }
-    match w.saturating_sub(head.width()) {
-        SESSION_MIN.. => format!("{head}{}", g.trunc(session(p), w - head.width())),
-        _ => g.trunc(&name, w),
-    }
+    beside(&p.full_label().name(g), session(p), g, w)
 }
 
 /// The least a cut session keeps.
@@ -2658,6 +2769,11 @@ fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
 const SIGN_W: usize = 2;
 /// The name's column, a space behind it counted, and that of what the agent does where the last commit stands beside it.
 const NAME_W: usize = 26;
+/// From this width, that of the list in a window of 120 columns, each name has its session behind it, and its column is this wide.
+const SESSION_FROM: usize = 106;
+const NAME_AND_SESSION_W: usize = 34;
+/// The least a row keeps for its text beside a long account.
+const TEXT_MIN: usize = 12;
 /// A new task has 45 columns at most (`cockpit-tui name`), one from before that limit 60, so neither is cut there.
 const TASK_W: usize = 62;
 /// The last action's column and that of the time. The longest action is `Message`, and two spaces stand after it.
@@ -2679,18 +2795,30 @@ struct Look<'a> {
     /// the row's columns before the sign and those behind it
     lead: usize,
     w: usize,
+    /// the columns of the longest account of the list, and at least those of `account ?`, 0 with none to tell
+    account_w: usize,
     /// the epoch seconds of the read
     now: u64,
     th: &'a Theme,
 }
 
-/// The agent's line: `! Builder14   Draws the new board   The board shows a long question   Run   4m`. Every column stands
+/// The agent's line: `! Builder14   main   Draws the new board   The board shows a long question   Run   4m`. Every column stands
 /// at the same place in each row, whatever is in it.
 fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
     let (sign, sign_c) = row_sign(th, p, look.now);
     let wide = w >= ACTION_FROM;
-    let name_w = if wide { NAME_W } else { (w * 2 / 5).min(NAME_W) };
+    // the name's column goes by the window alone, so that nothing moves when an agent comes or goes
+    let sessions = w >= SESSION_FROM;
+    let name_w = match () {
+        _ if sessions => NAME_AND_SESSION_W,
+        _ if wide => NAME_W,
+        _ => (w * 2 / 5).min(NAME_W),
+    };
+    // in a narrower list the part over it alone has the account
+    let account_w = if wide && look.account_w > 0 { look.account_w + 2 } else { 0 };
+    // the text gives way to the account, as long as it has room to do so
+    let account_w = account_w.min(w.saturating_sub(SIGN_W + name_w + ACTION_W + TIME_W + TEXT_MIN));
     let commits = commits_in_rows(w.try_into().unwrap_or(u16::MAX));
     let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(2)), w), Style::new().fg(color));
     // #301: an ended agent is dim besides its colour (D17)
@@ -2701,38 +2829,41 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     spans.push(Span::styled(pad(sign.into(), SIGN_W), sign_c.add_modifier(dim)));
     let here = if p.here { vec![Span::raw(" "), here_mark(th)] } else { vec![] };
     let here_w: usize = here.iter().map(Span::width).sum();
-    let label = g.trunc(&row_label(p, look.ps, g), name_w.saturating_sub(1 + here_w));
+    let label = row_label(p, look.ps, g, sessions, name_w.saturating_sub(1 + here_w));
     let rest = name_w.saturating_sub(label.width() + here_w);
     let name_c = if p.ended { th.quote } else { th.value };
-    spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));
+    spans.extend(label_spans(label.clone(), sel, Style::new().fg(name_c).add_modifier(dim), th));
     spans.extend(here);
     spans.push(Span::raw(" ".repeat(rest)));
+    spans.push(col(&account(p).unwrap_or_default(), account_w, th.meta));
     let text_c = if rests { th.meta } else { th.value };
-    let (action, action_c) = match () {
-        _ if !wide => ("", th.meta),
-        _ if spent_shown(p) => (SPENT_WORD, th.needs),
-        _ if rests || urgent(p) => ("", th.meta),
-        _ => (p.kind, th.meta),
-    };
+    let action = if wide && !rests && !urgent(p) { p.kind } else { "" };
     let time = time_of(p, look.now);
     // a row that names no action has the room up to its time for the text
     let (action_w, time_w) = if action.is_empty() { (0, time.width()) } else { (ACTION_W, TIME_W) };
-    let left = w.saturating_sub(SIGN_W + name_w + action_w + time_w);
-    // how long nothing came from the agent takes its cells off the end of this one row, so no column keeps room for it
-    let quiet = p.quiet_at.filter(|_| p.state == State::Running && !p.ended);
-    let quiet = quiet
-        .map(|t| format!("quiet {}  ", fmt_age(look.now.saturating_sub(t))))
-        .unwrap_or_default();
-    let left = left.saturating_sub(quiet.width());
+    let left = w.saturating_sub(SIGN_W + name_w + account_w + action_w + time_w);
+    // a word that only some rows have takes its cells off the end of this one's text, so no column keeps room for it
+    let (word, word_c) = match p.quiet_at.filter(|_| p.works()) {
+        // before `Failed`, as a turn that failed on its account's limit is both, and its sign says that it failed
+        _ if spent_shown(p) => (format!("{SPENT_WORD}  "), th.needs),
+        _ if urgent(p) => (format!("{}  ", urgent_word(p)), th.needs),
+        Some(t) => (format!("quiet {}  ", fmt_age(look.now.saturating_sub(t))), th.behind),
+        None => (String::new(), th.meta),
+    };
+    let left = left.saturating_sub(word.width());
+    // its description in every state, else its title, else its folder. An agent with no name has that in the name's place,
+    // and where it stands there whole it is said once
+    let about = Some(p.label()).filter(|a| label != *a && !label.starts_with(&format!("{a} {} ", g.dot)));
+    let about = about.unwrap_or_default();
     match top::commit(p, look.ps, look.now).filter(|_| commits) {
         Some((_, subject)) => {
-            spans.push(col(&task(p, sel), TASK_W, text_c));
+            spans.push(col(about, TASK_W, text_c));
             spans.push(col(&subject, left.saturating_sub(TASK_W), th.meta));
         }
-        None => spans.push(col(&task(p, sel), left, text_c)),
+        None => spans.push(col(about, left, text_c)),
     }
-    spans.push(Span::styled(quiet, Style::new().fg(th.behind)));
-    spans.push(col(action, action_w, action_c));
+    spans.push(Span::styled(word, Style::new().fg(word_c)));
+    spans.push(col(action, action_w, th.meta));
     let old = p.began().is_some_and(|(t, _)| look.now.saturating_sub(t) >= crate::theme::SINCE[2]);
     let time_c = match () {
         _ if urgent(p) => th.needs,
@@ -2743,19 +2874,27 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     Line::from(spans)
 }
 
-/// What a row says of its agent: the question it waits with or what failed, else its task. The row you are on names the
-/// task of an agent that waits too, as the question stands in the frame over the list.
-fn task(p: &Pane, sel: bool) -> String {
+/// How many messages of other agents wait for an agent, and what brings it to them. None in a running turn, which a
+/// wake reaches. A sentence that says to type would not do: an agent that was told and did not
+/// read hears nothing new then, nor does one whose person did not let a held wake in.
+fn mail(p: &Pane) -> Option<(usize, &'static str)> {
+    let by = match () {
+        _ if p.ended => "resume that conversation",
+        _ if !p.wakes => "run /reload-plugins there",
+        _ if p.unread == 1 => "tell it to read it",
+        _ => "tell it to read them",
+    };
+    let shown = !p.other && (p.ended || p.state != State::Running);
+    (shown && p.unread > 0).then_some((p.unread, by))
+}
+
+/// The word for an agent that waits for you or failed, as the frame over the list and its row have it. It is `Allow?` only
+/// where the hooks named the call that waits for a yes, a plan's too, and no question is open.
+fn urgent_word(p: &Pane) -> &'static str {
     match p.state {
-        _ if needs(p) && !sel => p.question.as_ref().map_or_else(|| p.msg.clone(), |q| q.text.clone()),
-        State::Error if !p.ended && !sel => p.msg.clone(),
-        State::Behind if !p.ended => match left_running(p) {
-            Some((what, 0)) => format!("Runs: {what}"),
-            Some((what, more)) => format!("Runs: {what} and {more} more"),
-            // what ran has ended, and the turn that takes its result has not begun
-            None => "Finished".into(),
-        },
-        _ => p.desc.clone(),
+        State::Error => "Failed",
+        _ if p.permit && p.question.is_none() => "Allow?",
+        _ => "Asks",
     }
 }
 
@@ -2778,6 +2917,7 @@ fn rest_words(agents: &[&Pane], w: usize, th: &Theme) -> Vec<Span<'static>> {
     let all = [
         (count(&done), "done"),
         (count(&|p| done(p) && p.review == "pending"), "to review"),
+        (count(&|p| mail(p).is_some()), "with messages"),
         (count(&|p| !done(p) && !p.ended), "idle"),
         (count(&|p| p.ended), ENDED),
     ];
@@ -2844,6 +2984,10 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let hints = if nav.field {
         // the field has the keys, so its keys are the bar (D19)
         find_hints(&th.g, !rows.is_empty())
+    } else if nav.msg.writes().is_some() {
+        chrome::pairs(&[("Enter", "send"), ("esc", "to the board")])
+    } else if let Some(a) = nav.ask.as_ref().filter(|a| a.on) {
+        a.hints(th, true)
     } else if rows.is_empty() && nav.filtering() {
         chrome::pairs(&[("/", "edit"), ("?", "keys"), ("esc", "clear filter")])
     } else {
@@ -2854,7 +2998,10 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let whole = area;
     let (area, side) = live::split(area, nav.live);
     let mut drawn = frame(f, area, v, hints, count);
-    live::draw(f, whole, v, nav, on);
+    live::draw(f, whole, v, nav, &mut drawn);
+    if nav.covers(v.panes, whole) {
+        return drawn;
+    }
     let mut body = chrome::with_margin(area, chrome::room(area).body);
     let text = chrome::room(area).body;
     if head <= body.height {
@@ -2868,7 +3015,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         f.render_widget(Line::styled(rule, Style::new().fg(th.faint)), line);
         let over = Rect { height: head - 1, ..text };
         if let Some(i) = on.filter(|_| side.is_some() || !nav.live) {
-            top::draw(f, over, &v.panes[i], v.panes, plan, nav.clock, th);
+            let beside = nav.answers_beside(v.panes, whole, th);
+            top::draw(f, over, &v.panes[i], v.panes, plan, beside, nav.clock, th);
         }
     }
     let head = head.min(body.height);
@@ -2890,6 +3038,11 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             ps: v.panes,
             lead,
             w: w - lead,
+            account_w: (v.panes.iter().filter_map(account))
+                // a new agent is `account ?` until its first hook, and no row moves when its account is known
+                .map(|a| a.width().max(crate::data::accounts::shown(crate::data::accounts::UNSEEN).width()))
+                .max()
+                .unwrap_or(0),
             now: nav.clock,
             th,
         };
@@ -3122,7 +3275,7 @@ fn named(text: &str, ps: &[Pane], g: &Glyphs) -> String {
     for part in parts {
         let (id, rest) = part.split_at(part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len()));
         match ps.iter().find(|p| !id.is_empty() && p.id.strip_prefix('%') == Some(id)) {
-            Some(p) => out.push_str(&row_label(p, ps, g)),
+            Some(p) => out.push_str(&row_label(p, ps, g, false, usize::MAX)),
             None => out.push_str(&format!("%{id}")),
         }
         out.push_str(rest);
@@ -3134,7 +3287,10 @@ fn named(text: &str, ps: &[Pane], g: &Glyphs) -> String {
 /// that is no agent's, and why when there is no list to name it from.
 pub(crate) fn row_name(id: &str) -> Result<Option<String>, String> {
     let ps = crate::data::list_panes()?;
-    Ok(ps.iter().find(|p| p.id == id).map(|p| row_label(p, &ps, &Theme::load().g)))
+    Ok(ps
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| row_label(p, &ps, &Theme::load().g, false, usize::MAX)))
 }
 
 /// A key pressed under a note: `(the note goes, the key still runs)`. A sticky
@@ -3311,15 +3467,21 @@ pub fn read_state(path: &std::path::Path) -> Result<Option<Saved>, String> {
     parse_state(&read_small(path, STATE_MAX)?).map(Some)
 }
 
-/// Created new beside it with `O_NOFOLLOW`, mode 0600, then renamed over it:
-/// a rename replaces a symlink rather than following it.
 pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
+    write_own(path, state_text(s).as_bytes())
+}
+
+/// `text` as a file of this user alone. It is created new beside `path` with `O_NOFOLLOW`, mode 0600, then renamed over
+/// it: a rename replaces a symlink rather than following it.
+pub(crate) fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if let Some(d) = path.parent() {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)?;
     }
-    let tmp = path.with_extension(format!("state.{}", std::process::id()));
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".new.{}", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
     let _ = std::fs::remove_file(&tmp);
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -3327,7 +3489,7 @@ pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(&tmp)?;
-    let r = f.write_all(state_text(s).as_bytes()).and_then(|_| std::fs::rename(&tmp, path));
+    let r = f.write_all(text).and_then(|_| std::fs::rename(&tmp, path));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -3470,15 +3632,9 @@ pub static EXTRAS: &[Extra] = &[
         // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
         // pane that has moved off the account since, as after a switch tmux answered late (#2695),
         // or runs another claude, which the question was not about (#2986). No account, no value.
-        expect: Some(|p| match &p.account {
+        expect: Some(|p| match p.account.as_ref().filter(|a| *a != crate::data::accounts::UNSEEN) {
             Some(a) => Ok(format!("{a}:{}", crate::data::claude_id(p))),
-            None => Err(told(
-                p,
-                &Refused::new(
-                    format!("the board names no account for {}", p.id),
-                    format!("account not changed, the account of {} isn't known. Send it a prompt first", p.id),
-                ),
-            )),
+            None => Err(told(p, &crate::fleet::no_account(p))),
         }),
         offered: switchable,
         not_here: "switch needs a claude with no turn or subagent running",
@@ -4862,9 +5018,9 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         let pvs = if !want.tiles.is_empty() {
             previews(&crate::data::tmux_argv(), &caps)
         } else {
-            let cols = want.pick.as_ref().map_or(0, |s| s.cols);
+            let (cols, asked) = want.pick.as_ref().map_or((0, &[][..]), |s| (s.cols, &s.asked[..]));
             caps.into_iter()
-                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows, cols)))
+                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows, cols, asked)))
                 .collect()
         };
         parts.previews = shot.elapsed();
@@ -4884,6 +5040,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             crate::push::wake_keys();
         }
         crate::data::start_git();
+        crate::data::tasks::start();
         sent
     });
 }
@@ -5122,9 +5279,32 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
 /// as `cockpit_noted_key` finds it, and none where no key has it.
 fn by_number() -> Option<(String, String)> {
     let key = std::env::var("COCKPIT_GO_KEY").ok().filter(|k| !k.is_empty())?;
+    Some((prefix_words()?, key_words(&key)))
+}
+
+/// tmux's prefix in words, none where it has none.
+fn prefix_words() -> Option<String> {
     let prefix = crate::data::tmux(&["display-message", "-p", "#{prefix}"])?;
     let prefix = prefix.trim_end_matches('\n');
-    (!prefix.is_empty() && prefix != "None").then(|| (key_words(prefix), key_words(&key)))
+    (!prefix.is_empty() && prefix != "None").then(|| key_words(prefix))
+}
+
+/// The sentence that says how to close a pane in tmux, with a space before it. Empty where the prefix and x close none.
+pub(crate) fn close_there() -> String {
+    let keys = || {
+        let bound = crate::data::tmux(&["list-keys", "-T", "prefix", "x"])?;
+        let (_, at) = bound.trim_end().split_once("-T prefix")?;
+        let does = at.trim_start().strip_prefix('x')?.trim_start();
+        // confirm-before's -c asks for another key than y
+        let asks = does.starts_with("confirm-before ") && does.ends_with(" kill-pane") && !does.contains(" -c ");
+        let then = match does {
+            "kill-pane" => "",
+            _ if asks => ", then y",
+            _ => return None,
+        };
+        Some(format!(" To close it there, press {} x{then}", prefix_words()?))
+    };
+    keys().unwrap_or_default()
 }
 
 /// tmux's name of a key, as `C-b`, in words: `Ctrl+B`.
@@ -5199,8 +5379,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     nav.live = saved.live;
     nav.popup = popup_rows(std::env::var("COCKPIT_BOARD_ROWS").ok().as_deref());
     let push = Push::start();
-    // no text box to paste into
-    let mut term = match crate::backend::init(false, true) {
+    nav.msg.start();
+    let mut term = match crate::backend::init(true, true) {
         Ok(t) => t,
         Err(e) => {
             // Push::start() already listed the channel and exit() skips Drop
@@ -5348,14 +5528,19 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         dirty = true;
                     }
                 }
-                // #1506: the popup closes when its pane's ask goes or another takes its place
-                if ok
-                    && let Some(Overlay::Ask { pane, popup }) = &overlay
-                    && let Some(why) = popup.gone(panes.iter().find(|p| &p.id == pane).and_then(|p| p.ask.as_ref()))
-                {
-                    note = Some(Note::timed(why.to_string(), NOTE_TTL, Instant::now()));
-                    overlay = None;
-                    dirty = true;
+                // #1506: a question closes when it goes or another takes its place
+                if ok && let Some(a) = &mut nav.ask {
+                    let was = a.clone();
+                    let p = panes.iter().find(|p| p.id == a.pane);
+                    if let Some(says) = a.over(p.and_then(|p| p.ask.as_ref()), p.is_some()) {
+                        nav.ask = None;
+                        if !says.is_empty() {
+                            note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                        }
+                        dirty = true;
+                    } else {
+                        dirty |= was != *a;
+                    }
                 }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
                 seen.extend(s.pvs);
@@ -5429,14 +5614,25 @@ pub fn run(o: &Opts) -> Option<Exit> {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => break,
         }
+        if loaded && list {
+            let shown = nav.watched(&panes).filter(|_| nav.live).map(|p| p.id.clone());
+            dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
+            if let Some(said) = nav.msg.note() {
+                note = Some(Note::failed(said, Instant::now()));
+            }
+        }
+        if loaded {
+            dirty |= nav.follow_ask(&panes, list);
+        }
         // a sign that blinks draws only at a second in which one of them changes
         let now_dim: Vec<bool> = panes.iter().map(|p| calls(p, nav.clock)).collect();
         dirty |= now_dim != dim;
         dim = now_dim;
         // #284: a new selection needs its screen now, not at the next second
         if dirty {
+            crate::data::tasks::on(&under(list, &nav, &panes, sel).unwrap_or_default());
             let here = here!();
-            if repick(&mut pick, list.then(|| nav.shot(&panes, here)).flatten()) {
+            if repick(&mut pick, list.then(|| nav.shot(&panes, here, &th)).flatten()) {
                 forget(&mut seen, pick.as_ref().map(|s| s.id.as_str()));
                 ask(Kind::Look, &pick, &tiles);
             }
@@ -5488,9 +5684,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // size() errno can name its tput fallback rather than the terminal,
             // so count failures instead of printing them
             // one of the two: each names the popup's border
-            match taps.draw(&mut term, |f| match &overlay {
-                Some(o) => o.render(f, f.area(), &th),
-                None => render(f, f.area(), &v),
+            let asks = nav.ask.as_ref().filter(|a| a.on);
+            match taps.draw(&mut term, |f| match (&overlay, asks) {
+                (Some(o), _) => o.render(f, f.area(), &th),
+                (_, Some(a)) if !list || help.is_none() && nav.boxed(&panes, f.area(), &th).is_none() => a.render(f, f.area(), &th),
+                _ => render(f, f.area(), &v),
             }) {
                 Ok(()) => {
                     let here = area(term.size().unwrap_or_default());
@@ -5555,16 +5753,19 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     continue;
                 }
                 dirty = true;
-                // as with a key, a failure note waits behind the question window, which does not show it
-                note = note.filter(|n| overlay.is_some() || n.ttl.is_some());
-                let lit = if let Some(Overlay::Ask { popup, .. }) = &mut overlay {
-                    popup.tap(&th, i, screen(here))
-                } else if list {
+                note = note.filter(|n| n.ttl.is_some());
+                // the first tap on the list only leaves the box
+                let wrote = nav.busy();
+                nav.msg.leave();
+                if let Some(says) = nav.leave_ask() {
+                    note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                }
+                let lit = if list {
                     nav.tap(i, &panes)
                 } else {
                     std::mem::replace(&mut sel, i) == i
                 };
-                if !lit {
+                if !lit || wrote {
                     continue;
                 }
                 if list && nav.field {
@@ -5572,6 +5773,23 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 tapped = true;
                 KeyCode::Enter.into()
+            }
+            Some(Input::Answer(i)) if confirm.is_none() => {
+                let boxed = list && nav.boxed(&panes, here, &th).is_some();
+                let Some(a) = nav.ask.as_mut().filter(|a| a.on && wait.press(ms(), false)) else {
+                    continue;
+                };
+                dirty = true;
+                match a.tap(&th, i, screen(here), boxed) {
+                    Step::Jump => {
+                        a.hand_over();
+                        action_line = Some(format!("jump {}", a.pane));
+                        break;
+                    }
+                    Step::Next => wait.start(ms()),
+                    _ => {}
+                }
+                continue;
             }
             Some(Input::Answer(i)) => {
                 let Some(c) = &mut confirm else { continue };
@@ -5586,7 +5804,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             Some(Input::Mouse(m)) => {
                 let down = m.kind == MouseEventKind::ScrollDown;
-                let covered = confirm.is_some() || help.is_some() || overlay.is_some() || too_small(here) || panes.is_empty();
+                let covered = confirm.is_some()
+                    || help.is_some()
+                    || overlay.is_some()
+                    || nav.ask.as_ref().is_some_and(|a| a.on)
+                    || too_small(here)
+                    || panes.is_empty();
                 if !(down || m.kind == MouseEventKind::ScrollUp) || covered {
                     continue;
                 }
@@ -5597,6 +5820,20 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     nav.wheel(down, &panes);
                 } else {
                     (sel, top) = wheel(down, sel, panes.len(), &grid(here, panes.len()), top);
+                }
+                continue;
+            }
+            Some(Input::Paste(s)) => {
+                if nav.msg.writes().is_some() {
+                    let p = nav.watched(&panes).cloned();
+                    nav.msg.paste(&s, p.as_ref());
+                    // an Enter that came along with it sends nothing
+                    wait.start(ms());
+                    dirty = true;
+                } else if let Some(a) = nav.ask.as_mut().filter(|a| a.on) {
+                    a.paste(&s);
+                    wait.start(ms());
+                    dirty = true;
                 }
                 continue;
             }
@@ -5686,6 +5923,45 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             continue;
         }
+        // a question that a person answers has the keys
+        if nav.ask.as_ref().is_some_and(|a| a.on) {
+            let boxed = if list { nav.boxed(&panes, here, &th) } else { None };
+            let Some(a) = &mut nav.ask else { continue };
+            match a.key(&th, k, screen(here), boxed) {
+                Step::Stay => {}
+                Step::Chose => {
+                    wait.end();
+                    taps.chose();
+                }
+                Step::Next => wait.start(ms()),
+                Step::Close => {
+                    if let Some(says) = nav.leave_ask() {
+                        note = Some(Note::timed(says, NOTE_TTL, Instant::now()));
+                    }
+                    // a second Enter opens no pane
+                    wait.start(ms());
+                }
+                Step::Jump => {
+                    a.hand_over();
+                    action_line = Some(format!("jump {}", a.pane));
+                    break;
+                }
+            }
+            continue;
+        }
+        // the box has the keys: every letter is text
+        if nav.msg.writes().is_some() {
+            let w = nav.box_width(&panes, here);
+            let p = nav.watched(&panes).cloned();
+            match nav.msg.key(k, p.as_ref(), w) {
+                message::Did::Pass if !too_small(here) => help = Some(0),
+                message::Did::Asks => wait.start(ms()),
+                // an Enter after a letter is meant for the box
+                message::Did::Stays if matches!(k.code, KeyCode::Char(_)) => wait.end(),
+                _ => {}
+            }
+            continue;
+        }
         // the esc ladder (7.1); under the floor the card's esc closes
         if k.code == KeyCode::Esc && k.modifiers.is_empty() && !too_small(here) {
             let sticky = note.as_ref().is_some_and(|n| n.ttl.is_none());
@@ -5714,13 +5990,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if let Some(o) = &mut overlay {
             match o.key(&th, k.code, screen(here)) {
                 Step::Stay => {}
-                Step::Close => overlay = None,
-                Step::Jump => {
-                    if let Overlay::Ask { pane, .. } = o {
-                        action_line = Some(format!("jump {pane}"));
-                    }
-                    break;
-                }
+                _ => overlay = None,
             }
             continue;
         }
@@ -5735,8 +6005,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 continue;
             }
         }
-        // the field has the keys: every printable key is text, q and x included (D14)
-        if list && nav.field && !too_small(here) && !panes.is_empty() {
+        // the field has the keys: every printable key is text, q and x included (D14), also once the window gets too small
+        // or the last agent goes in the middle of a word. Only esc is then the card's
+        if list && nav.field && !(too_small(here) && k.code == KeyCode::Esc) {
             match find_key(k) {
                 Some(FindKey::Close) => break,
                 Some(FindKey::Help) => help = Some(0),
@@ -5777,6 +6048,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // on the page of `i` it does nothing, as it could hide the agent of the page
             (Act::Done, _) if nav.page.is_some() => {}
             (Act::Done, _) => nav.toggle_done(&panes),
+            (Act::Next, Some(p)) if list && nav.live && nav.page.is_none() && !needs(p) => nav.msg.enter(),
             (Act::Live, _) => {
                 nav.toggle_live(&panes);
                 // no screen from before it was hidden shows as live
@@ -5894,13 +6166,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 overlay = Some(Overlay::Info(Box::new(crate::info::Screen::open(&id))));
             }
-            (Act::Ask, Some(p)) => match ask_go(p) {
-                AskGo::Popup(a) => {
-                    overlay = Some(Overlay::Ask {
-                        pane: id,
-                        popup: Popup::open(a.clone(), &asker(p)),
-                    })
+            (Act::Ask | Act::Next, Some(p)) if a == Act::Ask || list && nav.live && nav.page.is_none() => match ask_go(p) {
+                AskGo::Popup => {
+                    nav.answer(p);
+                    // an Enter that is held down since before answers nothing
+                    wait.start(ms());
                 }
+                AskGo::Jump if a == Act::Next => {}
                 AskGo::Jump => {
                     action_line = Some(format!("jump {id}"));
                     break;
@@ -5919,7 +6191,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
         }
     }
-    crate::backend::restore(crate::backend::Screen::Stdout, false);
+    nav.msg.leave();
+    nav.leave_ask(); // nobody reads its note any more
+    crate::backend::restore(crate::backend::Screen::Stdout, true);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one
     let id = (!panes.is_empty()).then(|| {

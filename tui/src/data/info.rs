@@ -160,14 +160,40 @@ pub fn cksum(data: &[u8]) -> u32 {
     !crc
 }
 
-/// The name of pane `id` across tmux servers, [`crate::hook::review::key`], on the server this
-/// process talks to (#3357).
-fn pane_key(id: &str) -> Result<String, String> {
-    let socket = super::passed_on(&["socket_path"])?.concat();
+/// The tmux server this process talks to, by tmux's own word: its socket, its pid and when it
+/// started, in seconds. Not read from /proc: an agent's shell in a sandbox has a /proc of its
+/// own, and its review must get the same name there (#3428).
+struct Server {
+    socket: String,
+    pid: String,
+    start: u64,
+}
+
+fn server() -> Result<Server, String> {
+    let said = super::passed_on(&["socket_path", "pid", "start_time"])?;
+    let [socket, pid, start] = &said[..] else {
+        return Err("tmux did not say which server it is".into());
+    };
     if !socket.starts_with('/') {
         return Err("tmux did not say where its socket is".into());
     }
-    Ok(crate::hook::review::key(&socket, id))
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("tmux did not say its server's pid".into());
+    }
+    let start = start.parse().map_err(|_| "tmux did not say when its server started".to_string())?;
+    Ok(Server {
+        socket: socket.clone(),
+        pid: pid.clone(),
+        start,
+    })
+}
+
+/// The name of pane `id` across tmux servers and their restarts (#3357, #3428):
+/// [`crate::hook::review::socket_pane`] on the server this process talks to, then `-`, that
+/// server's pid as [`crate::hook::review::key`] has it, `:` and its start. A pane id starts again at
+/// `%0` with each server, so a later server on the same socket gets another name.
+fn pane_key(s: &Server, id: &str) -> String {
+    format!("{}-{}:{}", crate::hook::review::socket_pane(&s.socket, id), s.pid, s.start)
 }
 
 /// `review/` in [`crate::store::state_root`] (#1588). None with no state folder, where tmux-review keeps none.
@@ -176,59 +202,59 @@ fn review_root() -> Option<PathBuf> {
     Some(crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?.join("review"))
 }
 
-/// The folder in `review/` that holds the review of pane `id`, by its [`pane_key`], and the repo root.
-/// tmux-review asks for it with `cockpit-tui review-name`.
+/// The folder in `review/` that holds the review of pane `id`, by its [`pane_key`] and the repo root.
+/// tmux-review asks for it with `cockpit-tui review-name`. The folder under that name comes first
+/// when it is there, as it holds what the pane wrote last. Else a review that this server began
+/// before #3428 is read where it is ([`before_mark`]). When both are there the old one is not
+/// loaded and stays on disk, and docs/review.md says where.
 fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf, String> {
-    Ok(review.join(format!("{}-{}", pane_key(id)?, cksum(root.as_bytes()))))
+    let (s, sum) = (server()?, cksum(root.as_bytes()));
+    let old = review.join(format!("{}-{sum}", crate::hook::review::socket_pane(&s.socket, id)));
+    let new = review.join(format!("{}-{sum}", pane_key(&s, id)));
+    Ok(match !new.is_dir() && before_mark(&old, s.start) {
+        true => old,
+        false => new,
+    })
 }
 
-/// OLD FORMAT, to go in a later PR with cockpit-panel's (#3357): up to 2c9693a7 the folder's name had no server,
-/// `<N>-<repo>`. The first server that opens the review takes it, by one rename, so of two opens at
-/// once one takes it and the other finds nothing to take. The rename never replaces a folder that
-/// holds something: the old one then stays for the open after that review has ended.
-fn take_old(review: &std::path::Path, id: &str, root: &str, new: &std::path::Path) -> Result<(), String> {
-    let old = review.join(format!("{}-{}", id.trim_start_matches('%'), cksum(root.as_bytes())));
-    if !std::fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
-        return Ok(());
-    }
-    let (from, to) = (crate::store::shown(&old), crate::store::shown(new));
-    match std::fs::rename(&old, new) {
-        Ok(()) => super::log(&format!("review of {id}: {from} is now {to}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST)) => {
-            super::log(&format!(
-                "review of {id}: {to} holds a review, so {from} stays until that one has ended"
-            ));
-        }
-        Err(e) => return Err(format!("cannot rename {from} to {to}: {e}")),
-    }
-    Ok(())
+/// 2027-01-15 UTC. A server that started at or after this is taken to run a cockpit whose reviews
+/// have the server in their name, so a folder under the name of before #3428 is never its own.
+/// Someone who updates only after this date keeps the old drafts on disk, and no pane loads them.
+const OLD_NAME_UNTIL: u64 = 1_799_971_200;
+
+/// #3428: whether `old`, a review folder named with no server in it, is this server's own. The
+/// server started before [`OLD_NAME_UNTIL`] at `start`, and the folder or a file in it was written
+/// since. Any other is an earlier server's, for a pane that is gone, and no pane gets it. One case
+/// is still taken wrongly before that date: a review of the old version that is open when its
+/// server is killed, with a new server within seconds, saves late under the old name.
+///
+/// This is the one name of before #3428 that is read. The owner's rule that saved drafts survive
+/// an update allows it, and the issue records that. The reader goes on 2027-02-01.
+fn before_mark(old: &std::path::Path, start: u64) -> bool {
+    let written = |p: &std::path::Path| {
+        let at = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
+        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+    };
+    let inside = std::fs::read_dir(old).into_iter().flatten().flatten().map(|e| e.path());
+    start < OLD_NAME_UNTIL && inside.chain([old.to_path_buf()]).filter_map(|p| written(&p)).any(|at| at >= start)
 }
 
-/// `cockpit-tui review-name [--open] %N [<root>]` (#3357), for tmux-review: with a root the pane's
-/// review folder ([`session_dir`]), else its [`pane_key`]. `--open` is said when a review
-/// opens, and takes a folder of the old name ([`take_old`]): a popup may still be open in it at any other time.
+/// `cockpit-tui review-name %N [<root>]` (#3357), for tmux-review: with a root the pane's
+/// review folder ([`session_dir`]), else its [`pane_key`].
 /// Exit 0, 1 with the reason on stderr, and 2 for wrong arguments.
 pub fn review_name_main(args: &[String]) -> i32 {
-    let (open, args) = match args {
-        [flag, rest @ ..] if flag == "--open" => (true, rest),
-        _ => (false, args),
-    };
     let name = match args {
-        [id] if !open && crate::board::is_pane_id(id) => pane_key(id),
+        [id] if crate::board::is_pane_id(id) => server().map(|s| pane_key(&s, id)),
         [id, root] if crate::board::is_pane_id(id) && !root.is_empty() => review_root()
             .ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
             .and_then(|review| {
-                let dir = session_dir(&review, id, root)?;
-                if open {
-                    take_old(&review, id, root, &dir)?;
-                }
-                dir.into_os_string()
+                session_dir(&review, id, root)?
+                    .into_os_string()
                     .into_string()
                     .map_err(|_| "the state folder's name is not UTF-8".into())
             }),
         _ => {
-            crate::out::err_line("usage: cockpit-tui review-name [--open] %N [<root>]");
+            crate::out::err_line("usage: cockpit-tui review-name %N [<root>]");
             return 2;
         }
     };

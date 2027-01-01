@@ -6,7 +6,7 @@
 //! account's `projects` too (`transcript::roots`). The folders are read again at each refresh, so
 //! one made while the board runs is listed at its next one. Each account's newest status-line
 //! reading is kept in the state folder's [`DIR`], and [`closed_for`] says how long it keeps the
-//! account closed (#1603). [`next_folder`] makes a new account's folder for the picker's Add
+//! account closed (#1603). [`named_folder`] and [`next_folder`] make a new account's folder for the picker's Add
 //! account, [`auth_status`] asks claude whether its login finished, and [`trust`] gives main's
 //! trust values to it, to each account `accounts start` opens a window on, and to the account
 //! `accounts switch` moves a pane to (#1815, #1816, #1725).
@@ -15,10 +15,19 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod due;
 pub(crate) mod limit;
+pub(crate) mod rename;
+pub(crate) mod runs;
 pub(crate) mod trust;
+pub(crate) mod usage;
 
 /// The account of `~/.claude`, Claude Code's default config folder.
 pub const MAIN: &str = "main";
+
+/// The account `name` as a screen shows it: its folder's name, as `account work` for `~/.claude-work`, and `main`.
+/// [`UNSEEN`] is `account ?`.
+pub(crate) fn shown(name: &str) -> String {
+    if name == MAIN { name.into() } else { format!("account {name}") }
+}
 
 /// What every other account's folder in the home folder is named after: `.claude-<name>`.
 const PREFIX: &str = ".claude-";
@@ -88,15 +97,68 @@ pub(crate) fn home_from(home: Option<&str>) -> Result<String, String> {
 /// The highest number [`next_folder`] tries, so a home full of `.claude-<N>` entries ends it.
 const LAST: u32 = 999;
 
-/// #1815: a new account's folder, `<home>/.claude-<N>` for the smallest `N` from 2 up that no
-/// entry holds, made here with mode 0700, and its `N`. Making a folder fails on any entry already
-/// there, so it never takes one it did not make, and two adds at once never share one.
-pub(crate) fn next_folder(home: &str) -> Result<(u32, PathBuf), String> {
-    use std::os::unix::fs::DirBuilderExt;
-    for n in 2..=LAST {
-        let d = made_folder(home, n);
-        match std::fs::DirBuilder::new().mode(0o700).create(&d) {
-            Ok(()) => return Ok((n, d)),
+/// The empty file in an account's folder that says Add account made it, so that one with no login yet, or a login with
+/// no email, is listed ([`way_in`]).
+const MADE: &str = ".cockpit-made";
+
+/// The most letters of a name typed for an account. A folder there already may have a longer one.
+const TYPED_MAX: usize = 12;
+
+/// Why no account can be made with the typed `name` under `home`: its letters, its length, or a folder that is there
+/// already.
+pub(crate) fn name_refused(home: &str, name: &str) -> Option<String> {
+    let entry = folder_of(home, name);
+    if name == MAIN {
+        Some(format!("{MAIN} is ~/.claude, type another name"))
+    } else if !crate::hook::subs::plain(name) {
+        Some("only letters, digits, - and _".into())
+    } else if name.len() > TYPED_MAX {
+        Some(format!("at most {TYPED_MAX} letters"))
+    } else if entry.symlink_metadata().is_ok() {
+        Some(format!("~/{PREFIX}{name} exists already"))
+    } else {
+        None
+    }
+}
+
+/// The folder for a new account `name`, made here under `home` with mode 0700 and [`MADE`] in it. Making a folder fails on any
+/// entry already there, so it never takes one it did not make.
+pub(crate) fn named_folder(home: &str, name: &str) -> Result<PathBuf, String> {
+    if let Some(why) = name_refused(home, name) {
+        return Err(why);
+    }
+    let d = folder_of(home, name);
+    make(&d).map_err(|e| format!("cannot make {}: {e}", crate::store::shown(&d)))?;
+    Ok(d)
+}
+
+fn make(d: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new().mode(0o700).create(d)?;
+    let made = std::fs::File::options().write(true).create_new(true).mode(0o600).open(d.join(MADE));
+    made.map(drop).inspect_err(|_| {
+        let _ = std::fs::remove_dir(d);
+    })
+}
+
+/// Takes away a folder made here that no login window opened on, unless something else is in it by now.
+pub(crate) fn unmake(d: &Path) {
+    let _ = std::fs::remove_file(d.join(MADE));
+    let _ = std::fs::remove_dir(d);
+}
+
+/// The smallest number from 2 up that no entry under `home` has as its name, which Add account gives with none typed.
+pub(crate) fn next_number(home: &str) -> Option<u32> {
+    (2..=LAST).find(|n| folder_of(home, &n.to_string()).symlink_metadata().is_err())
+}
+
+/// #1815: a new account's folder with the [`next_number`], made as [`named_folder`] makes one, and that number. Two
+/// adds at once never share one.
+pub(crate) fn next_folder(home: &str) -> Result<(String, PathBuf), String> {
+    while let Some(n) = next_number(home) {
+        let d = folder_of(home, &n.to_string());
+        match make(&d) {
+            Ok(()) => return Ok((n.to_string(), d)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("cannot make {}: {e}", crate::store::shown(&d))),
         }
@@ -104,18 +166,17 @@ pub(crate) fn next_folder(home: &str) -> Result<(u32, PathBuf), String> {
     Err(format!("no free ~/{PREFIX}<N> from 2 to {LAST}"))
 }
 
-/// #1815: the folder [`next_folder`] makes for `n` under `home`.
-fn made_folder(home: &str, n: u32) -> PathBuf {
-    PathBuf::from(format!("{home}/{PREFIX}{n}"))
+pub(crate) fn folder_of(home: &str, name: &str) -> PathBuf {
+    PathBuf::from(format!("{home}/{PREFIX}{name}"))
 }
 
-/// #1815: `dir`'s `N` when it is a folder [`next_folder`] makes under `home`: spelled as it spells
-/// one, and a folder, not a link. `None` for any other path.
-pub(crate) fn made_number(home: &str, dir: &str) -> Option<u32> {
-    let n: u32 = dir.strip_prefix(&format!("{home}/{PREFIX}"))?.parse().ok()?;
-    let spelled = (2..=LAST).contains(&n) && made_folder(home, n).as_os_str() == dir;
-    let folder = Path::new(dir).symlink_metadata().is_ok_and(|m| m.is_dir());
-    (spelled && folder).then_some(n)
+/// #1815: the name of the account whose folder under `home` is `dir`, when Add account made it: spelled as it spells one,
+/// a folder, not a link, with [`MADE`] in it. `None` for any other path.
+pub(crate) fn made_name<'a>(home: &str, dir: &'a str) -> Option<&'a str> {
+    let name = dir.strip_prefix(&format!("{home}/{PREFIX}"))?;
+    let d = Path::new(dir);
+    let made = d.symlink_metadata().is_ok_and(|m| m.is_dir()) && d.join(MADE).is_file();
+    (crate::hook::subs::plain(name) && name != MAIN && made).then_some(name)
 }
 
 /// #1815: the folder `d` as it is now, the device and inode of its own entry, never a link's
@@ -157,6 +218,24 @@ const LOGIN_ENV: [&str; 13] = [
     "ANTHROPIC_ORGANIZATION_ID",
 ];
 
+/// #3408: whether the claude `pid` logs in with a key or token of its own, one of [`LOGIN_ENV`], and not with its folder's
+/// login. Its hook asks. Claude Code hands them not every variable it has, `CLAUDE_CODE_OAUTH_TOKEN` never, so the
+/// environment that it was started with is looked at too. No value leaves here. One that a settings file sets and the hooks
+/// don't get stays unseen.
+pub(crate) fn own_login(pid: Option<&str>) -> bool {
+    let set = |v: &str| std::env::var_os(v).is_some_and(|v| !v.is_empty());
+    let started = pid
+        .and_then(|p| super::proc_bytes(p, "environ", super::CMDLINE_MAX))
+        .unwrap_or_default();
+    LOGIN_ENV.iter().any(|v| set(v)) || started.split(|b| *b == 0).any(names_login)
+}
+
+/// Whether `var`, `NAME=value`, sets one of [`LOGIN_ENV`] to something.
+fn names_login(var: &[u8]) -> bool {
+    let at = var.iter().position(|b| *b == b'=').unwrap_or(var.len());
+    var.len() > at + 1 && LOGIN_ENV.iter().any(|v| v.as_bytes() == &var[..at])
+}
+
 /// #2671: whether a variable named `name` changes the session a claude runs, so that `resume
 /// restart` refuses to start its claude without it unless the person said yes to that
 /// (`--yes=dropped`): one of [`LOGIN_ENV`], which decide what the claude logs in with and which
@@ -193,6 +272,12 @@ pub(crate) const PICK_WAIT: std::time::Duration = std::time::Duration::from_secs
 pub(crate) fn auth_status(dir: Option<&Path>, claude: &str, none: &Path) -> std::process::Command {
     let mut c = std::process::Command::new(claude);
     c.args(["auth", "status"]);
+    as_account(&mut c, dir, none);
+    c
+}
+
+/// `c` with the environment in which a claude uses the login of the folder `dir`, as [`auth_status`] says it.
+fn as_account(c: &mut std::process::Command, dir: Option<&Path>, none: &Path) {
     match dir {
         Some(d) => c.env("CLAUDE_CONFIG_DIR", d),
         None => c.env_remove("CLAUDE_CONFIG_DIR"),
@@ -201,7 +286,6 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str, none: &Path) -> std:
         c.env_remove(v);
     }
     c.env("ANTHROPIC_CONFIG_DIR", none);
-    c
 }
 
 /// #2612: [`no_profile_dir`] under the state folder that `state` (`XDG_STATE_HOME`) and `home`
@@ -467,16 +551,14 @@ pub(crate) fn find(home: &Path, pool: &dyn Fn() -> Result<String, String>) -> Re
 
 /// #2714: whether the `.claude-<name>` folder `dir` under `home` is an account, or why not, so a
 /// folder another tool made, such as one that holds only its `settings.json`, is none. One is when
-/// [`next_folder`] made it ([`made_number`]), it holds a `projects` folder, as a session of any
+/// Add account made it ([`MADE`]), it holds a `projects` folder, as a session of any
 /// login leaves, its `.claude.json` holds a login ([`login`]), or `pool`, `@cockpit_pool`'s
 /// value, names it. A `.claude.json` that `claude auth status` leaves holds no login, and one that
 /// cannot be read is said in the reason, as is a pool that cannot be read. The reason ends with the
 /// two ways in, the login as a shell runs it, the folder quoted
-/// ([`sh_quote`](crate::msg::sh_quote)). [`made_number`] is asked with the folder spelled as
-/// [`made_folder`] spells it, so a `HOME` that ends in `/` still knows a folder Add account made.
+/// ([`sh_quote`](crate::msg::sh_quote)).
 fn way_in(home: &Path, name: &str, dir: &Path, pool: &mut dyn FnMut() -> Result<String, String>) -> Result<(), String> {
-    let spelled = home.to_string_lossy();
-    if made_number(&spelled, &format!("{spelled}/{PREFIX}{name}")).is_some() || dir.join("projects").is_dir() {
+    if dir.join(MADE).is_file() || dir.join("projects").is_dir() {
         return Ok(());
     }
     let login = match login(&global_config(home, Some(dir))) {
@@ -533,6 +615,9 @@ fn order(name: &str) -> (bool, usize, &str) {
 /// the folder, and would land in the empty one.
 pub(crate) fn run_under(dir: Option<&str>, claude: &str, profiles: Option<&Path>) -> Result<String, String> {
     use crate::msg::sh_quote;
+    if let Some(why) = dir.and_then(|d| renamed(Path::new(d))) {
+        return Err(why);
+    }
     if claude.contains('=') {
         return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
     }
@@ -552,9 +637,16 @@ pub(crate) fn run_under(dir: Option<&str>, claude: &str, profiles: Option<&Path>
     Ok(format!("env {strip} {cfg}{none} {}", sh_quote(claude)))
 }
 
+/// Why nothing of cockpit's starts on the folder `dir` now, as a rename is at work on it ([`rename::under_way`]).
+pub(crate) fn renamed(dir: &Path) -> Option<String> {
+    let var = |k| std::env::var(k).ok();
+    let root = crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?;
+    rename::under_way(&root, dir)
+}
+
 /// The name of the account in `listed` whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an
-/// empty `cfg` is Claude Code's default dir. `?` when `unseen`: the pane's hooks ran under Claude
-/// Code's env scrub and saw no dir, so the default is not assumed. `None` when no account is listed
+/// empty `cfg` is Claude Code's default dir. `?` when `unseen`: the pane's hooks saw no dir, so the default is
+/// not assumed, or a login that is not the dir's (#3408). `None` when no account is listed
 /// or none has that dir.
 pub(crate) fn name_of(listed: &[(String, PathBuf)], cfg: &str, unseen: bool) -> Option<String> {
     if listed.is_empty() {
@@ -568,13 +660,12 @@ pub(crate) fn name_of(listed: &[(String, PathBuf)], cfg: &str, unseen: bool) -> 
     listed.iter().find(|(_, d)| *d == dir).map(|(n, _)| n.clone())
 }
 
-/// The name [`name_of`] gives a pane whose hooks ran under the env scrub. No listed name is
-/// this, so no reading is kept under it (#1603).
+/// The name of an account nobody can tell. No listed name is this, so no reading is kept under it (#1603).
 pub(crate) const UNSEEN: &str = "?";
 
 /// #1603: the state folder's `tmux-cockpit/accounts/`. It holds one file per listed account,
-/// named by it: the newest status-line reading of a pane on that account, as `@panestate_rl`
-/// holds it, and a newline. The status line writes it.
+/// named by it: its newest reading, in the form `@panestate_rl` has, and a newline. The status line of a
+/// pane on that account writes it, and so does an answer to `/usage` ([`usage`]).
 pub const DIR: &str = "accounts";
 
 /// #1603: how long past a window's reset its account stays closed, 60 s, for a clock that runs
@@ -618,7 +709,7 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
         .into_iter()
         .flatten()
         .filter(|w| w.used == 100)
-        .map(|w| w.left)
+        .filter_map(|w| w.left)
         .max()
 }
 
@@ -812,13 +903,39 @@ pub(crate) fn login_at(name: &str, dir: &Path) -> Result<Option<Login>, String> 
     login(&account_config(Path::new(&home()?), name, dir))
 }
 
+/// The email of account `name`, whose dir is `dir`, for the board, which asks at each refresh: its file is read again only
+/// once it changed. Empty where none can be read.
+pub(crate) fn email(name: &str, dir: &Path) -> String {
+    use std::{collections::HashMap, sync::Mutex, time::SystemTime};
+    type Read = (Option<SystemTime>, u64, String);
+    static READ: Mutex<Option<HashMap<PathBuf, Read>>> = Mutex::new(None);
+    let Ok(home) = home() else { return String::new() };
+    let path = account_config(Path::new(&home), name, dir);
+    let Ok(m) = std::fs::metadata(&path) else { return String::new() };
+    let (at, len) = (m.modified().ok(), m.len());
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    let read = read.get_or_insert_default();
+    if let Some((a, l, email)) = read.get(&path)
+        && (*a, *l) == (at, len)
+    {
+        return email.clone();
+    }
+    let email = login(&path)
+        .ok()
+        .flatten()
+        .map(|l| crate::pick::clean(&l.email))
+        .unwrap_or_default();
+    read.insert(path, (at, len, email.clone()));
+    email
+}
+
 /// What an account's kept reading says at `now`, each window held against `lines`: the line
 /// `cockpit-tui accounts` prints for the account, and its row in the accounts picker.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Said {
     /// The file cannot be read, and why.
     Unreadable(String),
-    /// No file: no pane on the account has passed its allowance to the status line yet.
+    /// No file: no status line and no `/usage` has given its limits yet.
     Nothing,
     /// The file's text, which is no reading.
     NotReading(String),

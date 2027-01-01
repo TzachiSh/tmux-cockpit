@@ -292,11 +292,13 @@ mod tests {
                 sets: true,
                 faulted: false,
                 claude_pid: None,
+                socket: None,
             };
             let r = PaneState.on(&ev, &cx).unwrap().state.unwrap();
             let own = Own {
                 config: Config::Dir("/h/.claude-2".into()),
                 scrub: false,
+                login: false,
             };
             let call = own_call("%1", r, 1, &own, None).join(" ");
             assert!(call.contains("-t %1 @cockpit_cfg /h/.claude-2 ;"), "{source}: {call}");

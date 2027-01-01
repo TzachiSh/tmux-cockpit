@@ -5,7 +5,7 @@ use super::words::{Call, End, line, safe};
 use crate::ask::model::{self, Ask};
 use crate::hook::subs::plain;
 use crate::panel::view::unmark;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -387,9 +387,9 @@ pub fn task_notes(roots: &[PathBuf], opt: &str, last: Option<&Notes>) -> Option<
 }
 
 /// The ids of the tasks whose end the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`, holds
-/// from the unix second `since` on: a notification with any status ([`task_notes_in`]). Read back from the file's end,
+/// from the unix second `since` on, each with the second of its end: a notification with any status ([`task_notes_in`]). Read back from the file's end,
 /// a larger part at a time, up to the first row before `since`.
-pub fn ended_tasks(roots: &[PathBuf], opt: &str, since: u64) -> Vec<String> {
+pub fn ended_tasks(roots: &[PathBuf], opt: &str, since: u64) -> Vec<(String, u64)> {
     let ids = || {
         let mut f = std::fs::File::open(roots.iter().find_map(|r| under(r, opt))?).ok()?;
         let len = f.metadata().ok()?.len();
@@ -397,9 +397,9 @@ pub fn ended_tasks(roots: &[PathBuf], opt: &str, since: u64) -> Vec<String> {
         loop {
             let rows = super::tail(&mut f, len, cap);
             if cap >= len || rows.iter().find_map(|l| row_second(l)).is_some_and(|t| t < since) {
-                let of_turn = |l: &&String| l.contains("queue-operation") && row_second(l).is_some_and(|t| t >= since);
-                let notes: Vec<&str> = rows.iter().filter(of_turn).map(String::as_str).collect();
-                return Some(task_notes_in(&notes.join("\n")).into_iter().map(|(id, _)| id).collect());
+                let notes = rows.iter().filter(|l| l.contains("queue-operation"));
+                let ends = notes.filter_map(|l| task_end(&serde_json::from_str(l).ok()?));
+                return Some(ends.filter(|(_, at)| *at >= since).collect());
             }
             cap *= 8;
         }
@@ -407,8 +407,75 @@ pub fn ended_tasks(roots: &[PathBuf], opt: &str, since: u64) -> Vec<String> {
     ids().unwrap_or_default()
 }
 
+/// How claude took a message ([`took`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// as the next turn
+    Turn,
+    /// it works, and the message waits
+    Queued,
+}
+
+/// `t` cut at its paste blocks: each piece with whether it is a paste's inside. A block runs from an opening tag that
+/// begins its line, blanks aside, to the closing tag with the same words in it: Claude Code 2.1.358 repeats the id there.
+/// An unclosed one runs to the end.
+fn pieces(t: &str) -> Vec<(bool, &str)> {
+    let (mut out, mut from, mut at) = (Vec::new(), 0, 0);
+    while let Some(i) = paste_at(t, at) {
+        let words = i + PASTE.len();
+        at = words;
+        let Some(end) = t[words..].find('>').map(|j| words + j) else {
+            break;
+        };
+        let tag = &t[words..end];
+        if !(tag.is_empty() || tag.starts_with(' ')) || tag.contains('\n') {
+            continue;
+        }
+        let close = format!("</{}{tag}>", &PASTE[1..]);
+        let (stop, next) = t[end..]
+            .find(&close)
+            .map_or((t.len(), t.len()), |j| (end + j, end + j + close.len()));
+        out.push((false, &t[from..i]));
+        out.push((true, &t[end + 1..stop]));
+        (from, at) = (next, next);
+    }
+    out.push((false, &t[from..]));
+    out
+}
+
+/// Whether the transcript `path` has `text` as a message of the unix second `since` or later. Measured on 2.1.358: a
+/// message to a claude that rests is a row of type `user` with the text as its content, and one to a claude that works is
+/// a `queue-operation` `enqueue` with it. They are compared without the blanks: claude makes
+/// spaces of a tab, and sets a paste that its box folds between tags on lines of their own ([`pieces`]).
+pub fn took(path: &Path, since: u64, text: &str) -> Option<Took> {
+    let is = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .eq(text.chars().filter(|c| !c.is_whitespace()))
+    };
+    let same = |s: &str| is(s) || is(&pieces(s).iter().map(|p| p.1).collect::<String>());
+    let of = |l: &str| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let said = |c: &Value| match c {
+            Value::String(s) => same(s),
+            Value::Array(all) => all.iter().any(|part| part["text"].as_str().is_some_and(same)),
+            _ => false,
+        };
+        match v["type"].as_str()? {
+            "user" if said(&v["message"]["content"]) => Some(Took::Turn),
+            "queue-operation" if v["operation"] == "enqueue" && said(&v["content"]) => Some(Took::Queued),
+            _ => None,
+        }
+    };
+    last_lines(path)?
+        .lines()
+        .rev()
+        .take_while(|l| row_second(l).is_none_or(|t| t >= since))
+        .find_map(of)
+}
+
 /// The unix second of a transcript row's `timestamp`.
-fn row_second(row: &str) -> Option<u64> {
+pub(super) fn row_second(row: &str) -> Option<u64> {
     let v: Value = serde_json::from_str(row).ok()?;
     u64::try_from(epoch(v["timestamp"].as_str()?)?).ok()
 }
@@ -470,17 +537,25 @@ pub fn stepped(roots: &[PathBuf], opt: &str, steps: &mut Steps) -> Option<u64> {
 fn task_notes_in(tail: &str) -> Vec<(String, String)> {
     tail.lines()
         .filter(|l| l.contains("queue-operation"))
-        .filter_map(|l| {
-            let v: Value = serde_json::from_str(l).ok()?;
-            if v["type"] != "queue-operation" || v["operation"] != "enqueue" {
-                return None;
-            }
-            let c = v["content"].as_str()?.strip_prefix("<task-notification>")?;
-            let head = header(c);
-            let tag = |t: &str| head.iter().find(|&&(n, _)| n == t).map(|&(_, text)| text.to_string());
-            Some((tag("task-id")?, tag("status")?))
-        })
+        .filter_map(|l| task_note(&serde_json::from_str(l).ok()?))
         .collect()
+}
+
+/// The task id and status of the row `v`, when it is a task notification that was queued ([`task_notes_in`]).
+fn task_note(v: &Value) -> Option<(String, String)> {
+    if v["type"] != "queue-operation" || v["operation"] != "enqueue" {
+        return None;
+    }
+    let c = v["content"].as_str()?.strip_prefix("<task-notification>")?;
+    let head = header(c);
+    let tag = |t: &str| head.iter().find(|&&(n, _)| n == t).map(|&(_, text)| text.to_string());
+    Some((tag("task-id")?, tag("status")?))
+}
+
+/// The id of the task whose end the row `v` tells of ([`task_note`]), and the second it was written.
+pub(super) fn task_end(v: &Value) -> Option<(String, u64)> {
+    let (id, _) = task_note(v)?;
+    Some((id, u64::try_from(epoch(v["timestamp"].as_str()?)?).ok()?))
 }
 
 /// The header of a task notification, `c` after its `<task-notification>` (#1565): the
@@ -620,7 +695,7 @@ fn now() -> i64 {
 }
 
 /// The leading numeric x.y.z of a version; "2.1" is 2.1.0.
-fn version(s: &str) -> Option<[f64; 3]> {
+pub(crate) fn version(s: &str) -> Option<[f64; 3]> {
     let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
     let n = digits(s);
     let mut v = [s[..n].parse().ok()?, 0.0, 0.0];
@@ -682,7 +757,8 @@ pub(crate) fn typed_text(v: &Value) -> Option<String> {
     }
     let typed = unpasted(text);
     if typed.trim().is_empty() {
-        return pasted(text).then(|| "[pasted text]".to_string());
+        // only a paste can leave nothing of a text that is not blank
+        return (!text.trim().is_empty()).then(|| "[pasted text]".to_string());
     }
     Some(typed)
 }
@@ -707,13 +783,7 @@ fn paste_led(t: &str) -> bool {
     t.trim_start().starts_with(PASTE)
 }
 
-/// Whether `t` holds a paste block anywhere, for the `[pasted text]` fallback.
-fn pasted(t: &str) -> bool {
-    paste_at(t, 0).is_some()
-}
-
 const PASTE: &str = "<pasted_content";
-const PASTE_END: &str = "</pasted_content>";
 
 /// The next paste block's start at or after `from`: an opening tag that begins its
 /// line, blanks aside, as Claude Code writes one. A tag typed inside a sentence is
@@ -730,15 +800,9 @@ fn paste_at(t: &str, from: usize) -> Option<usize> {
     None
 }
 
-/// `t` without its paste blocks, each from its opening tag to its closing one; an
-/// unclosed one runs to the end.
+/// `t` without its paste blocks ([`pieces`]).
 fn unpasted(t: &str) -> String {
-    let (mut out, mut from) = (String::new(), 0);
-    while let Some(i) = paste_at(t, from) {
-        out += &t[from..i];
-        from = t[i..].find(PASTE_END).map_or(t.len(), |j| i + j + PASTE_END.len());
-    }
-    out + &t[from..]
+    pieces(t).iter().filter(|p| !p.0).map(|p| p.1).collect()
 }
 
 /// [`typed_text`]'s first line, as the board shows it.
@@ -843,6 +907,45 @@ fn newest_use(t: &[Value]) -> Option<(&Value, &Value, bool)> {
     Some((i, r, open))
 }
 
+/// What the transcript says of the AskUserQuestion a hook was called for ([`ask_state`]).
+#[derive(Debug, PartialEq)]
+pub enum AskState {
+    /// No such call in it yet.
+    NotYet,
+    /// No tool_result closed it.
+    Open { use_id: String },
+    /// Its tool_result came, `at` its row's time.
+    Closed { at: Option<SystemTime> },
+}
+
+/// The newest AskUserQuestion call whose input is `input`, the whole match a PermissionRequest
+/// allows, as its payload has no `tool_use_id` (#1507).
+pub fn ask_state(path: &Path, input: &Value) -> AskState {
+    let t = turns(path).unwrap_or_default();
+    let blocks = |of: &'static str| t.iter().filter(move |r| kind(r) == of).flat_map(|r| items(r).map(move |i| (i, r)));
+    let Some(id) = blocks("assistant")
+        .filter(|(i, _)| kind(i) == "tool_use" && i["name"] == "AskUserQuestion" && i["input"] == *input)
+        .filter_map(|(i, _)| i["id"].as_str())
+        .last()
+    else {
+        return AskState::NotYet;
+    };
+    match blocks("user").find(|(i, _)| kind(i) == "tool_result" && i["tool_use_id"] == id) {
+        Some((_, r)) => AskState::Closed {
+            at: r["timestamp"].as_str().and_then(super::rfc3339),
+        },
+        None => AskState::Open { use_id: id.to_string() },
+    }
+}
+
+/// The answers that Claude Code took for the AskUserQuestion `use_id`, each question's text to its answer, wherever they
+/// were given. `None` while it has none, and for one that was dismissed.
+pub fn answers(path: &Path, use_id: &str) -> Option<Map<String, Value>> {
+    let t = turns(path)?;
+    let of = |r: &&Value| kind(r) == "user" && items(r).any(|i| kind(i) == "tool_result" && i["tool_use_id"] == use_id);
+    t.iter().rfind(of)?["toolUseResult"]["answers"].as_object().cloned()
+}
+
 /// The open AskUserQuestion, read whole (#1504): the newest tool_use, while no
 /// tool_result has closed it and no prompt was typed after it, the fold's rule.
 /// `None` too when its id is not a string or its input does not parse.
@@ -898,6 +1001,8 @@ mod tests {
     use super::*;
 
     /// Esc has no list of what runs, so the transcript says which tasks of the turn are over.
+    /// Every kind of task is over by the one rule ([`Behind::over`](crate::behind::Behind::over)): for the hook after Esc, and for
+    /// a board that opens when the notice is far back in the file.
     #[test]
     fn the_tasks_that_ended_since_a_turn_began_are_read_back() {
         let dir = std::env::temp_dir().join(format!("cockpit-ended-{}", std::process::id()));
@@ -918,7 +1023,64 @@ mod tests {
         .unwrap();
         // from 08:05:00 on
         let ids = |since| ended_tasks(std::slice::from_ref(&dir), t.to_str().unwrap(), since);
-        assert_eq!(ids(1_798_704_300), ["b", "c"].map(String::from).to_vec());
+        let since = 1_798_704_300;
+        assert_eq!(ids(since), [("b".to_string(), since + 300), ("c".to_string(), since + 360)]);
+
+        // `again` and `mate` ended before, and got more work since. A quick command's end can stand before the result of its call:
+        // `fast` does so far back in the file, and `near` in the part that the board reads
+        let quick = |id: &str, m: u32| {
+            let call = format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"t{id}\",\"name\":\"Bash\",\"input\":{{\"command\":\"x\"}}}}]}}}}\n"
+            );
+            let result = format!(
+                "{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"t{id}\"}}]}},\"toolUseResult\":{{\"backgroundTaskId\":\"{id}\"}}}}\n"
+            );
+            call + &note(id, "failed", m) + &result
+        };
+        let said = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"On it\"}]}}\n";
+        let ends = ["sh", "mon", "flow", "sub"].map(|id| note(id, "completed", 10)).concat();
+        let rows = note("again", "completed", 1)
+            + &filler
+            + &ends
+            + &quick("fast", 10)
+            + &filler
+            + &quick("near", 10)
+            + &note("mate", "completed", 1)
+            + said;
+        std::fs::write(&t, &rows).unwrap();
+        let path = t.to_str().unwrap();
+        let all = [
+            "shell 0 sh",
+            "monitor 1 mon",
+            "workflow 2 flow",
+            "agent 3 sub",
+            "agent 4 again",
+            "teammate 4 mate",
+            "shell 301 fast",
+            "shell 301 near",
+        ];
+        let all = all.map(|e| e.split_once(' ').unwrap()).map(|(kind, e)| {
+            let (after, id) = e.split_once(' ').unwrap();
+            format!("{kind} {} {id} Works", since + after.parse::<u64>().unwrap())
+        });
+        let left = || {
+            super::super::read_facts(path);
+            let mut all = crate::behind::parse(&all.join("|"));
+            super::super::fold::commands(path, "%1", &mut all, since + 600);
+            super::super::tasks::start();
+            all.into_iter().map(|b| b.id).collect::<Vec<_>>()
+        };
+        let until = |want: &[&str]| {
+            (0..500).any(|_| {
+                left() == want || {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    false
+                }
+            })
+        };
+        assert!(until(&["again", "mate"]), "{:?}", left());
+        std::fs::write(&t, rows + &note("again", "completed", 12) + &note("mate", "completed", 12)).unwrap();
+        assert!(until(&[]), "{:?}", left());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

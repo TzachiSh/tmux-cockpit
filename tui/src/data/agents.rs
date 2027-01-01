@@ -177,7 +177,7 @@ fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
 /// under `root` is not there (NotFound, or ESRCH from a process that exits during the read), or
 /// it reads another start time, as for a pid the kernel handed on. Any other read error, as from
 /// a proc mounted with hidepid=1 (another user's stat refused) or out of file descriptors, a stat
-/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Only
+/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Of a claude only
 /// [`claude_ended`] asks it. One read is wrong for a claude that still runs: with hidepid=2 another
 /// user's pid is not there, so it reads as gone.
 fn mark_gone(root: &Path, mark: &str) -> bool {
@@ -188,6 +188,11 @@ fn mark_gone(root: &Path, mark: &str) -> bool {
         Ok(read) => read.is_some_and(|s| s != start),
         Err(e) => proc_ended(&e),
     }
+}
+
+/// [`mark_gone`] of a process that is no claude.
+pub(crate) fn ended(mark: &str) -> bool {
+    mark_gone(&proc_root(), mark)
 }
 
 /// #3009: whether the claude that `mark`, a pane's `@cockpit_claude_pid`, names has ended: the one
@@ -208,15 +213,19 @@ pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
     super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
 }
 
-/// #2711: [`claude_ended`] of a pane's process ([`super::PANE_PID`]), the tmux server's, its mark and its
+/// What [`claude_pane`](crate::panestate::claude_pane) gives for a pane's process while cockpit restarts its claude.
+pub const RESTARTING: &str = "restarting";
+
+/// #2711: [`claude_ended`] of a pane's process ([`claude_pane`](crate::panestate::claude_pane)), the tmux server's, its mark and its
 /// saved command, for a caller that then ends the claude's state: true only where [`under`] holds.
-/// A dead pane that tmux keeps open has no process to ask of, so its claude has ended by the mark alone.
+/// A dead pane that tmux keeps open has no process to ask of, so its claude has ended by the mark alone. One that
+/// cockpit restarts ([`RESTARTING`]) is not asked yet.
 pub fn left_behind([pane, server, mark, stored]: [&str; 4]) -> bool {
     let root = proc_root();
     if pane == super::DEAD {
         return sandboxed(mark) || mark_gone(&root, mark);
     }
-    under(&root, pane, server) && claude_ended(mark, stored, pane)
+    pane != RESTARTING && under(&root, pane, server) && claude_ended(mark, stored, pane)
 }
 
 /// Whether the /proc at `root` shows process `pane` as a child of `server`, so that it is the one

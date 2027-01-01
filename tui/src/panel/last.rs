@@ -262,12 +262,16 @@ fn wrapped(line: &str, w: usize) -> Vec<String> {
     rows.map(|(i, row)| " ".repeat(if i == 0 { first } else { rest }) + &row).collect()
 }
 
+/// Whether a row is a line that Claude Code draws across its screen.
+fn across(l: &str) -> bool {
+    l.chars().count() > 9 && l.starts_with('─') && l.ends_with('─')
+}
+
 /// Where Claude Code's box is: the rows of the line drawn across over its prompt and of the one under it. The hints
 /// come after that.
 fn box_at(lines: &[&str]) -> Option<(usize, usize)> {
-    let across = |l: &&str| l.chars().count() > 9 && l.starts_with('─') && l.ends_with('─');
-    let low = lines.iter().rposition(across)?;
-    let top = lines[..low].iter().rposition(across)?;
+    let low = lines.iter().rposition(|l| across(l))?;
+    let top = lines[..low].iter().rposition(|l| across(l))?;
     let prompt = lines[top + 1..low].first()?;
     prompt.starts_with(['❯', '>', '!']).then_some((top, low))
 }
@@ -277,9 +281,9 @@ fn without_box<'a, 'b>(lines: &'b [&'a str]) -> &'b [&'a str] {
     box_at(lines).map_or(lines, |(top, _)| &lines[..top])
 }
 
-/// Whether Claude Code's box holds words that nobody sent, on a `screen` with its color codes. Claude's own suggestion
-/// there is dim, but for its first letter where Claude draws the cursor on it, as one reversed cell.
-pub fn typed(screen: &str) -> bool {
+/// Where Claude Code's box is on a `screen` with its color codes ([`box_at`]), and whether it holds words that nobody sent.
+/// Claude's own suggestion there is dim, but for its first letter where Claude draws the cursor on it, as one reversed cell.
+fn boxed(screen: &str) -> Option<(usize, bool)> {
     let screen = screen.as_bytes().into_text().unwrap_or_default();
     let text = |dim: bool| -> Vec<String> {
         let has = |s: &Span, m: Modifier| s.style.add_modifier.contains(m);
@@ -294,11 +298,43 @@ pub fn typed(screen: &str) -> bool {
         screen.lines.iter().map(|l| spans(l).trim_end().to_string()).collect()
     };
     let (all, own) = (text(true), text(false));
-    let Some((top, low)) = box_at(&all.iter().map(String::as_str).collect::<Vec<_>>()) else {
-        return false;
-    };
+    let (top, low) = box_at(&all.iter().map(String::as_str).collect::<Vec<_>>())?;
     let first = own[top + 1].trim_start_matches(['❯', '>']);
-    std::iter::once(first)
-        .chain(own[top + 2..low].iter().map(String::as_str))
-        .any(|l| !l.trim().is_empty())
+    let words = std::iter::once(first).chain(own[top + 2..low].iter().map(String::as_str));
+    Some((top, words.into_iter().any(|l| !l.trim().is_empty())))
+}
+
+/// Whether Claude Code's box holds words that nobody sent.
+pub fn typed(screen: &str) -> bool {
+    boxed(screen).is_some_and(|(_, typed)| typed)
+}
+
+/// A `screen` with its color codes without Claude Code's box and the hints under it, where that box holds no words that
+/// somebody typed.
+pub fn without_empty_box(screen: &str) -> &str {
+    match boxed(screen) {
+        Some((top, false)) => first_rows(screen, top),
+        _ => screen,
+    }
+}
+
+/// A `screen` with its color codes without the dialog that Claude Code draws at its end for one of `questions`: a line
+/// across, a title, and then the question. The whole of it while no such dialog is there.
+pub fn without_question<'a>(screen: &'a str, questions: &[String]) -> &'a str {
+    let text = screen.as_bytes().into_text().unwrap_or_default();
+    let rows: Vec<String> = text.lines.iter().map(|l| l.to_string().trim().to_string()).collect();
+    // a long question goes on in the next rows, so its first row is its beginning
+    let asks = |l: &String| !l.is_empty() && questions.iter().any(|q| q.trim_start().starts_with(l.as_str()));
+    let top = rows
+        .iter()
+        .rposition(|l| across(l))
+        .filter(|top| rows[top + 1..].iter().take(4).any(asks));
+    top.map_or(screen, |top| first_rows(screen, top))
+}
+
+fn first_rows(screen: &str, n: usize) -> &str {
+    match n {
+        0 => "",
+        _ => screen.match_indices('\n').nth(n - 1).map_or(screen, |(at, _)| &screen[..at]),
+    }
 }

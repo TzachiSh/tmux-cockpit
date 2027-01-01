@@ -117,9 +117,6 @@ pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_
 /// (`hook::session::calls`), and the end of the one before does not match it.
 pub(crate) const KEPT: &str = "kept";
 
-/// 1 for a pane whose name or description was set by the claude its hooks named, as a tmux format, else 0.
-pub(crate) const ITS: &str = "#{||:#{?#{@cockpit_role_by},#{==:#{@cockpit_role_by},#{@cockpit_claude_pid}},0},#{?#{@cockpit_desc_by},#{==:#{@cockpit_desc_by},#{@cockpit_claude_pid}},0}}";
-
 /// The longest name a user can type, and the longest an agent can give.
 pub(crate) const MAX: usize = 32;
 pub(crate) const OWN_MAX: usize = 16;
@@ -800,21 +797,18 @@ pub enum Named {
 }
 
 impl Named {
-    /// The start note's words, `cmd` the launcher as one shell word. A path that needs no quotes goes
-    /// in without them, as a permission rule names it (docs/pickers-and-menus.md). The user's name is
-    /// data: it goes in with no backtick and no quote. `desc` is the pane's description, by
+    /// The start note's words on the pane's name. They ask for no command, as a start does not say whether
+    /// Claude Code would stop and ask the user for it (#3404).
+    /// The user's name is data: it goes in with no backtick and no quote. `desc` is the pane's description, by
     /// [`described`], and `beside` what [`beside_words`] says. None while the claude gave no name: the
     /// pane has cockpit's, from the session's title, and no claude is asked for one (#3230).
-    pub(crate) fn words(&self, cmd: &str, desc: Option<&str>, beside: &str) -> Option<String> {
+    pub(crate) fn words(&self, desc: Option<&str>, beside: &str) -> Option<String> {
         let mut words = match self {
             Named::No | Named::Cockpits => return None,
-            Named::Agent(n) => format!("This pane is named {n}.{beside} When your task changes, {}.", self.how(cmd)),
+            Named::Agent(n) => format!("This pane is named {n}.{beside}"),
             Named::User(n) => {
                 let shown = crate::pick::clean(n).replace(['`', '"'], "");
-                format!(
-                    "The user named this pane \"{shown}\". Leave the name as it is.{beside} When your task changes, {}.",
-                    self.how(cmd)
-                )
+                format!("The user named this pane \"{shown}\". Leave the name as it is.{beside}")
             }
         };
         if let Some(d) = desc {
@@ -823,8 +817,9 @@ impl Named {
         Some(words)
     }
 
-    /// How the claude sets the name and the description. With no name of its own, or one a hand set that
-    /// a shell could read, `<Name>` stands for it.
+    /// How the claude sets the name and the description, `cmd` the launcher as one shell word. A path that needs no
+    /// quotes goes in without them, as a permission rule names it (docs/pickers-and-menus.md). With no name of
+    /// its own, or one a hand set that a shell could read, `<Name>` stands for it.
     fn how(&self, cmd: &str) -> String {
         let n = match self {
             Named::Agent(n) | Named::User(n) if refused(n).is_none() => n.as_str(),
@@ -856,24 +851,13 @@ impl Named {
     }
 }
 
-/// What the start note says of the panes beside `pane`, named `name` by its claude or, with `users`, by the
-/// user (#3110): that another one of its project has the name, or that its number sets it apart from none
-/// there: a pane of another project holds the plain name, and none of its own has that word.
-pub(crate) fn beside_words(pane: &str, name: &str, users: bool) -> Result<String, String> {
+/// What the start note says of the panes beside `pane`, named `name` (#3110): that another one of its project
+/// has the name.
+pub(crate) fn beside_words(pane: &str, name: &str) -> Result<String, String> {
     let names = data::pane_names()?;
-    let near: Vec<String> = beside(&names, pane).map(|p| p.name.clone()).collect();
-    if near.iter().any(|n| same(n) == same(name)) {
-        return Ok(match users {
-            true => " Another pane of this project has that name too, so a message to it is refused.".into(),
-            false => " Another pane of this project has that name too, so a message to it is refused: take a new one.".into(),
-        });
-    }
-    let word = |n: &str| same(n.trim_end_matches(|c: char| c.is_ascii_digit()));
-    let plain = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    let elsewhere = names.iter().any(|p| p.id != pane && same(&p.name) == same(plain));
-    let numbered = !users && plain != name && !plain.is_empty() && elsewhere && !near.iter().any(|n| word(n) == same(plain));
-    Ok(if numbered {
-        format!(" No other pane of this project is a {plain}, so take the name without the number.")
+    let taken = beside(&names, pane).any(|p| same(&p.name) == same(name));
+    Ok(if taken {
+        " Another pane of this project has that name too, so a message to it is refused.".into()
     } else {
         String::new()
     })

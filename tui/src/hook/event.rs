@@ -130,10 +130,12 @@ impl Body<'_> {
 }
 
 impl HookEvent<'_> {
-    /// The tool a grant's matcher reads: PostToolUse's `tool_name`, none for any other event.
+    /// The tool a grant's matcher reads: PostToolUse's and PermissionRequest's `tool_name`, none for
+    /// any other event.
     pub fn tool(&self) -> Option<&str> {
         match &self.body {
             Body::PostToolUse(e) => e.tool_name,
+            Body::PermissionRequest(e) => e.tool_name,
             _ => None,
         }
     }
@@ -232,8 +234,9 @@ pub struct TaskStopResponse<'a> {
 }
 
 /// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls
-/// it, which the ask's key names (#1403), and its input. The caller is read from the walk
-/// ([`caller`]), not by serde.
+/// it, which the ask's key names (#1403), its input, and the transcript, which the ask plugin finds
+/// its ask in (#1507). `input` is the whole `tool_input` as sent, none when the payload was cut in
+/// it. That and the caller are read from the walk ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PermissionRequest<'a> {
@@ -243,6 +246,10 @@ pub struct PermissionRequest<'a> {
     pub caller: Caller,
     #[serde(borrow, deserialize_with = "object")]
     pub tool_input: Option<AskInput<'a>>,
+    #[serde(skip)]
+    pub input: Option<&'a RawValue>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub transcript_path: Option<&'a str>,
 }
 
 /// A PermissionRequest's `tool_input`: a Bash call's command, as its raw JSON value, which the
@@ -332,6 +339,8 @@ pub struct UserPromptSubmit<'a> {
     pub transcript_path: Option<&'a str>,
     #[serde(borrow)]
     pub prompt: Option<&'a RawValue>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub permission_mode: Option<&'a str>,
     #[serde(skip)]
     pub title: Title,
 }
@@ -340,6 +349,13 @@ impl UserPromptSubmit<'_> {
     /// Whether Claude Code sent it, as a task ended or spoke, and no person.
     pub fn woken(&self) -> bool {
         self.prompt.is_some_and(|p| p.get().starts_with("\"<task-notification>"))
+    }
+
+    /// Whether Claude Code runs a shell command of this prompt's turn without stopping to ask the user (#3404), by
+    /// <https://code.claude.com/docs/en/permission-modes>. default and acceptEdits ask, dontAsk refuses, and what plan
+    /// does hangs on settings the payload does not show. A mode not known here, or none, counts as one that asks.
+    pub fn runs_unasked(&self) -> bool {
+        matches!(self.permission_mode, Some("auto" | "bypassPermissions"))
     }
 }
 
@@ -580,5 +596,6 @@ fn ask<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
         e.tool_input = Some(typed(&Members::of(t)).map_err(fault)?);
     }
     e.caller = caller(m);
+    e.input = m.get("tool_input");
     Ok(Body::PermissionRequest(e))
 }

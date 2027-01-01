@@ -63,16 +63,17 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    │ lower one.                                                                            │  │
 │    │ 60 a minute · 100 a minute                                                            │  │
 │    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
-│    Folder   ~/src/api                                                                         │
+│    Session  2  limits                                                                         │
+│    Folder   ~/api                                                                             │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
-│▎ ! Server                    Adds a rate limit to the API                                 4m  │
+│▎ ! Server                    Adds a rate limit to the API                           Asks  4m  │
 │                                                                                               │
 │  ● Tests ←                   Runs the API suite on the new limiter            Run         1m  │
 │  ● Docs                      Writes the page about limits                     Edit       22s  │
 │  ● Builder · shop            Card form: labels for screen readers             Search      9s  │
 │  ● Builder · infra           Moves the DNS records                 quiet 14m  Run        41m  │
 │                                                                                               │
-│  ◑ Site                      Runs: dev server                                             1h  │
+│  ◑ Site                      Builds the new start page                                    1h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -102,26 +103,51 @@ writes why to its log
 It is cut to fit beside `not updated for 12s`. A failed read keeps the message of the last good one, and
 only `not updated` then says that it may be old.
 
+**Accounts.** With two accounts or more, each row names the account that pays for the agent after its name, and the part over the list
+names it before the branch: `main`, or `account 2` for the folder `~/.claude-2`. In a list of less than 72 columns, as on a phone, only
+the part over the list names it. Where nobody can tell, it says `account ?`, never another name, and `i` says why. It also shows the
+account's email. [accounts.md](accounts.md) says what cockpit goes by.
+
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web`,
-`Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Asks` for a question, `Allow?` for a permission and `Failed` after
+`Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question and for a permission whose tool the hooks could not name, and `Failed` after
 an error. At the right stands for how long: `now, 4s` for an action that still runs.
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
 question with its choices. The question comes first: choices that don't fit under it are counted in the frame's
-bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
-words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
+bottom border, as `2 choices, i`, and `i` shows them all. While subagents work, the frame says how many and on what. A
+password, key or token shows as `[hidden]`.
 
 An action that has no words of its own, such as `Thinks`, shows in grey the last thing the agent said in this turn. With
 nothing said yet it is `It has said nothing yet.`, and for an agent other than Claude Code `Cockpit can't see what it
 does.` What the agent said in an earlier turn stays on the page of `i`. While the agent thinks, the frame always has two
 rows of text, so it stays where it is when the words change. The board doesn't show the thinking itself.
 
-Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
+**The commands an agent runs.** Under the description stands the command itself, in grey after a `$`, on one row that is cut at its
+end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the
+one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
+of its own under the folder, `Runs`, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
+the frame. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
+second later. Claude Code leaves out the end of about 1 in 100 commands of subagents, and such a row stays until the turn ends.
+
+The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
+from the transcript and kept in memory only. One that began hours ago is looked for in the background, and until it is
+found its description stands there. A monitor keeps its description. A subagent's command stands in another transcript,
+so it reads `a command` until the turn ends, and then its description.
+
+The folder is its path, as `~/shop`. In a worktree, a second folder of the project, it is the project's name, `wk/` and that
+folder's name, as in `shop  wk/work-4`, and a long project is cut before the rest. `i` has the same, and the path of a worktree
+under it.
+
+Under the frame stand the agent's tmux session, with the number that `prefix 0` and that digit go to, the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
-The part has one line of text in the frame and three rows under it, whichever agent you are on, so the list never moves.
+While messages of other agents wait for an agent that isn't working (#3406), the first row under the frame is `Unread`, with
+how many and what brings them: `2, tell it to read them`, `2, run /reload-plugins there` when its cockpit mod is older or
+missing, or `2, resume that conversation` when its Claude has ended.
+
+The part has one line of text in the frame and four rows under it, whichever agent you are on, so the list never moves.
 A longer text takes the rows under the frame, from the last one up, and they come back when the text is short again. `i`
 always shows them. An agent with no changes or no commit shows its task there, and then the last thing it said. A row with
 nothing true to show stands empty over the name. In a low window the rows under the frame go first, from the last one up.
@@ -131,19 +157,22 @@ Only after that does the list scroll. The popup is as high as what it lists.
 name gives way first. Its row always shows. When that agent is done or idle, the row stands right over the done line, which
 does not count it. A board opened from a pane with no agent has no `←`.
 
-**A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
+**A row** has the agent's sign, its name, its account where there are two or more, its description, its last action and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
-question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
-gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
-part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
+question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs has the time since that began. What runs stands in the part over the list. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
+gave of its work with its name, and it stands there in every state. With none it is the session's title, and with no title the
+folder. An agent that waits for you or failed has `Asks`, `Allow?` or `Failed` in red beside its time. `Allow?` is for a permission or a plan, `Asks` for the rest, also for a permission whose tool the hooks could not name. The question itself
+stands in the part over the list while you are on that agent, and `i` shows all of it. In a window of 154 columns or more a row also has the agent's newest commit, and the
+part over the list has none. `spent`, in red, stands beside the time for an account that ran out, also in place of `Failed`. Such a word takes its room from the end of its own row's
+description, or of the commit's subject where the row has one, so no column moves.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
 `in the background:`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
-claude that still waits there stays, as `claude, stopped behind it: <question>`. The selection is
+claude that still waits there stays: the row has its red word, and the part over the list and `i` say
+`claude, stopped behind it: <question>`. The selection is
 `▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. Text
 with no room is cut at its end, with `…`.
 
@@ -153,8 +182,10 @@ seconds, and from 3 hours on it blinks like the `!`, as the work may be stuck. T
 open the agent's pane in any terminal. If you opened it before the 3 hours, it blinks again when they pass. Nothing else
 blinks. With 16 colors or `NO_COLOR` the dim shade is the terminal's own.
 
-**How a pane is named.** A row has the name alone. Only where two agents have the same name does the project stand after
-it, as in `Builder · shop`, or its first words where they are enough to tell the two apart. A pane with no name shows its description there, else its title, else its folder.
+**How a pane is named.** In a window of 120 columns or more a row has the agent's tmux session after its name, dim, as in
+`Builder · shop`. In a narrower one it has the name alone, and the session only where two agents have the same name. Two of one
+name in one session have their project there, or its first words where they are enough to tell the two apart. Where the room is
+short, the session is cut before the name. A pane with no name shows its description there, else its title, else its folder.
 
 **Order.** The list has four parts with an empty row between them: the agents that wait for you and then the ones that
 failed, the ones that work, the ones that finished but left something running, and the ones under the done line. Each part is sorted by session name, then by
@@ -179,7 +210,7 @@ place is selected.
 **Digits.** `1`-`9` go to the agent on that row, counted from the first one in sight. The rows don't show them.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
-`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
+`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. The done line counts those with waiting messages too, as `1 with messages`. Who waits comes first:
 `↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
 `↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
 on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
@@ -264,17 +295,16 @@ after every fetch. A read that takes over 20 s is left to finish on its own: the
 used when it lands.
 
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
-lost, its turn ended in an error (#2838) or its claude runs in a sandbox (#3037), reads `spent` in place of
-its action, in red, and its tile reads `spent · m switches` after the account's name, while
+lost, its turn ended in an error (#2838) or its claude runs in a sandbox (#3037), reads `spent` beside
+its time, in red, and its tile reads `spent · m switches` after the account's name, while
 `m` is offered on it. A narrow tile drops the model and the context first, then the allowance, then
-the account's name, and shows the context alone only where not even the notice fits. A row under 72
-columns leaves it out ([accounts.md](accounts.md#auto-mode)).
+the account's name, and shows the context alone only where not even the notice fits ([accounts.md](accounts.md#auto-mode)).
 
 ## All details (`i`)
 
 `i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back. The arrows, the page keys
 and the wheel scroll it, and the key line says so where it is longer than its room. It stays on its agent: when that one leaves the list, the
-page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
+page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full, the commands it runs, one row for each of its
 subagents with what it does and for how long, its branch, its folder, its changes with the files that changed most, its
 newest commits, and the last text it wrote, up to 2000 characters. A subagent that failed says `failed:`, one that you stopped `stopped:`, and a teammate
 between turns `waits:`. The ones that are done are counted in one row.
@@ -310,11 +340,17 @@ past it are never content, and a row of colour only counts as blank. A used
 part that fits the pane is drawn whole from the top, as the pane itself looks
 (a cleared terminal, a short shell). A taller one:
 
-- with the cursor shown (vim, less, a shell): the cursor sits a third of the way down, as in tmux's
+- with the cursor shown (Claude Code, vim, a shell): the cursor sits a third of the way down, as in tmux's
   `choose-tree` preview (`screen_write_preview` in `screen-write.c`), or lower when the used part ends
   before the rows do.
-- with the cursor hidden (Claude Code, htop): the view ends at the last row
-  with text, which keeps Claude Code's input box and the newest output in view.
+- with the cursor hidden (htop): the view ends at the last row
+  with text, which keeps the newest output in view.
+
+Claude Code's own box and the hints under it are left out while the box is empty or has only Claude's grey suggestion, as the
+board's box stands there. A box with typed words is always shown, by the rule of
+[Send now](panel.md#while-claudes-box-has-text-in-it), and so is a menu
+or a question of Claude's. The dialog of a question that you can answer on the board is left out, so that the question
+stands there once.
 
 When the 64 KB cap takes rows off a view's top, they come back blank, so the
 newest row stays where it was.
@@ -325,6 +361,11 @@ dropped before the colours are read, as the parser loses the rest of a line
 after a link that ends in `ESC \`. When the 64 KB cap cuts inside a line,
 the screen starts at the next one, so no escape is cut in half (one line
 longer than the cap keeps the cut). Both apply to the tiles' previews too.
+Claude Code breaks its text at the width of its own pane. In a narrower board the rows of one text are put together
+first (`data::whole_lines`), so that no row is broken twice. A row goes on in the next one when that one's first word did
+not fit behind it and stands under the start of the text. An empty row, a list's sign, a frame and a table end the text,
+and the cursor's row stays a line of its own. Rows also stay apart where the break can be inside a word: beside a
+character of two cells, as in Chinese, and between two words that are together too long for a row, as in an address.
 A line too long for the board goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
 breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
 lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
@@ -340,6 +381,39 @@ agent it is `reading the screen …`.
 Only the selection is captured: one `capture-pane` per fetch, on the fetch
 thread, and only while the screen shows. A new selection
 asks the worker at once rather than waiting for the next second.
+
+## A message to the agent
+
+At the bottom of the agent's screen is a box, `Message to` and the agent's name (`board/message.rs`). `⇥`, a click or a tap goes in.
+While you write, the key line has the box's keys alone, and every letter is text:
+
+| key | does |
+|-----|------|
+| `Enter` | sends. One that came along with a paste does not |
+| `^J` | a new line |
+| `esc` | back to the board. Your words stay in the box |
+| `F1` | the help |
+
+The box takes three rows and grows to six as you write. In a low window, as with the keyboard up, and on a board that few
+agents keep low, the screen and the box have the whole board until `esc`. A tap on the list leaves the box and does nothing
+else than select.
+
+The message goes to the agent that the box names, whatever happens to the list, and only while it is the same Claude in
+the same conversation as at your first letter. When that changed, the box says so, and one more `Enter` sends it there.
+`scripts/cockpit-send` sends it, with the checks and the paste of the panel ([Panel](panel.md)), as a job of the tmux
+server: it goes on when you close the board. After 20 seconds without a paste, as when tmux stood still, it sends nothing. Nothing is sent to an agent that is gone, that asks something, or that has text
+in its own box. The box says why, and your words stay.
+
+After a send the box says what is known: `Sending`, then `Sent. Not seen by the agent yet`, and `It arrived` only once the
+message is in the agent's transcript. An agent that works gets it when it can, and the box says that too. After 10 seconds without a sign of it
+the box says so and keeps your words. A line that starts with `/` or `!`, and a message to another agent than Claude, only gets `Sent`, as no
+transcript shows those.
+
+Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.message`, one file for each agent, from the first letter until
+they arrived. The next board that opens removes those that nobody touched for a day. Two boards, as on a computer and a phone, show and
+change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
+while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the
+agent's pane closes, your words go to tmux's paste list, and the board's note says it, at the next open if no board was open.
 
 ## The tiles (`v`)
 
@@ -399,7 +473,7 @@ Inside the board, the list (the default layout):
 | key | does |
 |-----|------|
 | `j` `k` `↑` `↓` | next / previous agent |
-| `⇥` `⇧⇥` | next / previous agent, wrapping |
+| `⇥` `⇧⇥` | next / previous agent, wrapping. With the agent's screen open `⇥` goes into the [box for a message](#a-message-to-the-agent) |
 | `n` `p` | the first agent of the next / previous session in the list, wrapping |
 | `1`-`9` | the agent on that row, counted from the first one in sight. Selects, does not open it |
 | `g` `G` | first / last row |
@@ -754,6 +828,9 @@ signs
 –         ended
 ◆         changes for you to review
 ←         where you are, the pane you opened the board from
+· shop    behind a name: the agent's tmux session
+account ?  cockpit can't tell which account pays. i says why
+wk/       a worktree, a second folder of the project
 5m        for how long, such as waiting or working
 ▎         the row you are on
 not updated  tmux does not answer, so what you see is old
@@ -805,9 +882,27 @@ lane's `ux.md` §2.
 ## The question window
 
 `a` on a `!` agent whose transcript holds an open AskUserQuestion of its main thread shows that
-question in place of the board (#1506). It is to read: the answer is given in the pane, which
-`Enter` opens. The board's transcript fold reads the question each tick, so the window reads no
-transcript and starts no process.
+question in place of the board (#1506) and takes the answer (#1507). Beside the agent's screen (`w`) the answers stand in
+the box at its bottom instead, where they fit: one question, one answer to pick, no preview. The same keys work in both.
+
+The question is open in the agent's pane all the time. The first answer counts, and the other place closes. The board takes
+an answer for up to an hour, while the agent's hook waits for it ([ask.md](ask.md#the-flow)). When none waits, the window is
+to read and `Enter` opens the pane: with `@cockpit_plugin_ask` off, after the hour (`Too late to answer here. Enter opens it`),
+and after ten minutes in a Claude Code whose settings still have the hook without its `timeout`, until `install.sh --hooks`
+brings it. A permission takes no answer on the board, and its box says `It asks for your OK. Enter opens it`.
+
+Two boards, as on a computer and a phone, show and change the same answer, as they do a message. The one that did not make
+the change says `Another board changed your answer`, and its cursor goes to what the other chose. When the change comes just
+ahead of your `Enter`, nothing is sent until one more. Of two answers sent at once the first counts.
+
+An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
+send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. An answer in your own words stays
+open then until `Enter` or `esc`. What you type behind it stays in the field, and goes to tmux's paste list when you leave.
+An answer by number alone closes by itself. What you type is in
+`$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of
+it. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
+ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
+place. When the question goes without your words, its pane closes, or you go to the pane, they are in tmux's paste list.
 
 The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
 questions the first row has the header of each, and the one on screen is blue and bold. Below
@@ -823,7 +918,7 @@ one whose text keeps a `[risk:` or `[undo:` that is not well formed. A high risk
 answer can't be undone, always show in the warning colour under its name, as
 `⚠ high risk · can't be undone`. The name and that line stay in sight while you scroll through a long
 answer, and where such an answer is below the last row, that row says so, as `… 14 more: ⚠ high risk`.
-`i` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
+`F2` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
 it, under a line that says that the agent wrote this and nothing checks it. An action tag at the
 end of the question gives a line there too, `The agent says this is: merge PR <n>`, `clean up
 lane <branch>` or `continue the queue`. When the answers' quantities compare, each has a bar
@@ -832,22 +927,29 @@ well formed, an action tag included, stays in the text.
 
 | key | does |
 |-----|------|
-| `Enter` | open the pane and close the board, as `Enter` on its row does |
-| `↑` `↓` `j` `k` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
-| `←` `→` `⇥` `⇧⇥` | the previous / next question |
-| `i` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
-| `esc` `q` | back to the answers, or to the board |
-| `?` | the keys |
+| `Enter` | give the answer you are on. With several questions the next one without an answer follows, and the last one sends them all |
+| `1` to `9` | go to that answer, or pick it where you can choose several |
+| `space` | pick the answer you are on, where you can choose several |
+| any letter | your own answer, in the last row. There a number is text too, and `^J` is a new line |
+| `↑` `↓` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
+| `⇥` `⇧⇥` | the next / previous question |
+| `F2` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
+| `esc` | back to the answers, or to the board. What you typed stays |
+| `F1` | the keys |
 
-A click on an answer moves to it, on any of its lines. A second one there does what `Enter` does: it opens the pane. A
-click on a question's name shows that question. No click answers anything. A click on a
+Where the window is only to read, `Enter` opens the pane. A letter does nothing there, as in the window it is text and never
+a command.
+
+A click on an answer moves to it, on any of its lines, and picks it where you can choose several. A second one there does
+what `Enter` does. A click on a question's name shows that question. A click on a
 hint, and one that comes after the window changed its size, are as in the list ("Clicks and taps" under [Keys](#keys)).
 The wheel does nothing here.
 
-When a new read finds the pane's question gone (answered or dismissed in the pane, or the pane
-closed), the window closes with the note `the question is no longer open`; when it finds
-another one in its place, with `a newer ask replaced it`. A board too
-small for the window shows `Make the window larger or rotate`, and any key closes it.
+When the question ends while you are at it, as with an answer in the pane, it stays and says so: `<agent> has an answer,
+from its pane or another board`, `<agent> has moved on to another question`, `<agent> has moved on: the question is no
+longer open` or `<agent> is gone`. What you type still goes to your own answer, so no letter of it is a key of the board, and
+only `Enter` or `esc` goes back. Your words are then in tmux's paste list. The same holds when it is too late to answer
+here. A board too small for the window shows `Make the window larger or rotate` and takes only `esc`.
 
 ## The info screen
 
@@ -995,11 +1097,9 @@ argument, with the usage on stderr only. The shell's one way to a label is `labe
 past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
-**`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
-**`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
-session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
-receive one, by name (#3064). A send runs only as `scripts/cockpit-msg send`, which names
-cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
+**`cockpit-tui msg`** (#1575) holds the messages between agents: `who` lists the sessions that can
+receive one, by name (#3064), and `send`, `list` and `read` store, list and print them. It is run as
+`scripts/cockpit-msg`, which sets the store's folder first (#1751), by the mod's `message` tool and by hand.
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
 

@@ -1,38 +1,64 @@
 //! The question window (#1506, #3238): `a` on a `!` row whose pane has an open AskUserQuestion shows its questions
-//! in place of the board, to read. The answer is given in the pane, which Enter opens. The ask comes from the board's
-//! snapshot ([`crate::data::Pane::ask`]), so the window reads no transcript and starts no process.
+//! in place of the board, and takes the answer while a hook waits for it (`give.rs`, #1507). Else the pane does, which
+//! Enter opens. A question that fits stands in the box beside the agent's screen instead ([`Popup::boxed`]).
+use crate::ask::answer::Open;
+use crate::ask::give::{Given, Went};
 use crate::ask::model::Ask;
 use crate::ask::rules::ActionKind;
 use crate::ask::tags::{self, Action, Risk, Tags};
+use crate::board::both::Both;
 use crate::chrome;
-use crate::panel::view::many;
+use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{clean, clean_lines};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use serde_json::{Map, Value};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::path::PathBuf;
 use unicode_width::UnicodeWidthStr;
 
 /// Narrower or shorter than this the options have no room.
 const MIN_W: u16 = 40;
 const MIN_H: u16 = 10;
+/// The most rows that own words take in the box, those the box says under them counted.
+const OWN: usize = 3;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Popup {
     pub ask: Ask,
+    /// the pane of the agent that asks
+    pub pane: String,
     /// the name of the agent that asks
-    who: String,
+    pub(super) who: String,
+    /// the transcript the ask stands in
+    pub(super) at: Option<PathBuf>,
+    /// the file of what was typed and picked
+    pub(super) both: Both,
+    /// a person is at it. Else it only shows in the box
+    pub on: bool,
+    /// whether a hook waits for the answer
+    pub(super) open: Open,
+    pub(super) given: Given,
+    /// the cursor in the own words of the question on screen
+    pub(super) caret: usize,
+    pub(super) went: Went,
+    /// the question ended while a person was at it, and how
+    pub(super) ended: Option<String>,
+    /// the answers as they were sent
+    pub(super) sent: Option<Map<String, Value>>,
     /// the question on screen
     pub step: usize,
     /// the cursor in each question
     pub cur: Vec<usize>,
-    /// the first line of the question's risks while `i` shows them
+    /// the first line of the question's risks while `F2` shows them
     pub risks: Option<usize>,
-    /// the `?` help's scroll offset while it is open
+    /// the help's scroll offset, of `F1`, while it is open
     pub help: Option<usize>,
     /// each question's first line on screen; 0 at open
     pub top: Vec<usize>,
@@ -48,8 +74,8 @@ struct Laid {
     /// the question's head and its options, or its risks. The first column of each is the margin.
     lines: Vec<Line<'static>>,
     options: Vec<Opt>,
-    /// what the last row says of the options below it, where one of them has a warning
-    below: Option<Line<'static>>,
+    /// what the last rows say: of the options below them, where one of them has a warning, and how the answer went
+    below: Vec<Line<'static>>,
     /// the rows the lines get under the tabs
     rows: usize,
     /// the first line on screen: the stored top within the lines, moved only when none of the
@@ -85,6 +111,10 @@ pub enum Step {
     Close,
     /// open the pane, as `Enter` on its row does
     Jump,
+    /// a number or a letter: the next Enter is meant for it
+    Chose,
+    /// an answer was taken, and an Enter held down is not one for the next question
+    Next,
 }
 
 /// `text` without its last copy of `group`, a qty group `tags::option_tags` left after the rest
@@ -184,104 +214,148 @@ fn preview(th: &Theme, text: &str, pad: usize, w: usize, most: usize) -> Vec<Lin
     out
 }
 
-fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
-    let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
-    vec![
-        kv("Enter", "open the pane to answer"),
-        kv("↑ ↓ j k", "move, and scroll a long option"),
-        kv("← → ⇥ ⇧⇥", "change question"),
-        kv("i", "the risks, why one is suggested, and the action"),
-        kv(
-            "click",
-            "move to an answer or show a question; a second click on the answer opens the pane",
-        ),
-        kv("esc q", "back"),
-        kv("? F1", "this help"),
-    ]
-}
-
 impl Popup {
-    /// The window on the first question of `ask`, which the agent `who` asks.
-    pub fn open(ask: Ask, who: &str) -> Self {
+    /// The window on the first question of `ask`, which the agent `who` asks in `pane`. `at`: the transcript it stands in,
+    /// `file`: where what is typed for it is kept.
+    pub fn open(ask: Ask, pane: &str, who: &str, at: Option<PathBuf>, file: Option<PathBuf>) -> Self {
         let n = ask.questions.len();
-        Self {
+        let mut p = Self {
+            given: Given::of(&ask, &clean(who), at.as_deref()),
             ask,
+            pane: pane.into(),
             who: clean(who),
+            at,
+            both: Both::at(file),
+            on: false,
+            open: Open::No,
+            caret: 0,
+            went: Went::None,
+            ended: None,
+            sent: None,
             step: 0,
             cur: vec![0; n],
             risks: None,
             help: None,
             top: vec![0; n],
-        }
+        };
+        p.load();
+        p.look();
+        p
     }
 
-    /// Why the popup closes, now that its pane holds the ask `now`: none open is no longer open,
-    /// whether answered, dismissed or its pane gone; one with another `use_id` replaced it. The
-    /// same ask keeps it open.
-    pub fn gone(&self, now: Option<&Ask>) -> Option<&'static str> {
-        match now {
-            None => Some("the question is no longer open"),
-            Some(a) if a.use_id != self.ask.use_id => Some("a newer ask replaced it"),
-            Some(_) => None,
-        }
+    /// The columns own words get in the window over `area`.
+    fn own_w(area: Rect) -> usize {
+        usize::from(chrome::room(area).body.width).saturating_sub(1)
     }
 
-    /// A key over `area`. The help takes any key but a scroll key as its close.
-    pub fn key(&mut self, th: &Theme, code: KeyCode, area: Rect) -> Step {
+    /// A key over `area`, or in the box, whose own words have `boxed` columns. The help takes any key but a scroll key as
+    /// its close. A letter is text or nothing, never a command: a person who types does not see in time that the question
+    /// closed, and the letters after it would be keys of the board.
+    pub fn key(&mut self, th: &Theme, k: KeyEvent, area: Rect, boxed: Option<usize>) -> Step {
+        let code = k.code;
         if let Some(t) = self.help {
-            self.help = chrome::help_scroll(code, t, &help_rows(&th.g), area);
+            self.help = chrome::help_scroll(code, t, &self.help_rows(&th.g), area);
             return Step::Stay;
         }
         let small = chrome::too_small(area, (MIN_W, MIN_H));
-        if self.risks.is_some() && !small && matches!(code, KeyCode::Esc | KeyCode::Char('q' | 'i')) {
+        if self.risks.is_some() && !small && matches!(code, KeyCode::Esc | KeyCode::F(2)) {
             self.risks = None;
             return Step::Stay;
         }
-        if small || matches!(code, KeyCode::Esc | KeyCode::Char('q')) {
+        if code == KeyCode::Esc {
             return Step::Close;
         }
+        if small {
+            return Step::Stay;
+        }
+        if self.writes() && self.risks.is_none() {
+            let was = (self.step, self.cur[self.step], self.given.own[self.step].len());
+            if let Some(step) = self.give(k, boxed.unwrap_or_else(|| Self::own_w(area))) {
+                if boxed.is_none() && was.0 == self.step && was != (self.step, self.cur[self.step], self.given.own[self.step].len()) {
+                    let top = self.top[self.step];
+                    self.light(th, area, self.cur[self.step], top);
+                }
+                return step;
+            }
+        }
         match code {
-            KeyCode::Enter => return Step::Jump,
-            KeyCode::Char('?') | KeyCode::F(1) => self.help = Some(0),
-            KeyCode::Char('i') => self.risks = Some(0),
+            KeyCode::Enter if self.ended.is_some() => return Step::Close,
+            KeyCode::Enter if !self.takes() => return Step::Jump,
+            KeyCode::F(1) => self.help = Some(0),
+            KeyCode::F(2) => self.risks = Some(0),
             KeyCode::Left | KeyCode::BackTab => self.go(self.step.saturating_sub(1)),
             KeyCode::Right | KeyCode::Tab => self.go((self.step + 1).min(self.ask.questions.len().saturating_sub(1))),
-            KeyCode::Up | KeyCode::Char('k') => self.mv(th, area, true),
-            KeyCode::Down | KeyCode::Char('j') => self.mv(th, area, false),
+            KeyCode::Up | KeyCode::Down if boxed.is_some() => {
+                let c = self.cur[self.step];
+                let to = if code == KeyCode::Up { c.saturating_sub(1) } else { c + 1 };
+                self.light_row(to.min(self.ask.questions[self.step].options.len()));
+            }
+            KeyCode::Up => self.mv(th, area, true),
+            KeyCode::Down => self.mv(th, area, false),
             _ => {}
         }
         Step::Stay
     }
 
+    fn light_row(&mut self, i: usize) {
+        self.point(i);
+        self.caret = self.given.own[self.step].len();
+    }
+
     /// Shows question `step`.
-    fn go(&mut self, step: usize) {
+    pub(super) fn go(&mut self, step: usize) {
         if std::mem::replace(&mut self.step, step) != step {
             self.risks = self.risks.map(|_| 0);
+            self.caret = self.given.own[step].len();
+            if !self.sending() {
+                self.went = Went::None;
+            }
         }
     }
 
-    /// A tap on row `i` over `area`, the tabs counted before the answers, as [`Popup::render`] adds them. One on a tab
-    /// shows its question. One on an answer moves the cursor there, and on the answer that has it does what Enter does: true.
-    pub fn tap(&mut self, th: &Theme, i: usize, area: Rect) -> bool {
-        let b = self.lay(th, area);
-        let Some(option) = i.checked_sub(b.names.len()) else {
-            self.go(i);
-            return false;
+    /// A tap on part `i` over `area`, or in the box, the tabs counted before the answers, as [`Popup::render`] adds them. One
+    /// on a tab shows its question. One on an answer moves the cursor there, and on the answer that has it does what Enter
+    /// does. Where several may be chosen it picks.
+    pub fn tap(&mut self, th: &Theme, i: usize, area: Rect, boxed: bool) -> Step {
+        let q = &self.ask.questions[self.step];
+        let (options, multi) = (q.options.len(), q.multi);
+        let tabs = if self.ask.questions.len() > 1 {
+            self.ask.questions.len()
+        } else {
+            0
         };
-        if option == self.cur[self.step] {
-            return true;
+        let Some(option) = i.checked_sub(tabs) else {
+            self.go(i);
+            return Step::Stay;
+        };
+        if self.sending() || self.ended.is_some() || option > options {
+            return Step::Stay;
         }
-        if option < b.options.len() {
-            self.light(th, area, option, b.top);
+        let there = option == self.cur[self.step];
+        if there && !self.takes() {
+            return Step::Jump;
         }
-        false
+        if boxed {
+            self.light_row(option);
+        } else if !there {
+            let top = self.lay(th, area).top;
+            self.light(th, area, option, top);
+        }
+        if self.takes() && multi && option < options {
+            self.pick(option);
+        } else if there {
+            return self.enter();
+        }
+        Step::Stay
     }
 
     /// Moves the cursor to option `next`, and the first line on screen from `top` as far as brings it into view.
     fn light(&mut self, th: &Theme, area: Rect, next: usize, top: usize) {
         let s = self.step;
         self.top[s] = top;
-        self.cur[s] = next;
+        if next != self.cur[s] {
+            self.light_row(next);
+        }
         // the option as it draws with the cursor on it: only then does its preview
         // show, and the one left behind folds, which can leave top past the last one
         // the lines allow, so the move starts from the top that lay draws (#2665)
@@ -328,7 +402,12 @@ impl Popup {
         let w = usize::from(inner.width);
         let (mut out, mut spans, mut used, mut names) = (vec![], vec![], 0, vec![]);
         for (i, q) in self.ask.questions.iter().enumerate() {
-            let name = th.g.trunc(&clean(&q.header), w);
+            let given = if self.given.chosen[i].is_some() {
+                format!("{} ", th.g.done)
+            } else {
+                String::new()
+            };
+            let name = th.g.trunc(&(given + &clean(&q.header)), w);
             if !spans.is_empty() && used + APART + name.width() > w {
                 out.push(Line::from(std::mem::take(&mut spans)));
                 used = 0;
@@ -352,9 +431,10 @@ impl Popup {
     }
 
     /// The question on screen, through the one question view, and the lines each option takes,
-    /// the cursor's with its preview under it, capped for `room` rows on screen (#2665). The mark of the lit
-    /// option stands in the margin, the first of `w` columns.
-    fn question(&self, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<Opt>) {
+    /// the cursor's with its preview under it, capped for `room` rows on screen (#2665), and the row for own words as the
+    /// last. The mark of the lit one stands in the margin, the first of `w` columns. In the box no empty row stands
+    /// between the options, and none is lit while nobody is at it.
+    fn question(&self, th: &Theme, w: usize, room: usize, boxed: bool) -> (Vec<Line<'static>>, Vec<Opt>) {
         let s = self.step;
         let q = &self.ask.questions[s];
         let parsed: Vec<(String, Tags)> = q.options.iter().map(|o| tags::option_tags(&o.description)).collect();
@@ -374,7 +454,11 @@ impl Popup {
                 chrome::Row {
                     label: clean(&o.label),
                     note: clean_lines(&note),
-                    mark: String::new(),
+                    mark: match self.given.picked[s].binary_search(&i) {
+                        _ if !q.multi || !self.takes() => String::new(),
+                        Ok(_) => "[x]".into(),
+                        Err(_) => "[ ]".into(),
+                    },
                     fact: recommended(t, text).then_some("Recommended"),
                     warning: warning(th, &[t]),
                     bar: bar(th, t, drawn),
@@ -383,7 +467,14 @@ impl Popup {
             })
             .collect();
         let (text, _) = tags::question_action(&q.text);
-        let (mut lines, options) = chrome::question(th, &clean_lines(&text), &rows, self.cur[s], w - 1, w);
+        let (mut lines, options) = chrome::question(
+            th,
+            &clean_lines(&text),
+            &rows,
+            if self.on { self.cur[s] } else { usize::MAX },
+            w - 1,
+            w,
+        );
         let dim = Style::new().fg(th.meta);
         if q.multi {
             // before the blank line that ends the head
@@ -398,10 +489,22 @@ impl Popup {
             if i == self.cur[s]
                 && let Some(p) = &q.options[i].preview
             {
-                let pad = chrome::lead(th, true, i + 1, "").width();
+                let mark = if rows[i].mark.is_empty() { "" } else { "[ ] " };
+                let pad = chrome::lead(th, true, i + 1, mark).width();
                 o.lines.extend(preview(th, p, pad, w, cap(room)));
             }
-            if i > 0 {
+            // the number is a key, so it has the color of one on each row; the lit row has it already
+            if !(self.on && i == self.cur[s]) {
+                let first = o.lines.remove(0);
+                let (key, label) = first.spans[0].content.split_at(1 + (i + 1).to_string().len());
+                let mut spans = vec![
+                    Span::styled(key.to_string(), chrome::name(th, true)),
+                    Span::styled(label.to_string(), first.spans[0].style),
+                ];
+                spans.extend(first.spans.into_iter().skip(1));
+                o.lines.insert(0, Line::from(spans));
+            }
+            if i > 0 && !boxed {
                 lines.push(Line::default());
             }
             at.push(Opt {
@@ -411,7 +514,128 @@ impl Popup {
             });
             lines.extend(o.lines);
         }
+        if self.writes() {
+            lines.push(Line::default());
+            let own = self.own_lines(th, w - 1, boxed.then(|| OWN.saturating_sub(self.said(th, w - 1).len()).max(1)));
+            at.push(Opt {
+                at: lines.len()..lines.len() + own.len(),
+                head: 1,
+                tags: Tags::default(),
+            });
+            lines.extend(own);
+        }
         (lines, at)
+    }
+
+    /// The row for own words, in `w` columns after the mark's, at most `most` rows of them.
+    fn own_lines(&self, th: &Theme, w: usize, most: Option<usize>) -> Vec<Line<'static>> {
+        let own = &self.given.own[self.step];
+        let (dim, text) = (Style::new().fg(th.meta), Style::new().fg(th.value));
+        let lit = self.on && self.on_own();
+        let mut rows = match lit {
+            true => {
+                let (mut all, at) = typed(&th.g, own, self.caret, w, text, cursor_style(th));
+                if own.is_empty() && self.ended.is_none() {
+                    all[0].push_span(Span::styled(" Type your own answer", dim));
+                }
+                let most = most.unwrap_or(all.len());
+                let from = (at + 1).saturating_sub(most);
+                all.into_iter().skip(from).take(most).collect()
+            }
+            false if own.trim().is_empty() && self.ended.is_some() => vec![Line::default()],
+            false if own.trim().is_empty() => many("Or type your own answer", w, "", dim),
+            false if most.is_some() => vec![Line::styled(th.g.trunc(own.trim().lines().next().unwrap_or(""), w), text)],
+            false => many(own, w, "", text),
+        };
+        for (i, l) in rows.iter_mut().enumerate() {
+            l.spans.insert(0, chrome::lit(th, lit && i == 0));
+        }
+        rows
+    }
+
+    /// What it says of itself under the answers, in `w` columns.
+    fn said(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
+        match self.says() {
+            ("", _) => vec![],
+            (says, bad) => many(says, w, " ", Style::new().fg(if bad { th.needs } else { th.meta })),
+        }
+    }
+
+    fn help_rows(&self, g: &Glyphs) -> Vec<(String, String)> {
+        let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
+        let gives = [
+            kv("Enter", "give this answer, and send when it is the last one"),
+            kv("1-9", "go to an answer, or pick it where you can choose several"),
+            kv("space", "pick the answer you are on, where you can choose several"),
+            kv("letters", "type your own answer"),
+        ];
+        let reads = [kv("Enter", if self.ended.is_some() { "back" } else { "open the pane to answer" })];
+        let (first, click) = match self.takes() {
+            true => (
+                &gives[..],
+                "move to an answer or show a question; a second click on the answer gives it",
+            ),
+            false => (
+                &reads[..],
+                "move to an answer or show a question; a second click on the answer opens the pane",
+            ),
+        };
+        let mut rows = first.to_vec();
+        rows.extend([
+            kv("↑ ↓", "move, and scroll a long option"),
+            kv("⇥ ⇧⇥", "change question"),
+            kv("F2", "the risks, why one is suggested, and the action"),
+            kv("click", click),
+            kv("esc", "back. What you typed is kept"),
+            kv("F1", "this help"),
+        ]);
+        rows
+    }
+
+    /// The question in the box, `w` columns wide, with its own text where `head` says so, and which answer each line is of.
+    /// None where the box is not for it: several questions, several answers to pick, or a preview.
+    pub fn boxed(&self, th: &Theme, w: usize, head: bool) -> Option<Vec<(Line<'static>, Option<usize>)>> {
+        let [q] = &self.ask.questions[..] else { return None };
+        if q.multi || q.options.iter().any(|o| o.preview.is_some()) || self.help.is_some() || self.risks.is_some() {
+            return None;
+        }
+        let (lines, options) = self.question(th, w, 0, true);
+        let first = options.first().map_or(0, |o| o.at.start);
+        let of = |i: usize| options.iter().position(|o| o.at.contains(&i));
+        let all = lines.into_iter().enumerate().skip(if head { 0 } else { first });
+        let mut out: Vec<_> = all.map(|(i, l)| (l, of(i))).collect();
+        out.extend(self.said(th, w - 1).into_iter().map(|l| (l, None)));
+        Some(out)
+    }
+
+    /// The key line while a person is at it. In the box esc goes to the board.
+    pub fn hints(&self, th: &Theme, boxed: bool) -> Vec<(String, String)> {
+        let q = &self.ask.questions[self.step];
+        let updown = th.g.key_updown;
+        let back = if boxed { "to the board" } else { "back" };
+        let one = self.ask.questions.len() == 1;
+        let digits = format!("1-{}", q.options.len().min(9));
+        let enter = match () {
+            _ if self.ended.is_some() => "",
+            _ if !self.takes() => "open",
+            _ if self.last() => "send",
+            _ => "next",
+        };
+        let mut hints = if self.risks.is_some() {
+            vec![("F2", "answers"), (updown, "move"), ("esc", "back")]
+        } else {
+            vec![
+                ("Enter", enter),
+                (digits.as_str(), if self.on_own() || !self.takes() { "" } else { "pick" }),
+                ("F2", "risks"),
+                (updown, "move"),
+                (th.g.key_tab, "question"),
+                ("F1", "keys"),
+                ("esc", back),
+            ]
+        };
+        hints.retain(|h| !(h.1.is_empty() || one && h.1 == "question") && (h.1 != "risks" || self.says_risk()));
+        chrome::pairs(&hints)
     }
 
     /// Whether an answer of the question on screen has a risk: one it gives, no undo, or a tag that could not be read.
@@ -468,9 +692,15 @@ impl Popup {
         let (tabs, names) = self.tabs(th, inner);
         // the tabs, then a blank row
         let rows = usize::from(inner.height).saturating_sub(if tabs.is_empty() { 0 } else { tabs.len() + 1 });
+        // what it says of itself, after a blank row
+        let mut said = if self.risks.is_some() { vec![] } else { self.said(th, w) };
+        if !said.is_empty() {
+            said.insert(0, Line::default());
+        }
+        let rows = rows.saturating_sub(said.len()).max(1);
         let (stored, (lines, options)) = match self.risks {
             Some(top) => (top, (self.risk_lines(th, w + 1), vec![])),
-            None => (self.top[self.step], self.question(th, w + 1, rows)),
+            None => (self.top[self.step], self.question(th, w + 1, rows, false)),
         };
         // The top stays while the cursor's lines have one in view, else it moves the least way
         // to bring its option in. The cursor's lines are its option's, and the first option's
@@ -486,12 +716,12 @@ impl Popup {
         };
         let warned = |last: usize| -> Vec<&Tags> { options.iter().filter(|o| o.at.start + o.head > last).map(|o| &o.tags).collect() };
         let (mut top, mut rows) = (view(rows), rows);
-        let mut below = None;
+        let mut below = vec![];
         if warning(th, &warned(top + rows)).is_some() {
             // its row is taken from the lines'
             rows -= 1;
             top = view(rows);
-            below = warning(th, &warned(top + rows)).map(|says| {
+            below.extend(warning(th, &warned(top + rows)).map(|says| {
                 let n = Span::styled(
                     format!("{} {} more: ", th.g.ellipsis, lines.len() - top - rows),
                     Style::new().fg(th.meta),
@@ -501,8 +731,9 @@ impl Popup {
                 l.spans.extend(fits.then_some(n));
                 l.spans.push(says);
                 l
-            });
+            }));
         }
+        below.extend(said);
         Laid {
             inner,
             tabs,
@@ -520,7 +751,7 @@ impl Popup {
             return card;
         }
         if let Some(top) = self.help {
-            return chrome::help(f, area, th, &help_rows(&th.g), top).2;
+            return chrome::help(f, area, th, &self.help_rows(&th.g), top).2;
         }
         let b = self.lay(th, area);
         let n = self.ask.questions.len();
@@ -530,22 +761,10 @@ impl Popup {
             "Question".into()
         };
         let from = format!("from {}", self.who);
-        let (updown, sides) = (th.g.key_updown, if th.g.ascii { "left/right" } else { "←→" });
-        let i = if self.risks.is_some() { "answers" } else { "risks" };
-        let mut hints = vec![
-            ("Enter", "open"),
-            // before the arrows, as the last ones go first where there is no room
-            ("i", i),
-            (updown, "move"),
-            (sides, "question"),
-            ("?", "keys"),
-            ("esc", "back"),
-        ];
-        hints.retain(|h| (n > 1 || h.0 != sides) && (h.0 != "i" || self.risks.is_some() || self.says_risk()));
         let last = (b.top + b.rows).min(b.lines.len());
         let shell = chrome::Shell {
             title: Some((&of, chrome::Fact::Name(&from))),
-            hints: chrome::pairs(&hints),
+            hints: self.hints(th, false),
             count: if b.lines.len() > b.rows {
                 format!("{}-{last} of {}", b.top + 1, b.lines.len())
             } else {
@@ -571,7 +790,7 @@ impl Popup {
         let from = b.top + held.len();
         let on: Vec<usize> = held.chain(from..last).collect();
         for (i, at) in b.names.iter().enumerate() {
-            drawn.add(*at, chrome::Hit::Row(i));
+            drawn.add(*at, chrome::Hit::Answer(i));
         }
         let mut rows = DefaultHasher::new();
         self.step.hash(&mut rows);
@@ -579,7 +798,7 @@ impl Popup {
             let option = b.options.iter().position(|o| o.at.contains(line));
             option.hash(&mut rows);
             if let Some(i) = option {
-                drawn.add(at, chrome::Hit::Row(b.names.len() + i));
+                drawn.add(at, chrome::Hit::Answer(b.names.len() + i));
             }
         }
         // a tap that opens or folds a preview moves the answers, and the second half of a double tap is not for those

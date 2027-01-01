@@ -151,10 +151,11 @@ impl<S: PartialEq> Wait<S> {
 
     /// The loop looked at `now` and found no input. Only this ends a wait by time: what came too soon
     /// may be read late, by a loop that was stopped or on a slow disk. `unread`: there is some all the
-    /// same, which may be an Enter or a tap, so both waits start again.
+    /// same, which may be an Enter or a tap, so a wait that still runs starts again. One that is over stays over.
     pub fn no_input(&mut self, now: u64, unread: bool) {
         if unread {
-            (self.since, self.taps_at) = (Some(now), Some(now + TAP_GUARD_MS));
+            self.since = self.since.map(|_| now);
+            self.taps_at = self.taps_at.map(|_| now + TAP_GUARD_MS);
         }
         self.since = self.since.filter(|&at| quiet_in(at, now) > 0);
         self.taps_at = self.taps_at.filter(|&at| at > now);

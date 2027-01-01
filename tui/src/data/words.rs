@@ -140,6 +140,21 @@ impl End {
     }
 }
 
+/// A shell command of an agent, its secrets hidden.
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
+pub struct Command {
+    /// the id of its task when it runs in the background, else empty
+    pub id: String,
+    /// the agent's words for it, empty when it gave none
+    pub desc: String,
+    /// the line that says what it does ([`command`])
+    pub line: String,
+    /// all of it
+    pub whole: String,
+    /// the unix second of the agent's call
+    pub at: Option<u64>,
+}
+
 /// One tool call.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Call {
@@ -150,6 +165,8 @@ pub(super) struct Call {
     pub(super) more: String,
     /// The process of the claude a message goes to, when its address says only that
     pub(super) to: String,
+    /// The command of a Bash call
+    pub(super) command: Option<Command>,
 }
 
 impl Call {
@@ -188,6 +205,12 @@ impl Call {
             "Grep" | "Glob" => field("path"),
             _ => String::new(),
         };
+        let command = input["command"].as_str().filter(|_| name == "Bash").map(|c| Command {
+            desc: cut(field("description")),
+            line: cut(command(c)),
+            whole: whole(c),
+            ..Default::default()
+        });
         // a call whose field is missing is named by its tool
         let what = if what.is_empty() { tool(name) } else { what };
         Call {
@@ -196,6 +219,7 @@ impl Call {
             what: cut(what),
             more,
             to,
+            command,
         }
     }
 
@@ -245,6 +269,17 @@ pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
         _ => "use",
     };
     Some(format!("to {to} {}", c.what))
+}
+
+/// Whether `ask`, `@panestate_ask`, names a call that waits for a yes: any but a question's, whoever makes it.
+pub(super) fn permit(ask: &str) -> bool {
+    ask.split_once('/').is_some_and(|(_, tool)| tool != ASK)
+}
+
+/// `words`, those of a task as [`crate::behind::BEHIND`] has them, without the `cd` of a command that stands in their place.
+/// A cut may leave no more than that.
+pub(crate) fn past_cd(words: &str) -> String {
+    if words.starts_with("cd ") { command(words) } else { words.into() }
 }
 
 /// The text of a message with the name of the agent that gets it.
@@ -387,10 +422,22 @@ mod tests {
                     json!({"type": "assistant", "message": {"content": [said, call]}}),
                 ];
                 std::fs::write(&f, rows.map(|r| format!("{r}\n")).concat()).unwrap();
-                let fa = super::super::read_facts(f.to_str().unwrap());
+                let path = f.to_str().unwrap();
+                let fa = super::super::read_facts(path);
                 let info = super::super::transcript::doing(&f).unwrap();
                 let asked = fa.question.map(|q| format!("{} | {}", q.text, q.choices.join(" | ")));
                 assert_eq!(asked.is_some(), name == ASK);
+                // the same call once it runs in the background
+                let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]},
+                    "toolUseResult": {"backgroundTaskId": "b1"}});
+                let mut to = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+                std::io::Write::write_all(&mut to, format!("{result}\n").as_bytes()).unwrap();
+                super::super::read_facts(path);
+                let task = crate::behind::parse("shell 1 b1 ").remove(0);
+                let task = super::super::fold::commands(path, "%1", &mut vec![task], 2);
+                assert_eq!((fa.commands.len(), task.len()), if name == "Bash" { (1, 1) } else { (0, 0) });
+                let runs = format!("{:?} {task:?}", fa.commands);
+                assert!(!runs.contains("a1B2"), "{name}: {runs}");
                 let board = format!("{} | {} | {} | {asked:?}", fa.call.unwrap().text(End::Plain), fa.said, fa.user);
                 for shown in [&board, &info] {
                     assert!(

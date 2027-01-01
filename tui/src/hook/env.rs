@@ -2,8 +2,8 @@
 //! lib/xdg.sh's `state_home` (#1588), the pane, and for the session plugin Claude Code's config dir
 //! (#1624), and for the pane's own part the raw config dir and the env scrub (#2112), and for the
 //! review-gate plugin the tmux-review its Stop runs (#2112), and for the session plugin the
-//! `CLAUDE_PID` Claude Code gives its hook commands (#2290), and for a start note the cockpit-msg it
-//! names (#2672). TMUX with the
+//! `CLAUDE_PID` Claude Code gives its hook commands (#2290) and the socket it takes messages at (#3406), and for a
+//! reminder the cockpit-msg it names (#2672). TMUX with the
 //! pane says a dispatched verb runs in a tmux pane (#2119). Under Claude Code's env scrub
 //! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own. The sub-* verbs'
 //! entry, scripts/agent-state, sets it from the tmux server's global environment first
@@ -21,6 +21,7 @@ pub struct Env {
     own: crate::panestate::Own,
     tmux_review: Option<PathBuf>,
     claude_pid: Option<String>,
+    socket: Option<String>,
     msg: Option<String>,
 }
 
@@ -29,20 +30,31 @@ pub struct Env {
 /// (docs/reference/states.md, Hooks).
 pub fn read() -> Result<Env, String> {
     let var = std::env::var_os;
+    let claude_pid = crate::data::agents::claude_pid();
     Ok(Env {
         state_home: std::env::var("XDG_STATE_HOME").ok(),
         home: std::env::var("HOME").ok(),
         tmux: std::env::var("TMUX").ok(),
         pane: pane(var("TMUX_PANE").as_deref())?,
         config: crate::data::config_dir_for(var("CLAUDE_CONFIG_DIR").as_deref(), var("HOME").as_deref()),
-        own: crate::panestate::Own::from_env(
-            var("CLAUDE_CONFIG_DIR").as_deref(),
-            var("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
-        ),
+        own: crate::panestate::Own {
+            login: crate::data::accounts::own_login(claude_pid.as_deref()),
+            ..crate::panestate::Own::from_env(
+                var("CLAUDE_CONFIG_DIR").as_deref(),
+                var("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
+            )
+        },
         tmux_review: var("COCKPIT_TMUX_REVIEW").filter(|v| !v.is_empty()).map(PathBuf::from),
-        claude_pid: crate::data::agents::claude_pid(),
+        claude_pid,
+        socket: std::env::var("CLAUDE_CODE_MESSAGING_SOCKET").ok().filter(|s| socket(s)),
         msg: std::env::var("COCKPIT_MSG").ok().filter(|v| !v.is_empty()),
     })
+}
+
+/// Whether `s` can be kept as the socket's path: absolute, one line and short enough for a socket's address, which
+/// the kernel holds to 108 bytes.
+fn socket(s: &str) -> bool {
+    s.starts_with('/') && s.len() < 108 && crate::pick::clean(s) == s
 }
 
 /// TMUX_PANE as the pane the hook runs for (#2358). Unset or empty is no pane: agent-state passes
@@ -74,6 +86,7 @@ impl Env {
             own: crate::panestate::Own::default(),
             tmux_review: None,
             claude_pid: None,
+            socket: None,
             msg: None,
         }
     }
@@ -121,7 +134,7 @@ impl Env {
         self.config.as_deref()
     }
 
-    /// What the pane's own part reads (#2112): the raw config dir and the env scrub, which the
+    /// What the pane's own part reads (#2112): the raw config dir, the env scrub and a login of the claude's own, which the
     /// state call for the hook's own pane writes from ([`crate::panestate::own_call`]).
     pub fn own(&self) -> &crate::panestate::Own {
         &self.own
@@ -140,9 +153,15 @@ impl Env {
         self.claude_pid.as_deref()
     }
 
-    /// #2672: the cockpit-msg a start note names, COCKPIT_MSG, which agent-state exports as the one
-    /// beside its own file. None when it is unset or empty, which the note refuses
-    /// ([`crate::msg::start_note`]).
+    /// #3406: where this Claude Code takes messages from other sessions, CLAUDE_CODE_MESSAGING_SOCKET, which it gives
+    /// its hooks (<https://code.claude.com/docs/en/env-vars>). The token beside it is never read.
+    pub fn socket(&self) -> Option<&str> {
+        self.socket.as_deref()
+    }
+
+    /// #2672: the cockpit-msg a reminder names, COCKPIT_MSG, which agent-state exports as the one
+    /// beside its own file. None when it is unset or empty, which the reminder refuses
+    /// ([`crate::msg::Reminder`]).
     pub fn msg(&self) -> Option<&str> {
         self.msg.as_deref()
     }

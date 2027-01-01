@@ -4,6 +4,7 @@
 //! `@cockpit_popup_width`, `_height` and the board's agents are read here, in one tmux call. A popup keeps its size from the opening, so
 //! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh.
 
+use crate::fleet::{self, accounts_pick};
 use crate::{board, data, info, out, pick};
 
 /// Under it a popup has the whole width: a strip of a few columns beside it shows only cut letters.
@@ -38,7 +39,7 @@ pub fn cells(v: &str, whole: u32) -> Option<u32> {
 
 /// The width from [`WIDE_FROM`] on, the height, and the least that the screen works in, with no border: under it
 /// the screen draws its "too small" card. 1 by 1 for a program that has no card. `most` is the width the user allows.
-fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32, (u16, u16))> {
+fn asked(screen: &str, w: u32, h: u32, most: u32, (cols, rows): (u32, u32)) -> Option<(u32, u32, (u16, u16))> {
     let (part_w, part_h) = (w * 70 / 100, (h * 70 / 100).max(20));
     let list = pick::LEAST;
     Some(match screen {
@@ -51,7 +52,7 @@ fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32
         "branch" | "layouts" | "paths" | "used" => (WIDTH, 26, list),
         "info" => (WIDTH, 20, (info::MIN_W, info::MIN_H)),
         "sessions" => (WIDTH, rows.saturating_add(AROUND), list),
-        "accounts" => (WIDTH, 0, list),
+        "accounts" => (WIDTH.max(cols), rows, accounts_pick::LEAST),
         // a question cut would hide what a yes loses
         "kill" => (WIDTH, 0, (list.0, list.1.max(rows.try_into().unwrap_or(u16::MAX - BORDER as u16)))),
         _ => return None,
@@ -60,8 +61,8 @@ fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32
 
 /// The popup's columns and rows where `w` by `h` are free. The user's options are its most, but never less than the screen
 /// works in, so none of them leaves a phone with the "too small" card alone.
-pub fn fit(screen: &str, (w, h): (u32, u32), most: (&str, &str), rows: u32) -> Result<(u32, u32), String> {
-    let Some((wide, high, least)) = asked(screen, w, h, cells(most.0, w).unwrap_or(w), rows) else {
+pub fn fit(screen: &str, (w, h): (u32, u32), most: (&str, &str), need: (u32, u32)) -> Result<(u32, u32), String> {
+    let Some((wide, high, least)) = asked(screen, w, h, cells(most.0, w).unwrap_or(w), need) else {
         return Err(format!("popup-size knows no screen {screen}"));
     };
     if w < LEAST || h < LEAST {
@@ -115,7 +116,8 @@ pub fn main(args: &[String]) -> i32 {
             n => n.parse().unwrap_or(1),
         };
         let free = h.saturating_sub(bar);
-        fit(screen, (w, free), (&read.width, &read.height), rows).map(|size| (size, free))
+        let need = if screen == "accounts" { fleet::picker_wants(w) } else { (0, rows) };
+        fit(screen, (w, free), (&read.width, &read.height), need).map(|size| (size, free))
     });
     match size {
         Ok(((w, h), free)) => {
@@ -135,9 +137,9 @@ mod tests {
 
     #[test]
     fn each_popup_fits_its_screen_and_the_users_size_is_its_most() {
-        let at = |screen, size, most, rows| fit(screen, size, most, rows).unwrap();
+        let at = |screen, size, most, rows| fit(screen, size, most, (0, rows)).unwrap();
         for (screen, wide, high) in [
-            ("board", (201, 16), (98, 16)),
+            ("board", (201, 17), (98, 17)),
             ("review", (146, 34), (92, 35)),
             ("files", (146, 26), (92, 26)),
             ("settings", (152, 24), (92, 34)),
@@ -150,19 +152,19 @@ mod tests {
         }
         assert_eq!(at("sessions", (209, 49), ("", ""), 90), (92, 45));
         // a phone: the whole width, and a share of 70% leaves the board and info enough to show their rows
-        assert_eq!(at("board", (44, 26), ("", ""), 9), (44, 22));
+        assert_eq!(at("board", (44, 26), ("", ""), 9), (44, 23));
         assert_eq!(at("board", (44, 26), ("70%", "70%"), 9), (42, 18));
         assert_eq!(at("info", (44, 26), ("70%", "30%"), 0), (42, 10));
         assert_eq!(at("info", (30, 8), ("", ""), 0), (30, 8));
         assert_eq!(at("files", (209, 49), ("60", "50%"), 0), (60, 24));
         for bad in ["2", "0", "2%", "101%", "%", "7a", "70%%", "-5", "7 0", "5.5"] {
             assert!(
-                fit("info", (209, 49), (bad, ""), 0)
+                fit("info", (209, 49), (bad, ""), (0, 0))
                     .unwrap_err()
                     .contains("@cockpit_popup_width is"),
                 "{bad}"
             );
         }
-        assert!(fit("info", (2, 49), ("", ""), 0).is_err());
+        assert!(fit("info", (2, 49), ("", ""), (0, 0)).is_err());
     }
 }

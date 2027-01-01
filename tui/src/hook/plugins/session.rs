@@ -3,10 +3,10 @@
 //! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are
 //! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
-//! new session's inbox to the old one's (#2676). A SessionStart plans the start
+//! new session's inbox to the old one's (#2676), and on SessionEnd, whose sweep takes old messages (#3406). A SessionStart plans the start
 //! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
 //! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064) or once the description is 30
-//! minutes old (#3281). A Stop plans cockpit's own
+//! minutes old (#3281), and only where Claude Code runs the command without asking the user (#3404). A Stop plans cockpit's own
 //! name and description for what the claude and the user did not give (#3112, #3230)
 //! ([`crate::name::Fill`]). It names one
 //! pane read,
@@ -31,6 +31,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: PANE },
     Grant { event: Event::CwdChanged, matcher: None, caps: PANE },
     Grant { event: Event::Stop, matcher: None, caps: PANE },
+    Grant { event: Event::SessionEnd, matcher: None, caps: &[Cap::State(Scope::Files(Dir::Msg))] },
 ];
 
 /// The plugin, with no state of its own.
@@ -45,11 +46,23 @@ impl Plugin for Session {
         GRANTS
     }
 
-    fn reads(&self, _: Event) -> Option<&'static str> {
-        Some(session::READ)
+    fn reads(&self, event: Event) -> Option<&'static str> {
+        (event != Event::SessionEnd).then_some(session::READ)
     }
 
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
+        if let Body::SessionEnd(e) = &ev.body {
+            // after a /clear or a /resume the agent goes on
+            let closed = ev.head.session_id.filter(|_| !matches!(e.reason, Some("clear" | "resume")));
+            let closed = closed.map(|s| Op::Closed {
+                session: s.into(),
+                pane: cx.pane.map(String::from),
+            });
+            return Ok(Effects {
+                files: closed.into_iter().chain([Op::Mail { now: cx.now }]).collect(),
+                ..Effects::default()
+            });
+        }
         let Some(pane) = cx.pane else {
             return Ok(Effects::default());
         };
@@ -104,12 +117,10 @@ impl Plugin for Session {
                     .claude_pid
                     .filter(|p| !crate::name::prints(p))
                     .map(|_| session::named(&seen, &had));
-                seen.sid.as_deref().and_then(crate::msg::sid_hex).map(|me| crate::msg::Note {
-                    me,
+                seen.sid.is_some().then(|| crate::msg::Note {
                     pane: pane.to_string(),
                     new_process,
                     by_cockpit: new_process && had.restarted == Some(true),
-                    mail: matches!(e.source, Some("resume" | "clear")),
                     named,
                     // cockpit's own can hold a branch's name, which is not cockpit's text
                     desc: session::desc(&seen, &had).filter(|_| !had.desc_auto),
@@ -126,17 +137,19 @@ impl Plugin for Session {
             .clone()
             .unwrap_or_else(|| Some(had.pid.clone()))
             .filter(|m| ours && !m.is_empty());
-        let me = me.filter(|m| {
-            cx.claude_pid.is_some_and(|p| !crate::name::prints(p))
-                && session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had).as_ref() == Some(m)
-        });
+        let me = me.filter(|m| session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had).as_ref() == Some(m));
+        if matches!(ev.body, Body::SessionStart(_) | Body::UserPromptSubmit(_)) {
+            seen.socket = me.as_ref().zip(cx.socket).map(|(m, s)| format!("{m} {s}"));
+        }
+        let me = me.filter(|_| cx.claude_pid.is_some_and(|p| !crate::name::prints(p)));
         let retitle = me.as_ref().and_then(|_| session::retitle(ev, &seen, &had));
         let me = me.filter(|_| missing);
         let (mut remind, mut fill) = (None, None);
         match &ev.body {
             // #3064: a prompt says once that the description is of another branch, or is old. Only of one
-            // a claude wrote: cockpit's own is made again at the next Stop
-            Body::UserPromptSubmit(_) if held == Desc::Given => {
+            // a claude wrote: cockpit's own is made again at the next Stop. And only where the command it asks for
+            // does not stop the turn for the user's yes (#3404)
+            Body::UserPromptSubmit(e) if held == Desc::Given && e.runs_unasked() => {
                 let moved = session::moved(&seen, &had);
                 remind = session::desc(&seen, &had)
                     .filter(|_| moved.is_some() || session::old(&had, cx.now))

@@ -37,8 +37,8 @@ const SAVE_MAX: u64 = 4 << 20;
 enum Trigger {
     /// `cockpit-tui layout save`, by hand or the saves picker's `s`
     Manual,
-    /// `layout save --auto event`: the debounced bump that cockpit.tmux's `window-linked` and
-    /// `after-split-window` hooks, a new Claude session (`cockpit-tui hook session` and
+    /// `layout save --auto event`: the debounced bump that cockpit.tmux's `window-linked`,
+    /// `pane-moved` and `after-split-window` hooks, a new Claude session (`cockpit-tui hook session` and
     /// `sub-reconcile`) and a launch of claude under the id the pane holds (`hook session`, #2077)
     /// run
     Event,
@@ -1339,6 +1339,16 @@ pub fn timer_failed(why: &str) -> Result<(), WriteError> {
         Err(fault) => format!("failed: cannot run the timed layout save: {why}; {fault}"),
     };
     record(&Os, Trigger::Timer, &outcome).map(drop)
+}
+
+/// Every saved layout's file, with the folder's lock held, and none of both when nothing was saved yet.
+pub(crate) fn held_saves() -> Result<Option<(Vec<PathBuf>, Held)>, String> {
+    let dir = dir(&Os)?;
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let held = lock(&dir, libc::LOCK_EX).map_err(String::from)?;
+    Ok(Some((saves(&dir)?.into_iter().map(|n| dir.join(n)).collect(), held)))
 }
 
 /// The saves folder, made a private folder if it is not there, as a save and a record write it.

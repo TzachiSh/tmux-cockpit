@@ -19,7 +19,7 @@
 use crate::behind::{BEHIND, Behind, Kind, MATES, QUIET, TURN};
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::agents::SANDBOX;
+use crate::data::agents::{RESTARTING, SANDBOX};
 use crate::data::agents::{all_digits, left_behind};
 use crate::data::{Launch, NOT_OWN, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::name::{CLAUDE_NOW, OWNED, agents_off};
@@ -505,12 +505,12 @@ pub enum Req {
     /// its process cannot be read (#3064).
     Ended(End, Option<String>, Option<String>),
     /// A pane whose claude is gone with no SessionEnd ([`gone`], #2711): off's body and the mark
-    /// unset, under a test that reads 1 whole ([`guard_whole`]) only while the pane holds a state and
+    /// unset, under a test that reads 1 whole ([`guard_whole`]) only while
     /// `@cockpit_claude_pid` is still this mark, with
     /// the queued review's buffer deleted first under the same test.
     Gone(String),
     /// #2976: [`Req::Gone`] when another agent in the pane sends a state of its own ([`request()`]):
-    /// guarded on the mark alone, as that agent runs and the ended claude may have left no state.
+    /// without the sums, which that state's own call writes.
     Left(String),
     Interrupted(Vec<String>),
     InputEnded(Vec<String>),
@@ -931,7 +931,8 @@ pub(crate) fn ended_tasks(read: &str) -> Vec<String> {
     let start = crate::behind::turn(turn).map_or(0, |t| t.0);
     let roots = crate::data::transcript::roots(&crate::data::accounts::listed());
     let ended = crate::data::transcript::ended_tasks(&roots, path, start);
-    held.into_iter().map(|b| b.id).filter(|i| ended.contains(i)).collect()
+    let over = |b: &crate::behind::Behind| ended.iter().any(|(id, at)| *id == b.id && b.over(*at));
+    held.into_iter().filter(over).map(|b| b.id).collect()
 }
 
 /// The body of a turn's end that no Stop tells of, Esc's: the turn's end, then [`BEHIND`] without the agents the
@@ -958,6 +959,9 @@ pub const CFG_BAD: &str = "a config dir with a control character is not used: it
 /// The pane's @cockpit_cfg_unseen for a dir not recorded (#1996).
 /// [`crate::poll::ensure`] takes [`CFG_BAD`] back once no pane holds it.
 pub const CFG_BAD_MARK: &str = "bad";
+/// The pane's @cockpit_cfg_unseen for a claude with a key or token of its own (#3408). Its dir is recorded, and is not the
+/// account that pays.
+pub const LOGIN_MARK: &str = "key";
 /// The pane's @cockpit_cfg_unseen when the scrub hid its dir (#1996).
 /// [`crate::poll::ensure`] takes [`SCRUB_MSG`] back once no pane holds it.
 pub const SCRUB_MARK: &str = "1";
@@ -976,17 +980,19 @@ pub enum Config {
     Bad,
 }
 
-/// What the pane's own part reads from the hook's environment (#2112): the config dir and whether
-/// Claude Code's env scrub is on.
+/// What the pane's own part reads from the hook's environment (#2112): the config dir, whether
+/// Claude Code's env scrub is on, and whether its claude logs in with a key or token of its own
+/// ([`own_login`](crate::data::accounts::own_login)).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Own {
     pub config: Config,
     pub scrub: bool,
+    pub login: bool,
 }
 
 impl Own {
     /// `config` is `CLAUDE_CONFIG_DIR`, and `scrub` `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, on as lib/hook.sh's
-    /// scrub_on reads it: 1, true, yes or on, in any case, with the spaces around it trimmed.
+    /// scrub_on reads it: 1, true, yes or on, in any case, with the spaces around it trimmed. The hook adds `login`.
     pub fn from_env(config: Option<&std::ffi::OsStr>, scrub: Option<&std::ffi::OsStr>) -> Own {
         let config = match config.filter(|c| !c.is_empty()).map(|c| c.to_str()) {
             None => Config::None,
@@ -997,7 +1003,11 @@ impl Own {
             let s = s.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}');
             ["1", "true", "yes", "on"].iter().any(|w| s.eq_ignore_ascii_case(w))
         });
-        Own { config, scrub }
+        Own {
+            config,
+            scrub,
+            login: false,
+        }
     }
 }
 
@@ -1019,11 +1029,12 @@ impl Own {
 ///   with none, and [`CFG_BAD`] said for a dir that cannot be one;
 /// - the scrub's note: [`SCRUB_MSG`] into an empty `@cockpit_poll_err` with the scrub on and no dir,
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
-/// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, else unset.
-pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<String> {
+/// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, `key` for a login of the claude's
+///   own, else unset.
+pub fn own_part(pane: &str, own: &Own, now: u64) -> Vec<String> {
     let unset: String = JOB_MARKS.iter().map(|j| format!("set-option -pqu -t {pane} {j} ; ")).collect();
     let fg = ["#{?#{@cockpit_fg},0,1}".to_string(), format!("{unset}{}", fg_set(pane, now))];
-    own_part_with(pane, config, scrub, &unview(pane), &fg)
+    own_part_with(pane, own, &unview(pane), &fg)
 }
 
 /// The job marks the poller binds a pane with ([`crate::poll`]), which `@cockpit_fg` is set over
@@ -1066,13 +1077,14 @@ fn view_part(pane: &str, own: &Own) -> Vec<String> {
         "#{!=:#{@cockpit_agentview},1}".to_string(),
         format!("set-option -pq -t {pane} @cockpit_agentview 1"),
     ];
-    own_part_with(pane, &own.config, own.scrub, &view, &unfg(pane))
+    own_part_with(pane, own, &view, &unfg(pane))
 }
 
 /// [`own_part`] with `view` and `fg`, the test and the command of its agent-view clause and of its
 /// `@cockpit_fg` clause: [`unview`] and the session's set for a hook of a live session,
 /// [`unview`] and [`unfg`] for a SessionEnd, and the agent view's for a relay ([`view_part`]).
-fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], fg: &[String; 2]) -> Vec<String> {
+fn own_part_with(pane: &str, own: &Own, view: &[String; 2], fg: &[String; 2]) -> Vec<String> {
+    let config = &own.config;
     let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
     let mut c = w(&["if-shell", "-F", "-t", pane, &view[0], &view[1]]);
     c.extend(w(&["if-shell", "-F", "-t", pane, &fg[0], &fg[1]]));
@@ -1087,7 +1099,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
             c.extend(w(&["set-option", "-gq", "@cockpit_poll_err", CFG_BAD]));
         }
     }
-    let hid = scrub && *config == Config::None;
+    let hid = own.scrub && *config == Config::None;
     let (test, write) = if hid {
         (crate::poll::EMPTY.to_string(), crate::poll::err_write(SCRUB_MSG))
     } else {
@@ -1100,6 +1112,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
     let unseen = match (hid, config) {
         (true, _) => SCRUB_MARK,
         (false, Config::Bad) => CFG_BAD_MARK,
+        _ if own.login => LOGIN_MARK,
         _ => "",
     };
     c.extend(if unseen.is_empty() {
@@ -1150,7 +1163,7 @@ fn owns(r: &Req) -> bool {
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) -> Vec<String> {
     let mark = mark.map(|at| Mark { at, held: None });
     if let Req::Ended(e, _, me) = &r {
-        return own_part_with(pane, &own.config, own.scrub, &unview(pane), &unfg(pane))
+        return own_part_with(pane, own, &unview(pane), &unfg(pane))
             .into_iter()
             .chain(end_part(pane, e, me.as_deref()))
             .chain(call_with(pane, &r, Some(now), "", None))
@@ -1169,7 +1182,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         return c;
     }
     if let Req::Own = r {
-        let mut c = own_part(pane, &own.config, own.scrub, now);
+        let mut c = own_part(pane, own, now);
         c.pop();
         return c;
     }
@@ -1180,7 +1193,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         _ => Vec::new(),
     };
     ask.into_iter()
-        .chain(own_part(pane, &own.config, own.scrub, now))
+        .chain(own_part(pane, own, now))
         .chain(call_with(pane, &r, Some(now), &fg, mark))
         .collect()
 }
@@ -1291,11 +1304,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Killed(_) => (EMPTIED.into(), set("done")),
         Req::AgentEnded(id) => (last_mate(id), set("done")),
         Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
-        Req::Gone(m) => (
-            format!("#{{&&:#{{@panestate}},#{{==:#{{@cockpit_claude_pid}},{m}}}}}"),
-            named_unset(pane),
-        ),
-        Req::Left(m) => (format!("#{{==:#{{@cockpit_claude_pid}},{m}}}"), named_unset(pane)),
+        Req::Gone(m) | Req::Left(m) => (format!("#{{==:#{{@cockpit_claude_pid}},{m}}}"), named_unset(pane)),
         Req::Idle(ended) => (
             "#{?#{m/r:^(done|behind|needs-input|error)$,#{@panestate}},0,1}".into(),
             cut_off(pane, now, ended),
@@ -1345,11 +1354,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
     };
     match r {
         Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
-        Req::Gone(_) | Req::Left(_) => {
-            let b = crate::hook::queued(pane);
-            let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
-            buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).chain(call).collect()
-        }
+        Req::Gone(_) | Req::Left(_) => queued_drop(pane, &when).into_iter().chain(call).collect(),
         // its entry goes after the test that asks for it. Others may still run, and the tab shows the oldest start.
         Req::AgentEnded(id) => {
             let rest = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
@@ -1532,7 +1537,7 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     }
     let mut rs = Vec::new();
     if other {
-        let row = tmux_said(&["display-message", "-p", "-t", pane, &format!("{PANE_PID} {NAMED}")])
+        let row = tmux_said(&["display-message", "-p", "-t", pane, &format!("{} {NAMED}", claude_pane())])
             .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
         if let Some(r) = named(row.trim_end_matches('\n')).filter(|r| left_behind(*r)) {
             rs.push(Req::Left(r[2].into()));
@@ -1800,12 +1805,35 @@ fn window_format(seq: Option<&str>) -> String {
     }
 }
 
-/// What [`left_behind`] asks of a pane, for one tmux read after its [`PANE_PID`]. The server's pid ends
+/// A pane's process for [`left_behind`], as a tmux format: [`PANE_PID`], or [`RESTARTING`] while cockpit restarts the
+/// claude there. That claude is gone, and its end is known only once the new one runs or its pane is dead.
+pub fn claude_pane() -> String {
+    format!("#{{?{},{RESTARTING},{PANE_PID}}}", crate::data::restarting!())
+}
+
+/// The call that ends the state of `pane` and drops its queued review, as a SessionStart does, for a restart that ends
+/// the claude there. It leaves the sums to a [`recount`] after it: tmux takes 16 KB in one call, and the flags the
+/// restart keeps need them.
+pub fn ended_call(pane: &str) -> Vec<String> {
+    let body = off_unset(pane) + &ended_unset(pane) + &since_clear(pane) + &ask_unset(pane);
+    let off = guard(pane, "1", &quoted(&body));
+    queued_drop(pane, "1").into_iter().chain(off).collect()
+}
+
+/// The command that deletes the buffer of the review queued for `pane` while `when` reads 1 and the pane still names
+/// it, with the `;` after it.
+fn queued_drop(pane: &str, when: &str) -> Vec<String> {
+    let b = crate::hook::queued(pane);
+    let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
+    buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).collect()
+}
+
+/// What [`left_behind`] asks of a pane, for one tmux read after its [`claude_pane`]. The server's pid ends
 /// it, so a row that tmux's format time limit cut has none, and [`left_behind`] takes no live pane's
 /// then. A dead pane's goes by its mark alone, which a cut leaves out or whole.
 const NAMED: &str = "#{@cockpit_claude_pid} #{@cockpit_agent_cmd} #{pid}";
 
-/// [`PANE_PID`] and [`NAMED`]'s answer in [`left_behind`]'s order.
+/// [`claude_pane`] and [`NAMED`]'s answer in [`left_behind`]'s order.
 fn named(row: &str) -> Option<[&str; 4]> {
     let (row, server) = row.rsplit_once(' ')?;
     let mut f = row.splitn(3, ' ');
@@ -1821,20 +1849,11 @@ fn named(row: &str) -> Option<[&str; 4]> {
 /// the pane now is not asked (#3009): a clean exit takes the mark with it, and a new claude's
 /// SessionStart and each prompt write its own. Only a new claude that lost both would lose its state
 /// here. In a dead pane that tmux keeps open only the mark is asked. The call is off's ([`Req::Gone`]) with the sums, and its guard tests the mark again in the
-/// server, so a new claude that wrote its own meanwhile keeps its state. None for a live mark, a
+/// server, so a new claude that wrote its own meanwhile keeps its state. None for a live mark, a pane that cockpit restarts, a
 /// /proc that does not show a live pane's process under the tmux server, as a container's, a stat that
 /// cannot be read for another reason, and a mark that is neither a sandbox's nor two runs of digits.
-/// #3064: ahead of it, the claude's name and description of the pane go under a test of their own, as an idle claude's
-/// pane holds no state. A caller asks for a pane with either.
 pub fn gone(pane: &str, row: [&str; 4]) -> Option<Vec<String>> {
-    left_behind(row).then(|| {
-        OWNED
-            .iter()
-            .map(|(by, _)| agents_off(pane, by, &[row[2].into()]))
-            .flat_map(|(when, off)| ["if-shell", "-F", "-t", pane, &when, &off, ";"].map(String::from))
-            .chain(call_with(pane, &Req::Gone(row[2].into()), None, "", None))
-            .collect()
-    })
+    left_behind(row).then(|| call_with(pane, &Req::Gone(row[2].into()), None, "", None))
 }
 
 /// The poller's send of [`gone`]'s call. A call that fails is dropped, and the next tick finds the pane again.
@@ -1877,22 +1896,22 @@ pub fn quiet(pane: &str, since: Option<u64>) {
     let _ = summed(&guard(pane, "#{==:#{@panestate},running}", &(set + &tail(pane))), true); // the next tick writes again
 }
 
-/// The heal (#2711): [`gone`]'s call for each pane with a state, or a name or a description its claude set (#3064), and a mark whose claude is gone,
+/// The heal (#2711): [`gone`]'s call for each pane with a mark whose claude is gone, also one with no state, as before its first turn,
 /// from one pane list. The sweep runs it, and so does the hook's dispatcher
 /// at a turn's edge that woke no poller (crate::hook::dispatch). The list or each call that tmux refused or gave no answer to, in its words.
 pub fn heal() -> Vec<String> {
     // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
     // out of this list and the next heal sends its call. A live pane's row cut short sends nothing ([`NAMED`]), and the call's
     // guard clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
-    let marked = format!("#{{&&:#{{||:#{{@panestate}},{}}},#{{@cockpit_claude_pid}}}}", crate::name::ITS);
-    let row = format!("#{{pane_id}} {PANE_PID} {NAMED}");
-    let l = match tmux_said(&["list-panes", "-a", "-f", &marked, "-F", &row]) {
+    let row = format!("#{{pane_id}} {} {NAMED}", claude_pane());
+    let l = match tmux_said(&["list-panes", "-a", "-f", "#{@cockpit_claude_pid}", "-F", &row]) {
         Ok(l) => l,
         Err(e) => return vec![format!("tmux refused a call: list-panes: {e}")],
     };
     let mut refused = Vec::new();
     for (p, r) in l.lines().filter_map(|r| r.split_once(' ')) {
         let Some(c) = named(r).and_then(|r| gone(p, r)) else { continue };
+        refused.extend(crate::msg::crashed(p).err());
         if let Err(e) = summed(&c, false) {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
@@ -1930,7 +1949,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     let listed = match tmux_said(&["list-windows", "-a", "-F", &window_format(seq)]) {
         Ok(l) => l,
         Err(TmuxError::NoAnswer) => return Swept::Refused(vec![format!("tmux refused a call: list-windows: {}", TmuxError::NoAnswer)]),
-        Err(TmuxError::Failed(_) | TmuxError::Unreachable) => return Swept::Nothing,
+        Err(TmuxError::Failed(_) | TmuxError::Cut(_) | TmuxError::Unreachable) => return Swept::Nothing,
     };
     let windows: Vec<&str> = listed.split_whitespace().collect();
     let Some(last) = windows.last() else {

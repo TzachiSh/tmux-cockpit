@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use std::path::Path;
 
 pub mod accounts_pick;
+mod accounts_rename;
 pub mod accounts_token;
 
 /// The glyph pair: status glyph + review mark, the two leading columns.
@@ -328,7 +329,7 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `@cockpit_switch` is `auto` and the pane's own account is closed ([`accounts_auto`], #1604).
 /// `accounts auto-all <name>` does that for each pane the board names account `<name>` for
 /// ([`accounts_auto_all`]).
-/// `accounts add %N` makes a new account's folder and opens a window that runs
+/// `accounts add %N [<name>]` makes a new account's folder and opens a window that runs
 /// `accounts login <dir> <dev>:<ino>` ([`accounts_login`], #1815, #1817). `accounts dirs` prints
 /// each account's name and folder for a script ([`accounts_dirs`], #2062), and with no account it
 /// prints nothing and exits 0. `accounts token <name>` keeps the setup-token pasted on its terminal
@@ -363,7 +364,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
         ["auto-all", name] => return auto_all_main(name, &managed),
-        ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane),
+        ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane, None),
+        ["add", pane, name] if crate::board::is_pane_id(pane) => accounts_add(pane, Some(*name)),
+        ["rename", old, new] => accounts_rename::rename(old, new).map(|says| says.iter().for_each(crate::out::line)),
+        ["settle"] => accounts_rename::settle().map(|said| said.iter().for_each(crate::out::line)),
         ["login", dir] => return accounts_login(dir, None, &managed),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
@@ -382,7 +386,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N [<name>] | rename <name> <new name> | settle | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
             );
             return 2;
         }
@@ -625,7 +629,7 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 
 /// The accounts picker ([`accounts_pick`](mod@accounts_pick)) on the accounts and their kept
 /// readings and each login's email ([`account_config`](crate::data::accounts::account_config)), as
-/// the popup scripts/tm opens on prefix y runs it. Its exit and its action line are
+/// the popup scripts/tm opens on prefix q runs it. Its exit and its action line are
 /// the picker's. Exit 2, the reason on stderr, when there is no account, no state folder, or an
 /// `accounts/` folder the store refuses (#1941). That refusal would refuse each row's reading, and
 /// a row has no room for it: it is said once and whole, as the board's footer says it. #1846: as
@@ -638,18 +642,32 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// running when the picker exits dies with it ([`bounded`](crate::panel::capture::bounded)'s
 /// parent-death signal).
 fn picker(managed: &Path) -> i32 {
+    let mut told = accounts_rename::settle()
+        .unwrap_or_else(Some)
+        .map(|s| accounts_rename::sentences(&s));
+    let mut told = told.take().map(|says| (String::new(), says));
+    loop {
+        match picked(managed, told.take()) {
+            accounts_pick::Ended::Exit(rc) => return rc,
+            accounts_pick::Ended::Renamed(name, says) => told = Some((name, says)),
+        }
+    }
+}
+
+/// One screen of the [`picker`], with what it has to tell.
+fn picked(managed: &Path, told: Option<(String, Vec<String>)>) -> accounts_pick::Ended {
     use crate::data::accounts;
     let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f)));
     let (root, found) = match found {
         Ok(f) => f,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
-            return 2;
+            return accounts_pick::Ended::Exit(2);
         }
     };
     if let Err(why) = crate::store::present_dir(&root.join(crate::data::accounts::DIR), crate::store::euid()) {
         crate::out::err_line(format_args!("cockpit-tui: accounts: {why}"));
-        return 2;
+        return accounts_pick::Ended::Exit(2);
     }
     accounts::log_pool_unread(&found);
     let claude = crate::panel::request::claude_path();
@@ -664,41 +682,102 @@ fn picker(managed: &Path) -> i32 {
             Ok(set.map(std::path::PathBuf::from))
         })
         .collect();
-    let ask = move || {
+    let names: Vec<String> = found.accounts.iter().map(|(name, _)| name.clone()).collect();
+    let limits_of = |a: &mut accounts_pick::Account| {
+        a.reading = accounts::reading(&root, &a.name);
+        a.model = accounts::usage::model(&root, &a.name, crate::data::sessions::now());
+    };
+    let ask = |due: Vec<bool>, ended: std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        use accounts_pick::Answer;
         let (tx, answers) = std::sync::mpsc::channel();
-        for (i, set) in dirs.into_iter().enumerate() {
-            let (tx, claude, none) = (tx.clone(), claude.clone(), none.clone());
+        let account = |(i, (set, name)): (usize, (&Result<Option<std::path::PathBuf>, String>, &String))| {
+            let (tx, claude, none, root) = (tx.clone(), claude.clone(), none.clone(), root.clone());
+            let (set, name, due, ended) = (set.clone(), name.clone(), due[i], ended.clone());
             std::thread::spawn(move || {
-                let said = set.and_then(|set| {
+                let go = || !ended.load(std::sync::atomic::Ordering::SeqCst);
+                let said = set.clone().and_then(|set| {
+                    // another window renamed the account since: a claude would make the old folder again
+                    if set.as_ref().is_some_and(|d| !d.is_dir()) {
+                        return Err("its folder is gone".into());
+                    }
                     let status = accounts::auth_status(set.as_deref(), &claude, &none?);
-                    accounts::auth_said(status, accounts::PICK_WAIT, || true)
+                    accounts::auth_said(status, accounts::PICK_WAIT, go)
                 });
-                let _ = tx.send((i, said));
-            });
-        }
-        answers
+                let asks = due && said == Ok(true);
+                let _ = tx.send(Answer::Login(i, said));
+                if let Ok(dir) = set.as_ref().map(Option::as_deref).map_err(drop)
+                    && asks
+                {
+                    let said = accounts::usage::ask(&root, &name, dir, &claude, go);
+                    let _ = tx.send(Answer::Limits(i, said));
+                }
+            })
+        };
+        let threads = dirs.iter().zip(&names).enumerate().map(account).collect();
+        accounts_pick::Round { answers, threads }
     };
     let rows = found
         .accounts
-        .into_iter()
+        .iter()
         .map(|(name, dir)| {
-            let reading = accounts::reading(&root, &name);
-            let limit = accounts::limit::left(&root, &name, crate::data::sessions::now(), || accounts::login_at(&name, &dir));
-            let email = accounts::login_at(&name, &dir).map(|l| l.map(|l| l.email));
+            let limit = accounts::limit::left(&root, name, crate::data::sessions::now(), || accounts::login_at(name, dir));
+            let email = accounts::login_at(name, dir).map(|l| l.map(|l| l.email));
             // #1817: a row has no room for why its config cannot be read, so the log has it
             if let Err(why) = &email {
                 crate::data::log(&format!("accounts pick: {name}: email unknown: {why}"));
             }
-            accounts_pick::Account {
-                name,
+            let mut a = accounts_pick::Account {
+                name: name.clone(),
                 email,
-                reading,
+                reading: Ok(None),
                 limit,
                 login: None,
-            }
+                model: None,
+                asking: false,
+                why: None,
+            };
+            limits_of(&mut a);
+            a.asking = accounts::usage::stale(&root, name, &a.reading, crate::data::sessions::now());
+            a
         })
         .collect();
-    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask)
+    let home = accounts::home().unwrap_or_default();
+    let new = accounts_pick::New {
+        next: accounts::next_number(&home),
+        refused: &|name| accounts::name_refused(&home, name),
+        rename: &accounts_rename::picked,
+    };
+    accounts_pick::run(
+        rows,
+        || crate::pick::open_screen("accounts"),
+        ask,
+        limits_of,
+        || picker_agents(&found.accounts),
+        &new,
+        told,
+    )
+}
+
+/// The Claude agents of [`agents_paid`](crate::data::agents_paid). Not read for a single one of `accounts`, which the
+/// picker shows no agents for.
+fn picker_agents(accounts: &[(String, std::path::PathBuf)]) -> accounts_pick::Agents {
+    if accounts.len() < 2 {
+        return Ok(vec![]);
+    }
+    let paid = |p: &crate::data::Pane| (p.called(), p.account.clone().filter(|a| a != crate::data::accounts::UNSEEN));
+    Ok(crate::data::agents_paid(accounts)?.iter().filter(|p| !p.other).map(paid).collect())
+}
+
+/// The columns and rows of the accounts picker's popup on a terminal of `w` columns ([`accounts_pick::wants`]). None of it when there is no
+/// account: the picker says why in any size.
+pub(crate) fn picker_wants(w: u32) -> (u32, u32) {
+    let found = crate::data::accounts::read().map_or(vec![], |f| f.accounts);
+    let email = |(name, dir): (String, std::path::PathBuf)| {
+        let login = crate::data::accounts::login_at(&name, &dir);
+        (name, login.ok().flatten().map(|l| l.email))
+    };
+    let agents = picker_agents(&found);
+    accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>(), &agents, w)
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
@@ -839,7 +918,7 @@ fn accounts_switch(
     // would read as one that started working (#2695)
     let label = p.full_label().spelled("·");
     let claude = crate::data::claude_id(p);
-    let read = Read::new(pane, found, root, on, login)?;
+    let read = Read::new(p, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
         crate::data::Seen::Idle { by, free: doubt.is_none() },
@@ -930,7 +1009,7 @@ fn accounts_switch(
             Err(e) => {
                 return Err(refused(Refused::new(
                     format!("no word on whether {next} is logged in, as {e}"),
-                    format!("{not}, is {next} logged in? See the accounts with prefix y"),
+                    format!("{not}, is {next} logged in? See the accounts with prefix q"),
                 ))
                 .into());
             }
@@ -1013,7 +1092,7 @@ fn accounts_switch(
             let why = match &start {
                 Start::New(_) => why,
                 Start::Resume(r) => {
-                    r.shown(pane, &p.claude)
+                    r.shown(p)
                         .map_err(|no| Unswitched::Unsure(no.because(|why| format!("restarted under {next}, but {why}"))))?;
                     format!("{why}; it {}", r.did())
                 }
@@ -1124,14 +1203,23 @@ pub(crate) fn gated_launch(
         })?;
     }
     // the call opens with an if-shell, and what tmux may still make of it is the restart
-    let said = launch(&args).map_err(|e| {
+    let said = launch(&args);
+    let left = gate && said.as_ref().is_ok_and(|s| s.trim_end() == crate::data::LEFT);
+    // the restart ended the old state, and the bar's sums follow in a call of their own. One that tmux
+    // did not answer in time may still land
+    if !left && !matches!(said, Err(crate::data::WriteError::Refused(_))) {
+        if let Err(why) = crate::panestate::recount(pane) {
+            crate::data::log(&format!("the sums after the restart of {pane}: {why}"));
+        }
+    }
+    said.map_err(|e| {
         let e = match e {
             crate::data::WriteError::Late(_) => crate::data::WriteError::Late(format!("the restart of {pane}")),
             e => e,
         };
         Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane}{under}")))
     })?;
-    if gate && said.trim_end() == crate::data::LEFT {
+    if left {
         let mark = draft_read(pane);
         return Err(match by {
             Asker::Auto => Unswitched::Left(refused(draft_left(mark.as_deref())), spent_claude(mark.as_deref())),
@@ -1498,26 +1586,33 @@ struct Read {
     said: String,
 }
 
+/// Why the account of the claude in `p` can't be changed, as the board names none that pays for it.
+pub(crate) fn no_account(p: &crate::data::Pane) -> Refused {
+    let pane = &p.id;
+    let said = if p.own_key {
+        format!("account not changed, {pane} pays with a key of its own, so cockpit can't move it")
+    } else {
+        format!("account not changed, the account of {pane} isn't known. Send it a prompt first")
+    };
+    Refused::new(format!("the board names no account for {pane}"), said)
+}
+
 impl Read {
-    /// `pane`'s read, off `found` and `root`, with `on` and `login` as [`agent_at`](crate::data::agent_at)
+    /// `p`'s read, off `found` and `root`, with `on` and `login` as [`agent_at`](crate::data::agent_at)
     /// named them. Refused, with why: no account named for the pane (with the pool's note when the
     /// pool cannot be read, #2714), no pool or one that leaves the pane's account out, and no answer
     /// from tmux on the pane's process and marks.
     fn new(
-        pane: &str,
+        p: &crate::data::Pane,
         found: crate::data::accounts::Found,
         root: std::path::PathBuf,
         on: Option<String>,
         login: Option<String>,
     ) -> Result<Read, Unswitched> {
         use crate::data::accounts;
+        let pane = p.id.as_str();
         let on = on.filter(|n| n != accounts::UNSEEN).ok_or_else(|| {
-            Refused::new(
-                found.with_pool_note(format!(
-                    "the board names no account for {pane}, so the switch cannot tell which one it leaves"
-                )),
-                format!("account not changed, the account of {pane} isn't known. Send it a prompt first"),
-            )
+            no_account(p).because(|why| found.with_pool_note(format!("{why}, so the switch cannot tell which one it leaves")))
         })?;
         let silent = |why: String| Refused::new(why, "account not changed, tmux didn't answer. Try again");
         let raw = crate::data::global_option("@cockpit_pool").map_err(silent)?;
@@ -1610,7 +1705,7 @@ pub(crate) fn restarts(pane: &str) -> Option<Loses> {
     let found = crate::data::accounts::read().ok()?;
     let root = kept_root(&found.accounts).ok()?;
     let restarting = crate::data::restart_read(pane, &found.accounts).ok()??;
-    let read = Read::new(pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
+    let read = Read::new(&restarting.pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
     let (next, way) = read.pick(pane, &[]).ok()?;
     if matches!(way, Way::Mod | Way::Clear) || read.free(pane, Asker::Person { yes: Default::default() }).is_err() {
         return None;
@@ -1772,6 +1867,10 @@ enum Way {
 /// refuse it, by the one rule on its metadata that the mod asks too ([`kept`](accounts_token::kept),
 /// #2334). No token is read. Err when no config folder names the path.
 fn token_of(next: &str) -> Result<(String, Option<String>), String> {
+    use crate::data::accounts;
+    if let Some(why) = accounts::renamed(&accounts::folder_of(&accounts::home()?, next)) {
+        return Err(why);
+    }
     let file = accounts_token::path_for(next)?;
     let why = accounts_token::kept(&file)
         .err()
@@ -2279,27 +2378,31 @@ fn not_there(pane: &str) -> String {
     format!("{pane} is not there")
 }
 
-/// #1815: a new account. The next `~/.claude-<N>` is made
-/// ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
+/// #1815: a new account. `~/.claude-<name>` is made ([`named_folder`](crate::data::accounts::named_folder)), or with no
+/// name the next `~/.claude-<N>` ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
 /// claude in under it ([`add_args`]), then runs the board's command, which the plugin keeps in
 /// `@cockpit_tui_cmd`, with the folder's mark
 /// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux refuses the window
-/// the folder, still empty, goes again. When tmux does not answer, the window may still open and
+/// the folder goes again. When tmux does not answer, the window may still open and
 /// log in under the folder, so it stays and the error names it (#2695).
-fn accounts_add(pane: &str) -> Result<(), String> {
+fn accounts_add(pane: &str, name: Option<&str>) -> Result<(), String> {
+    use crate::data::accounts::{named_folder, next_folder, unmake};
     let home = crate::data::accounts::home()?;
     let (win, _, _) = pane_at(pane)?.ok_or_else(|| not_there(pane))?;
     let cmd = crate::data::global_option("@cockpit_tui_cmd")?;
     if cmd.is_empty() {
         return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());
     }
-    let (n, dir) = crate::data::accounts::next_folder(&home)?;
+    let (n, dir) = match name {
+        Some(name) => (name.to_string(), named_folder(&home, name)?),
+        None => next_folder(&home)?,
+    };
     let opened = dir
         .to_str()
         .ok_or_else(|| format!("{}: not UTF-8", dir.display()))
         .and_then(|d| {
             let mark = crate::data::accounts::made_mark(&dir)?;
-            add_args(&win, &home, n, d, &mark, &crate::panel::request::claude_path(), &cmd)
+            add_args(&win, &home, &n, d, &mark, &crate::panel::request::claude_path(), &cmd)
         })
         .map_err(crate::data::WriteError::Refused)
         .and_then(|args| {
@@ -2309,11 +2412,11 @@ fn accounts_add(pane: &str) -> Result<(), String> {
     match opened {
         Ok(_) => Ok(()),
         Err(e @ crate::data::WriteError::Late(_)) => Err(format!(
-            "{e}. {} is kept for its login. If no Add account window opens, it is empty and safe to remove",
+            "{e}. {} is kept for its login. If no Add account window opens, nobody is logged in there and it is safe to remove",
             crate::store::shown(&dir)
         )),
         Err(e) => {
-            let _ = std::fs::remove_dir(&dir); // made empty above; the error says what failed
+            unmake(&dir); // the error says what failed
             Err(e.to_string())
         }
     }
@@ -2325,7 +2428,7 @@ fn accounts_add(pane: &str) -> Result<(), String> {
 /// `mark`, the folder as it was made, lets it remove the folder. `claude` is refused here as
 /// [`run_under`](crate::data::accounts::run_under) refuses it, so that no window opens for a login
 /// that cannot start.
-pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &str, board: &str) -> Result<Vec<String>, String> {
+pub fn add_args(win: &str, home: &str, n: &str, dir: &str, mark: &str, claude: &str, board: &str) -> Result<Vec<String>, String> {
     use crate::msg::sh_quote;
     crate::data::accounts::run_under(Some(dir), claude, None)?;
     let run = format!("exec {board} accounts login {} {}", sh_quote(dir), sh_quote(mark));
@@ -2400,8 +2503,8 @@ extern "C" fn on_login_signal(sig: libc::c_int) {
 /// and its process group, so Ctrl-C reaches claude while this process, which catches SIGINT and
 /// SIGHUP ([`on_login_signal`]), outlives it. Then each step's line ([`added_steps`]), then
 /// `Enter closes this window` and a wait for it, so the window stays to be read. A logged-in
-/// account's steps end with the setup-token offer ([`setup_token`]). SIGINT is back at
-/// its default for that wait, so Ctrl-C closes the window too. After a SIGHUP, the window closed
+/// account's steps end with the setup-token offer ([`setup_token`]). Ctrl-C closes the window
+/// too ([`wait_enter`]). The claude that reads the limits beside the steps ([`limits_once`]) is ended before the window goes. After a SIGHUP, the window closed
 /// during the login or during the steps, the steps still run to their end, their lines on
 /// /dev/null ([`NULL_FD`]), and the Enter wait ends at once, as stdin on /dev/null gives end of
 /// file. /dev/null is opened first, while the terminal works: when it cannot be, the window says
@@ -2420,12 +2523,37 @@ fn accounts_login(dir: &str, mark: Option<&str>, managed: &Path) -> i32 {
         stderr_note(&e);
     }
     LOGIN_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
-    let failed = added_steps(dir, mark, managed);
-    // SAFETY: SIG_DFL, no handler. Ctrl-C at the prompt closes the window, as the login is over.
-    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
-    crate::out::line("Enter closes this window");
-    let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none, closes it
+    let over = std::sync::atomic::AtomicBool::new(false);
+    let failed = std::thread::scope(|s| {
+        let failed = added_steps(dir, mark, managed, &|name, dir| {
+            let (name, dir, over) = (name.to_string(), dir.to_path_buf(), &over);
+            s.spawn(move || limits_once(&name, &dir, over));
+        });
+        crate::out::line("Enter closes this window");
+        wait_enter();
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        failed
+    });
     i32::from(failed)
+}
+
+/// Waits for a line on stdin, its end, or a Ctrl-C ([`CTRL_C_AFTER_LOGIN`]).
+fn wait_enter() {
+    use std::sync::atomic::Ordering::SeqCst;
+    CTRL_C_AFTER_LOGIN.store(false, SeqCst); // one from a step before is not for this wait
+    let mut fd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    while !CTRL_C_AFTER_LOGIN.load(SeqCst) {
+        // SAFETY: poll writes only into fd. A signal that came just before it is seen 100 ms later.
+        let ready = unsafe { libc::poll(&mut fd, 1, 100) };
+        if ready > 0 || (ready < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted) {
+            let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none
+            return;
+        }
+    }
 }
 
 /// #1817: `claude <verb>` under `dir` by [`run_under`](crate::data::accounts::run_under)'s
@@ -2469,7 +2597,7 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
 
 /// #1815: `accounts login`'s steps on `dir`, each saying what it did; whether one failed. A path
 /// that is no folder `accounts add` makes is left as it is
-/// ([`made_number`](crate::data::accounts::made_number)). Whether the login finished is claude's
+/// ([`made_name`](crate::data::accounts::made_name)). Whether the login finished is claude's
 /// answer ([`auth_status`](crate::data::accounts::auth_status)), whatever kind of login it is. Not
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
@@ -2484,8 +2612,8 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
 /// ([`same_login`]), removing neither. A config of its own, or another account's, that cannot be
 /// read is said, and is a failed step, as the same-login check could not be made. Then it gets
 /// the plugin's hooks, then main's trust values
-/// ([`trust_from_main`]), with each line that says what that did.
-fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
+/// ([`trust_from_main`]), with each line that says what that did, and `limits` starts the read of its limits.
+fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&str, &Path)) -> bool {
     use crate::data::accounts;
     let say = |e: &str| crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
     let shown = crate::store::shown(std::path::Path::new(dir));
@@ -2496,7 +2624,7 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
             return true;
         }
     };
-    let Some(n) = accounts::made_number(&home, dir) else {
+    let Some(name) = accounts::made_name(&home, dir) else {
         say(&format!("{shown} is no folder accounts add makes, so it is left as it is"));
         return true;
     };
@@ -2541,16 +2669,15 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
             return true;
         }
     }
-    let name = n.to_string();
     let mut failed = false;
     let home = std::path::Path::new(&home);
     let mut who = None;
-    match accounts::login(&accounts::account_config(home, &name, d)) {
+    match accounts::login(&accounts::account_config(home, name, d)) {
         Ok(Some(l)) => {
             let email = crate::pick::clean(&l.email);
-            crate::out::line(format_args!("account {n} is logged in as {email}, its folder {shown}"));
+            crate::out::line(format_args!("account {name} is logged in as {email}, its folder {shown}"));
             who = Some(email.clone());
-            match same_login(home, &name, &l) {
+            match same_login(home, name, &l) {
                 Ok(others) => {
                     for OtherLogin { name: m, same } in others {
                         match same {
@@ -2572,11 +2699,11 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
             }
         }
         Ok(None) => crate::out::line(format_args!(
-            "account {n} is logged in with no account email (an API key or token login), its folder {shown}"
+            "account {name} is logged in with no account email (an API key or token login), its folder {shown}"
         )),
         Err(why) => {
             say(&format!(
-                "account {n} is logged in, but its config could not be read: {why}, its folder {shown}"
+                "account {name} is logged in, but its config could not be read: {why}, its folder {shown}"
             ));
             failed = true;
         }
@@ -2588,7 +2715,7 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
             failed = true;
         }
     }
-    let trust = trust_from_main(&name, d);
+    let trust = trust_from_main(name, d);
     if let Some(seen) = &trust.seen {
         crate::out::line(seen);
     }
@@ -2599,8 +2726,21 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
             failed = true;
         }
     }
-    setup_token(&name, dir, who.as_deref());
+    // after the trust's copy, as this claude writes the same .claude.json
+    limits(name, d);
+    setup_token(name, dir, who.as_deref());
     failed
+}
+
+/// Reads the limits of the new account `name` once, beside the window's other steps, so that the accounts picker has
+/// them. It says nothing: the picker asks again and says why. It ends its claude once `over` is set or the window hung up.
+fn limits_once(name: &str, dir: &Path, over: &std::sync::atomic::AtomicBool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let var = |k: &str| std::env::var(k).ok();
+    if let Ok(root) = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()) {
+        let go = || !over.load(SeqCst) && !HUNG_UP.load(SeqCst);
+        let _ = crate::data::accounts::usage::ask(&root, name, Some(dir), &crate::panel::request::claude_path(), go);
+    }
 }
 
 /// #1817: the setup-token step of a window whose account is logged in, offered and skipped by
@@ -2612,15 +2752,13 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
 /// exit 0 asks for no paste. Once it ran, the token it drew goes from the screen and the window's
 /// tmux history ([`clear_window`]), and so does each tmux buffer that holds exactly the kept token
 /// ([`drop_token_buffers`]). None of this fails the window: its lines are fixed words, none holds
-/// a byte of the paste, and the token goes to its file alone. The offer's answer is read as the
-/// paste is, with echo off ([`secret_line`](crate::backend::secret_line)), so nothing typed there
-/// is drawn, and to the end of its line, so no tail of it is left for the Enter read. Ctrl-C there,
-/// or during the steps before it, ends it with no setup-token run, and a read that fails is said.
-/// A hangup mid-line is no answer: the read gives its Err, said as `could not be read: the terminal
-/// closed before Enter`. A `y` that Enter ended counts only while the window is there ([`HUNG_UP`]),
-/// for a hangup that lands between that read and this check, where the `y` path would print its
-/// sign-in line and clear a closing window. [`claude_child`] kills a setup-token started after a
-/// hangup, and a paste read as the window closed writes nothing.
+/// a byte of the paste, and the token goes to its file alone. The offer's answer is no secret, so it
+/// shows as it is typed ([`shown_line`](crate::backend::shown_line)). One that is neither a yes nor a no
+/// is asked once more. Ctrl-C there, or during the steps before it, ends it with no setup-token run, and
+/// a read that fails is said. In each of these cases a token may have been pasted too early, so the screen
+/// and the history are cleared, and what is left of the paste is dropped. After a hangup ([`HUNG_UP`]) no
+/// answer counts. [`claude_child`] kills a setup-token started after a hangup, and a
+/// paste read as the window closed writes nothing.
 fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
     let later = || {
@@ -2628,33 +2766,41 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
             "no setup-token kept; run \"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts token {name} later to keep one"
         ))
     };
-    crate::out::print(format_args!(
-        "Keep a setup-token for account {name}, for a switch through the account mod? y to start, Enter to skip: "
-    ));
-    // A Ctrl-C during the steps before it, the hooks or the trust copy, stops the offer too.
-    let answer = if CTRL_C_AFTER_LOGIN.load(SeqCst) {
-        Err(crate::backend::INTERRUPTED.to_string())
-    } else {
-        crate::backend::secret_line(libc::STDIN_FILENO, OFFER_CAP)
-    };
-    // Enter was not echoed, so this ends the prompt's line.
-    crate::out::line("");
-    match answer {
-        Err(why) if why == crate::backend::INTERRUPTED => {
-            crate::out::line("the setup-token offer was stopped by Ctrl-C");
-            later();
-            return;
+    let mut wrong = false;
+    loop {
+        crate::out::print(format_args!(
+            "Keep a setup-token for account {name}, for a switch through the account mod? Type y and Enter to start, or only Enter to skip: "
+        ));
+        let answer = crate::backend::shown_line(libc::STDIN_FILENO, OFFER_CAP, || CTRL_C_AFTER_LOGIN.load(SeqCst));
+        if HUNG_UP.load(SeqCst) {
+            return later();
         }
-        Err(why) => {
-            crate::out::line(format_args!("the setup-token offer could not be read: {why}"));
-            later();
-            return;
+        let word = answer.map(|a| String::from_utf8_lossy(&a).trim().to_lowercase());
+        match word.as_deref() {
+            Ok("y" | "yes") => break,
+            Ok("" | "n" | "no") => return later(),
+            _ => {}
         }
-        Ok(a) if String::from_utf8_lossy(&a).trim() == "y" && !HUNG_UP.load(SeqCst) => {}
-        Ok(_) => {
-            later();
-            return;
+        // Anything else may be a token, or the first line of a paste that holds one, and it is drawn.
+        crate::backend::flush_input();
+        match clear_window() {
+            Ok(()) => crate::out::line("This window was cleared, in case a token was pasted here."),
+            Err(why) => crate::out::line(format_args!("\n{why}; close this window to drop it")),
         }
+        if let Err(why) = word {
+            if why == crate::backend::INTERRUPTED {
+                crate::out::line("the setup-token offer was stopped by Ctrl-C");
+            } else {
+                crate::out::line(format_args!("the setup-token offer could not be read: {why}"));
+            }
+            return later();
+        }
+        if wrong {
+            crate::out::line("That wasn't y either, so this step is skipped.");
+            return later();
+        }
+        wrong = true;
+        crate::out::line("That wasn't y, so here is the question once more.");
     }
     let who = email.map_or_else(|| format!("account {name}'s login"), str::to_string);
     crate::out::line(format_args!(
@@ -2685,10 +2831,9 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     }
 }
 
-/// #1817: the cap the setup-token offer gives [`secret_line`](crate::backend::secret_line), which
-/// keeps cap + 1 bytes of a longer line and reads the rest of it and drops it, so none is left for
-/// the window's Enter read.
-const OFFER_CAP: usize = 64;
+/// The bytes of an answer to the setup-token offer. The rest of a longer line is read and dropped, so none
+/// is left for the window's Enter read.
+const OFFER_CAP: usize = 16;
 
 /// #1817: how a child ended, in a line's words: its exit code, or the signal that ended it.
 fn end_of(st: std::process::ExitStatus) -> String {
@@ -2737,9 +2882,9 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
     (vec![], false)
 }
 
-/// #1817: the window's screen, then its tmux history, cleared, so the token `claude setup-token`
-/// drew stays in neither: `send-keys -R`, which tmux(1) gives as "-R causes the terminal state to
-/// be reset", and which clears the pane's screen, then `clear-history`, in one tmux call, so tmux
+/// #1817: the window's screen, then its tmux history, cleared, so a token that `claude setup-token`
+/// drew, or that was pasted at the offer, stays in neither: `send-keys -R`, which tmux(1) gives as
+/// "-R causes the terminal state to be reset", and which clears the pane's screen, then `clear-history`, in one tmux call, so tmux
 /// runs them in that order. The screen goes first, as a tmux with `scroll-on-clear` moves a
 /// cleared screen into the history. The pane is the
 /// window's own, `TMUX_PANE`, taken only as a pane id ([`is_pane_id`](crate::board::is_pane_id)),
@@ -2875,7 +3020,7 @@ struct Trust {
 
 /// #1815, #1816: main's trust values into account `name` at `dir`
 /// ([`copy_trust`](crate::data::accounts::trust::copy_trust), main's config under `HOME`), once the
-/// board can tell that no claude runs on it ([`agents_on`](crate::data::agents_on)). While one runs
+/// board can tell that no claude uses it ([`agents_in`](crate::data::agents_in)). While one runs
 /// there, or when the board cannot tell, it copies none and says why. The one rule for Add account,
 /// `accounts start` and `accounts switch` (#1725).
 fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
@@ -2884,7 +3029,7 @@ fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
         seen: None,
         copy: Err(why),
     };
-    match crate::data::agents_on(name) {
+    match crate::data::agents_in(name) {
         Err(e) => not(format!(
             "the board cannot tell whether a claude runs on account {name}, so no trust was copied: {e}"
         )),

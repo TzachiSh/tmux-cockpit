@@ -20,14 +20,15 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | An idle pane gets the review typed, not submitted | `tmux-review --deliver: the composed review lands typed-but-unsent` | tests/run.sh |
 | 1 | Review text reaches only an agent pane (the early guards) | `tmux-review --deliver: guards refuse before anything is pasted` | tests/run.sh |
 | 1 | Review text reaches only its own pane: two deliveries at once do not cross | `tmux-review --deliver: concurrent deliveries do not cross-wire panes` | tests/run.sh |
-| 1 | A review reaches only its own server's pane, though another server has a pane of that number | `tmux-review: two servers with a pane of one number keep their reviews apart (#3357)` | tests/run.sh |
+| 1 | A review reaches only its own server's pane, though another server has a pane of that number, at the same time or after a restart | `tmux-review: two servers with a pane of one number keep their reviews apart (#3357)` | tests/run.sh |
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
 | 1 | Panel text reaches only its own pane, and Put in pane submits nothing when Enter is pressed again or held | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | Send now submits no words that somebody else typed in Claude's box | `Send now sends nothing while words are typed in Claude's box, until a yes, and a suggestion there is no such words` | tests/run.sh, the cockpit-panel block |
+| 1 | An answer from the board reaches its own ask, and one for an older ask is not sent | `a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not` | tui/tests/ask.rs |
+| 1 | A message from the board goes once and only to the agent it names, and its words are kept when that agent's pane closes | `a message goes once, to the agent the box names, also when the board closes right after the Enter, and its keys are text` | tests/run.sh |
 | 1 | Words put in a pane run nothing, also with a line end after them | `#3215: words with a line end after them go into a shell that brackets no paste, and are not run` | tests/run.sh, the cockpit-panel block |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
 | 1 | Another agent in front of a stopped claude gets its own review, and the claude's stays queued | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
-| 1 | The notice of a message to a name goes to the session that name means, looked up once | `a name is asked for its session once, and the count, the send and the wake take that id` | mods/cockpit-events/tests/send.test.ts |
 | 1 | A bare name means the sender's own project, `project/Name` another one, and an unclear name reaches nobody | `each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices` | tests/run.sh |
 | 1 | A queued review is handed over once, at the next Stop | `review-gate plugin: a queued review is the Stop's whole additionalContext` | tests/run.sh |
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
@@ -42,6 +43,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | A menu that opens between the panel's paste and its Enter gets no Enter | `#3198: a menu that opens between the paste and the Enter gets no Enter, and a buffer keeps the text` | tests/run.sh, the cockpit-panel block |
 | 1 | A panel send to a pane with a shell in front of its claude asks twice, and the first yes sends nothing | `#2875: a shell in front asks twice: the first yes sends nothing, the second sends` | tests/run.sh, the cockpit-panel block |
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
+| 2 | A question that ends while you type an answer, also after an Enter sent it, keeps the keys, so no letter opens the kill question or says yes to it | `a_question_that_ends_under_the_typing_keeps_the_keys_until_enter_or_esc` | tui/tests/ask.rs |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A kill's question, the board's, the sessions popup's and the menu's, names or counts every agent it ends, and a yes to an old question asks again; the menu's kill goes to the pane it was asked about, and a click on a floating pane's `[x]` to that pane, at once for an idle shell; a tap on `[u]` leaves the same pane active | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A close of the pane in front ends the open panel, not the pane it is for | `#3062: a close of the pane in front ends the panel, not the pane it is for` | tests/run.sh, the block of a closed panel's draft |
@@ -91,13 +93,13 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | The repo path of the review's d delivery runs nothing through run-shell | `tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329)` | tests/run.sh |
 | 4 | Text from a pane cannot pose as one of cockpit's own sections: a closing tag and a quote come out escaped | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | Redaction on the envelope road, both passes: a key glued to a word by a direction control, or with one inside it, in each redacted section | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
-| 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
+| 5 | The redaction patterns: a token shape is the secret itself, and a password that only its place tells, in an address or behind a program's flag, goes without the name and the host, in a command broken into rows too | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a named secret keeps its name and loses its value (password:, Bearer, API-KEY =, token=) | `a_named_secret_keeps_its_name` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a _-joined, camelCase or quoted secret name has its value hidden | `a_quoted_or_camelcase_secret_name_has_its_value_hidden` | tui/tests/panel_core.rs |
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the panel's state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the template road: the call for "Reuse it" gets no secret, only words the text holds become places, and its changes and the places picked by hand come back after the panel ends | `a_text_is_made_reusable_with_its_secrets_hidden` | tui/tests/panel_request.rs |
-| 5 | Redaction on the board's and the info screen's road: what an agent does, said and was asked | `an_agents_words_hold_no_secret` | tui/src/data/words.rs (inline) |
+| 5 | Redaction on the board's and the info screen's road: what an agent does and runs in the background, said and was asked | `an_agents_words_hold_no_secret` | tui/src/data/words.rs (inline) |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the road of a repair's preview: a secret in the user's own hooks and status line, after a line break, in quotes, by its key and by the flag before it | `a_secret_in_a_shown_change_is_hidden` | tui/src/settings/claude.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
@@ -120,6 +122,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Add account's window clears a kept setup-token from its screen, history and buffers | `Add account's window clears a kept setup-token from its screen, history and buffers (#1817)` | tests/run.sh |
 | 5 | `--tools ""` and the deny list really stop an edit or a command | none yet: the argv checks above only, a real Claude Code proves it |  |
 | 6 | A pane shows the account it bills | `accounts switch, cut on its bill file's name, holds what it says (#2774)` | tests/run.sh |
+| 6 | The board names the account that pays, and never a wrong one | `the_list_names_each_agents_account` | tui/tests/data.rs |
 | 6 | A billed pane's request goes out on the billed token | `a model request goes out on the billed token` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A bill that cannot be set up sends nothing on the login | `a hook that fails before the send refuses the request, and nothing goes on the login` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
@@ -159,6 +162,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | Waiting for you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
 | 7 | Waiting for you is never hidden: the bar of each session of a group says that an agent waits elsewhere | `#3097: each session of a group says that an agent waits elsewhere` | tests/run.sh |
 | 7 | Waiting for you is never hidden: a tab row that tmux cuts says that an agent past the cut waits | `#3101: where tmux cuts the tab row, its sign says` | tests/run.sh |
+| 7 | Waiting for you is never hidden: an agent that moves into another window shows it there, and not in the window it left | `an agent that waits for you takes its sign along into another window` | tests/run.sh |
 | 7 | Waiting for you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
 | 7 | Waiting for you is never hidden: who waits is on top when the board opens, one that starts to wait never stays under the done line, and while the board is open no row moves and a digit stays with its agent, on the tiles and on the rows over the done line; one with all its agents done and hidden stays open and has none for a key | `who_waits_is_on_top_and_no_row_moves` | tui/tests/board.rs |
 | 7 | A claude stopped behind codex keeps its question, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_question_stays` | tui/tests/data.rs |
@@ -166,7 +170,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves the agent waiting for you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane reads running only while its own turn runs, `behind` while something still runs after it, and done with only a watched page left. A subagent's late call changes nothing, one that ended is never taken for an idle teammate at work, a teammate whose turn failed no longer counts, and after Esc a shell that lives on still counts | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
-| 7 | After Esc, a task whose end the transcript holds does not count as running | `the_tasks_that_ended_since_a_turn_began_are_read_back` | tui/src/data/transcript.rs |
+| 7 | A task of any kind whose end the transcript holds does not count as running, after Esc and on the board, and a subagent that got more work since does | `the_tasks_that_ended_since_a_turn_began_are_read_back` | tui/src/data/transcript.rs |
 | 7 | The circle in a drawn tab empties with the age of what still runs, by the oldest agent of the window | `a tab's circle empties after 30 minutes, 1, 3 and 5 hours` | tests/run.sh |
 | 7 | A job in front of a claude that ended is not judged quiet by that claude's transcript | `a job in front of an ended claude is not quiet by the old transcript` | tests/run.sh |
 | 7 | A turn with nothing new for 12 minutes reads quiet, also while Claude Code writes rows of its own to the transcript | `a_turn_stays_quiet_while_only_records_are_written` | tui/src/poll/tick.rs |
@@ -269,20 +273,33 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | calculation | A diff git cannot read is said, never shown as no changes, in the popup and to --request | `a diff that cannot be read is said, not shown as a clean tree (#944)` | tests/run.sh |
 | calculation | `fmt_dur` (beyond the countdown above), `ctx_text` and `fold::context` | none yet |  |
 | calculation | A template's text with its values cut out | `a_template_holds_the_text_with_its_values_cut_out` | tui/src/panel/reuse.rs |
-| mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
 
 | Flow | Check | Where |
 |---|---|---|
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | board | `the_live_screen_leaves_the_list_and_gives_its_rows_back` | tui/tests/board.rs |
 | board | `the_list_never_moves_by_itself` | tui/tests/board.rs |
-| messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
+| messages between claudes | `a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
+| messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |
+| messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once` | tests/run.sh |
+| messages between claudes | `the_sweep_takes_a_message_a_week_after_it_was_read_or_a_month_after_it_was_sent` | tui/src/msg.rs |
+| messages between claudes | `a body of 16384 bytes arrives whole, and one byte more stores nothing` | tests/run.sh |
+| messages between claudes | `message: a send hands the board its text on stdin and wakes the agent at its address` | mods/cockpit-events/tests/message.test.ts |
+| messages between claudes | `three wakes pass and the fourth is taken, with the limit in its words` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a wake that does not get there says that the message is stored` | mods/cockpit-events/tests/message.test.ts |
+| messages between claudes | `message: the third wake in a row tells the board that the agent takes no more` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: two wakes for one message wake the agent once and count once` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: an agent that comes back gets one line for all that waited, and it counts as one wake` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a line dropped after Esc comes after the next prompt the person sends` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: an agent that is closed wakes its writers, and notices that wait together wake their writer once` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody` | tests/run.sh |
+| messages between claudes | `message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
-| a claude keeps its description current | `a prompt reminds a claude once of a description that is 30 minutes old or has no time, and a new one has up to 45 columns` | tests/run.sh |
+| a claude keeps its description current | `a prompt reminds a claude once of a description that is 30 minutes old or has no time, only in a mode that runs the command without asking, and a new one has up to 45 columns` | tests/run.sh |
 | a `/rename` names the pane | `a /rename in Claude Code names the pane as one typed in tmux does, no agent replaces it, the later of the two typed names wins, and a title that can't be a name or is taken leaves the pane's and says so once, and a session resumed in its pane gets its agent's name back` | tests/run.sh |
 | a session has its pane's name | `Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, Claude Code's variant of it still counts as cockpit's, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane` | tests/run.sh |
 | each claude has a name | `a claude that gave no name or description is asked for none and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays` | tests/run.sh |
-| each claude has a name, and cockpit's own is taken for nobody's | `cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word` | tests/run.sh |
+| each claude has a name, and cockpit's own is taken for nobody's | `cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a start note's words on the name ask for no command` | tests/run.sh |
 | a window shows its agent's name | `a window has its agent's name, one named by hand keeps its own, and so does the user's own format` | tests/run.sh |
 | the Claude toolbar | `the_toolbar_keeps_the_context_at_any_width` | tui/src/hook/statusline.rs (inline) |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
@@ -313,4 +330,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `More exports the changed settings and imports them again after a reset of all` | tests/run.sh, the settings screen's block |
 | settings | `a yes puts it back, keeps a copy, and leaves every entry of the user's own` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
+| accounts | `the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode` | tests/run.sh, the accounts switch restarts block |
+| accounts | `a status line is a reading only when it shows a new answer, also after a /clear and a restart` | tests/run.sh, the accounts switch restarts block |
+| accounts | `the accounts window names the agents of each account, a billed one where its use goes` | tests/run.sh, the accounts switch restarts block |
+| accounts | `an account is renamed with all that names it, never while a claude runs on it, and one that was cut off is put back` | tests/run.sh, the accounts switch restarts block |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |

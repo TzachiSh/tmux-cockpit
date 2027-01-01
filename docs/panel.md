@@ -80,7 +80,7 @@ file and the answer to a private temp file for the paste.
   no call: `⇥` lights it, and `esc` cancels at once.
 - Claude may ask up to 3 multiple-choice questions first (6 for Explain). Each answer is a
   row: Claude's options, with "Recommended" on the one it prefers, "Something
-  else: type it", and "You decide, and say what you assumed". `Enter` answers the lit
+  else: type it", and "You decide". `Enter` answers the lit
   row, and a digit its own row at once. The line under the rows says what the lit one does
   and costs, so a digit of a row that pays only lights it while that line says another
   cost, and the second press answers. "You decide" is also for the questions of a batch
@@ -898,6 +898,10 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   the batch with the best-guess line, in the one call. A cancelled call comes
   back on the question it was chosen on, with the questions after it still to
   answer and the rounds given back.
+  Only a prompt says what Claude decided, in an "Assumed:" line for each point at
+  its end. A message, command, format or steps has no such line: there Claude
+  decides a choice, such as the tone, and leaves a placeholder for a fact only
+  you can give, such as a date.
 - **Closing** keeps the batch: each shown question's place in it, and the
   questions still to come (`ahead`). A state file from before batches has no
   place for a question and no `ahead`, and reads as one question a round.
@@ -1531,10 +1535,7 @@ writes over it, and its text goes to a tmux buffer.
 After the state the file has a line with `pane:` and the claude, then the folder ended by a NUL, and then the text of what
 it holds. The claude and the folder are those that the panel was opened on, and either may be empty. The line is empty when
 the state names the pane of each text it has.
-The 1 MiB counts all of it. Up to version 11 these were four files, `.state`, `.claude`, `.wd` and
-`.text`. The next panel on that server makes one file of them, and a text that can't go into one goes to a tmux buffer.
-A cockpit from before does not know the new file. After a step back to one, the draft stays on disk for up to
-24 h and opens again only in the new version.
+The 1 MiB counts all of it.
 
 The state is version 12: a `cockpit-panel-state 12` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,

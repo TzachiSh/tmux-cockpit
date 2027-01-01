@@ -147,9 +147,11 @@ const ROUNDS_WRITE: usize = 3;
 const ROUNDS_EXPLAIN: usize = 6;
 const BEST_GUESS: &str = "(no preference - use your best guess and state the assumption)";
 /// The one retry a write gets when it asks with no questions left: still no
-/// guess at what only the user knows (#503).
+/// guess at what only the user knows (#503). It can go out in the turn of [`BEST_GUESS`], so it
+/// leaves the points of that answer to the prompt's own rule for them (#515).
 pub(super) const WRITE_NOW: &str = concat!(
-    "(no questions left: write it now without guessing what only I know: have Claude Code ",
+    "(no questions left: write it now. A point I left to your best guess follows your rule for that. ",
+    "For anything else that only I know, do not guess: have Claude Code ",
     "come back to me with the options for it first, or leave a placeholder for it)"
 );
 
