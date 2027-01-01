@@ -10,7 +10,7 @@ use crate::panel::capture::{ErrOut, bounded, ended_while};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The age, in seconds, past which a reading is asked again and says how old it is.
 pub(crate) const FRESH: u64 = 5 * 60;
@@ -33,7 +33,7 @@ pub enum Why {
     Old,
     /// A login with no plan, such as an API key's: Claude Code makes no report for it.
     NoPlan,
-    /// No answer in [`WAIT`].
+    /// No answer in [`WAIT`], or no version in [`VERSION_WAIT`].
     Late,
     /// Anything else. The log says what.
     Failed,
@@ -46,7 +46,7 @@ impl Why {
             Why::NoLimits => "Claude Code gave no limits",
             Why::Old => "Claude Code is too old",
             Why::NoPlan => "this login has no plan limits",
-            Why::Late => "no answer in 60 s",
+            Why::Late => "no answer in time",
             Why::Failed => "Claude Code could not be asked",
         }
     }
@@ -99,15 +99,23 @@ pub(crate) fn model(root: &Path, name: &str, now: u64) -> Option<Model> {
     })
 }
 
-/// Whether `reading` is to be asked again at `now`: none, no reading, or older than [`FRESH`].
-pub(crate) fn stale(reading: &super::Kept, now: u64) -> bool {
-    let at = reading.as_ref().ok().and_then(|r| crate::data::reading_fields(r.as_deref()?));
-    at.is_none_or(|(at, _)| now.saturating_sub(at) > FRESH)
+/// When `name` was last asked: the time of its model's file, which [`keep`] writes with no model too.
+fn asked(root: &Path, name: &str) -> Option<SystemTime> {
+    std::fs::metadata(model_path(root, name)).and_then(|m| m.modified()).ok()
 }
 
-/// Whether the claude at `claude` has the report. Asked first, since an older one may read `/usage` as a prompt.
-pub(crate) fn has_report(claude: &str, go: impl Fn() -> bool) -> Result<(), Why> {
-    let mut c = Command::new(claude);
+/// Whether `name`, whose reading is `reading`, is to be asked at `now`: no reading, one older than [`FRESH`], or
+/// not asked for so long. The status line renews the reading alone, and the limit of one model comes only from here.
+pub(crate) fn stale(root: &Path, name: &str, reading: &super::Kept, now: u64) -> bool {
+    let read = reading.as_ref().ok().and_then(|r| crate::data::reading_fields(r.as_deref()?));
+    let asked = asked(root, name).and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    let old = |at: Option<u64>| at.is_none_or(|at| now.saturating_sub(at) > FRESH);
+    old(read.map(|(at, _)| at)) || old(asked.map(|t| t.as_secs()))
+}
+
+/// Whether the claude that [`account`] starts has the report. An older one may read `/usage` as a prompt, which costs.
+fn has_report(dir: Option<&Path>, claude: &str, none: &Path, go: impl Fn() -> bool) -> Result<(), Why> {
+    let mut c = account(dir, claude, none);
     c.arg("--version");
     let said = run(c, VERSION_WAIT, go)?;
     match crate::data::transcript::version(&String::from_utf8_lossy(&said)) {
@@ -133,15 +141,22 @@ fn run(c: Command, wait: Duration, go: impl Fn() -> bool) -> Result<Vec<u8>, Why
     }
 }
 
-/// `/usage` of the account whose claude runs under `dir`, in the empty folder `none`. Safe mode starts no hook,
-/// plugin or MCP server, so the run is no agent of cockpit's. It reads much, so it runs at the lowest priority.
-fn command(dir: Option<&Path>, claude: &str, none: &Path) -> Command {
-    use std::os::unix::process::CommandExt;
+/// `claude` for the account whose claude runs under `dir`, in the empty folder `none`. The version check and the
+/// question both start it here: `claude` can be a script that picks its version by the folder or the environment.
+fn account(dir: Option<&Path>, claude: &str, none: &Path) -> Command {
     let mut c = Command::new(claude);
-    c.args(["-p", "/usage", "--output-format", "stream-json", "--verbose", "--safe-mode"]);
-    c.args(["--no-session-persistence", "--tools", ""]);
     super::as_account(&mut c, dir, none);
     c.current_dir(none).env_remove("TMUX").env_remove("TMUX_PANE");
+    c
+}
+
+/// `/usage` of an [`account`]. Safe mode starts no hook, plugin or MCP server, so the run is no agent of cockpit's.
+/// It reads much, so it runs at the lowest priority.
+fn command(dir: Option<&Path>, claude: &str, none: &Path) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut c = account(dir, claude, none);
+    c.args(["-p", "/usage", "--output-format", "stream-json", "--verbose", "--safe-mode"]);
+    c.args(["--no-session-persistence", "--tools", ""]);
     // SAFETY: runs between fork and exec, and makes two system calls that take plain integers. One that fails
     // leaves the priority as it is.
     unsafe {
@@ -213,8 +228,7 @@ pub(crate) fn ask(root: &Path, name: &str, dir: Option<&Path>, claude: &str, go:
     crate::store::own_leaf(&folder, crate::store::euid()).or_else(|e| failed(&e))?;
     let lock = folder.join(format!("{name}.ask"));
     let open = || std::fs::OpenOptions::new().create(true).append(true).open(&lock);
-    let asked = || std::fs::metadata(model_path(root, name)).and_then(|m| m.modified()).ok();
-    let before = asked();
+    let before = asked(root, name);
     let _held = loop {
         let held = open().and_then(|f| crate::store::hold(f, libc::LOCK_EX, Duration::from_millis(50)));
         match held {
@@ -224,23 +238,31 @@ pub(crate) fn ask(root: &Path, name: &str, dir: Option<&Path>, claude: &str, go:
             Err(_) => {}
         }
     };
-    if asked() != before {
+    if asked(root, name) != before {
         return Ok(());
     }
+    has_report(dir, claude, &none, &go)?;
     let all = limits(&run(command(dir, claude, &none), WAIT, &go)?)?;
     keep(root, name, &all, crate::data::sessions::now()).or_else(|e| failed(&e))
 }
 
-/// Writes `all` as read at `now`. The reading goes through the status line's own rule ([`plan::note`]), which keeps
-/// a newer one. One that closes the account leaves the mark by which the next status line starts auto mode. The
+/// Writes `all` as read at `now`. A share under the kept one of the same reset is older, or rounded otherwise, as no
+/// share falls before its reset. The kept one then stays, and is as new as this answer. The reading goes through the
+/// status line's own rule ([`plan::note`]). One that closes the account leaves the mark by which the next status line starts auto mode. The
 /// model's file is written last, and with no model too: its time says that the ask is done.
 fn keep(root: &Path, name: &str, all: &Limits, now: u64) -> Result<(), String> {
     let reset = |r: Option<u64>| r.map_or("-".into(), |r| r.to_string());
-    let [five, week] = all
-        .windows
-        .map(|w| w.map_or("-_-".into(), |(used, r)| format!("{used}_{}", reset(r))));
-    let reading = format!("{}_{five}_{week}", now / 60 * 60);
     let kept = |n: &str| super::reading(root, n);
+    let mut windows = all.windows;
+    if let Some((_, was)) = kept(name).ok().flatten().and_then(|k| crate::data::reading_fields(&k)) {
+        for (new, was) in windows.iter_mut().zip(was) {
+            if plan::lower_window(was, *new) {
+                *new = was;
+            }
+        }
+    }
+    let [five, week] = windows.map(|w| w.map_or("-_-".into(), |(used, r)| format!("{used}_{}", reset(r))));
+    let reading = format!("{}_{five}_{week}", now / 60 * 60);
     if let Some(n) = plan::note("", &reading, now, &|_| Some(name.into()), &kept, &|n| due::read(root, n)) {
         match n.edge {
             Edge::None => {}

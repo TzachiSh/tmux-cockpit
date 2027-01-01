@@ -586,8 +586,8 @@ pub(crate) fn name_of(listed: &[(String, PathBuf)], cfg: &str, unseen: bool) -> 
 pub(crate) const UNSEEN: &str = "?";
 
 /// #1603: the state folder's `tmux-cockpit/accounts/`. It holds one file per listed account,
-/// named by it: the newest status-line reading of a pane on that account, as `@panestate_rl`
-/// holds it, and a newline. The status line writes it.
+/// named by it: its newest reading, in the form `@panestate_rl` has, and a newline. The status line of a
+/// pane on that account writes it, and so does an answer to `/usage` ([`usage`]).
 pub const DIR: &str = "accounts";
 
 /// #1603: how long past a window's reset its account stays closed, 60 s, for a clock that runs
@@ -831,7 +831,7 @@ pub(crate) fn login_at(name: &str, dir: &Path) -> Result<Option<Login>, String> 
 pub(crate) enum Said {
     /// The file cannot be read, and why.
     Unreadable(String),
-    /// No file: no pane on the account has passed its allowance to the status line yet.
+    /// No file: no status line and no `/usage` has given its limits yet.
     Nothing,
     /// The file's text, which is no reading.
     NotReading(String),

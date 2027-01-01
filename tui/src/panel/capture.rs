@@ -391,13 +391,14 @@ pub(crate) fn end_all() {
 /// A call dropped unfinished, on an early return say, is killed with its group.
 impl Drop for Git {
     fn drop(&mut self) {
-        LIVE.fetch_sub(1, Ordering::SeqCst);
         if matches!(self.child.try_wait(), Ok(None)) {
             // Not reaped yet, so the pid and its group are still this child's.
             // SAFETY: killpg takes a plain integer and touches no memory.
             unsafe { libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL) };
             let _ = self.child.wait();
         }
+        // last, as [`end_all`] lets the process exit at 0
+        LIVE.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

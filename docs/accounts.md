@@ -48,12 +48,12 @@ when tmux cut its read of the pane.
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
   state folder (`XDG_STATE_HOME`, else `~/.local/state`), from the status line of any pane on
-  that account. A pane whose last answer came before another's, and whose reading gives a window
+  that account, and from the accounts picker, which asks for it (below). A pane whose last answer came before another's, and whose reading gives a window
   a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
   window 99.01% used reads 100%. A line says `no reading` when no pane on the account has
-  passed a reading yet, `reset since its reading` when each window of its reading has reset
+  passed a reading yet and the picker has read none, `reset since its reading` when each window of its reading has reset
   since, `cannot read its reading: <why>` for a file it cannot read, and
   `not a reading: "<text>"` for one that holds no reading.
   So does an `accounts/` folder that is a link, another user's or open to others: no
@@ -78,14 +78,16 @@ chosen account. Where there is no room for the header, as on a phone, each row h
 window has its time. The popup is as wide as the emails need and as high as its rows, and no column moves when an answer comes.
 
 **How it gets the limits.** It opens with the readings that are kept. It asks each account whose reading is more than
-5 minutes old, all at once, and `r` asks all of them. Add account asks once after the login. Nothing asks in the background.
+5 minutes old, or that it has not asked for 5 minutes, as only its own question gives the limit of one model. It asks them all at once, and `r` asks all of them. Add account asks once after the login. Nothing asks in the background.
 The question is `claude -p /usage`, which makes no model request and uses nothing of the limits. It needs Claude Code 2.1.273.
 It runs in safe mode, so it starts no hook, plugin or MCP server, in the empty folder `tmux-cockpit/anthropic-none`, with
 the environment of the login check below. Cockpit never reads the login's token. The 5-hour and the weekly limit go
-into the account's reading, the file the status line writes too, and the newer one wins. The limit of one model goes into
+into the account's reading, the file the status line writes too, and the newer one wins. A share never falls before its reset, so a lower one
+under the same reset leaves the kept share, and the row is as new as the answer. The limit of one model goes into
 `tmux-cockpit/accounts/<name>.model`, and the status line doesn't know it, so it can be older and then says so. Nothing else
 of the answer is kept. Claude Code first adds up the old conversations of the account's folder, so an account with
-gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker.
+gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
+in the same folder and environment just before, so a `claude` that picks its version by the folder is asked as the one checked.
 
 A row says `reading…` while its account is asked, and how old its reading is once that is over 5 minutes. When the
 limits can't be read, a row with nothing to show says why, and the line under the list says what to do. Claude Code can

@@ -194,14 +194,16 @@ pub enum Edge {
     Drop,
 }
 
-/// #1603: whether `new` gives a window a lower share than `kept` does under the same reset. The status line and
-/// `/usage` can write one reset a second apart.
+/// #1603: whether `new` gives a window a lower share than `kept` does under the same reset.
 fn lower(kept: &str, new: &str) -> bool {
     let (Some((_, k)), Some((_, n))) = (crate::data::reading_fields(kept), crate::data::reading_fields(new)) else {
         return false;
     };
-    let same = |a: &Option<u64>, b: &Option<u64>| a.zip(*b).map_or(a == b, |(a, b)| a.abs_diff(b) < 60);
-    k.iter()
-        .zip(&n)
-        .any(|w| matches!(w, (Some((ku, kr)), Some((nu, nr))) if same(kr, nr) && ku > nu))
+    k.into_iter().zip(n).any(|(k, n)| lower_window(k, n))
+}
+
+/// [`lower`] of one window. The status line and `/usage` can write one reset a second apart.
+pub(crate) fn lower_window(kept: Option<(u8, Option<u64>)>, new: Option<(u8, Option<u64>)>) -> bool {
+    let same = |a: Option<u64>, b: Option<u64>| a.zip(b).map_or(a == b, |(a, b)| a.abs_diff(b) < 60);
+    matches!((kept, new), (Some((ku, kr)), Some((nu, nr))) if same(kr, nr) && ku > nu)
 }
