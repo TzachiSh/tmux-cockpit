@@ -409,7 +409,8 @@ they arrived. `<server>` is the tmux server's pid, `:` and its start. No file go
 come back into the box of the pane that runs the conversation they were typed for, not sent, and the send asks for one more
 `Enter`. A message that was on its way when tmux ended comes back with what its sender said last, in `<file>.said`: one that
 arrived is gone from the box, and of one that was sent with no sign of it the box says `Cockpit can't see whether it was
-sent. Look at its screen`. Until that conversation runs again they stay in their file. Words for a pane with no conversation, as a shell, go to
+sent. Look at its screen`. The file keeps that doubt, here and after any send that ended with no sign of the message: every
+board says it again, also after tmux restarts, until you change the words or send them. Until that conversation runs again they stay in their file. Words for a pane with no conversation, as a shell, go to
 tmux's paste list, and the board says so (#3428). Two boards, as on a computer and a phone, show and
 change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
 while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the
