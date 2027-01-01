@@ -227,9 +227,10 @@ fn whole(email: usize, agents: bool) -> Fit {
     }
 }
 
-/// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email `email_w`: every column.
-/// Then none for the model, beside bars of 10 cells, of 5 or none: the line under the list has it. Then the email's is cut at its end, but [`EMAIL_MIN`] wide at least, or the email is in the title. Then no
-/// header, no agents' column and no times, the floor, whatever `w` is. It never asks what a reading says, so no column moves
+/// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email `email_w`: every column,
+/// with bars of 10 cells, or as many as there is room for, 4 at least, as the share stands beside each. Then none for the
+/// model, beside bars of 10 cells, of 5 or none: the line under the list has it. Then the email's is cut at its end, but
+/// [`EMAIL_MIN`] wide at least, or the email is in the title. Then no header, no agents' column and no times, the floor, whatever `w` is. It never asks what a reading says, so no column moves
 /// when one comes.
 pub fn fit(w: usize, name_w: usize, email_w: usize, agents: bool) -> Fit {
     let all = whole(email_w, agents);
@@ -244,8 +245,10 @@ pub fn fit(w: usize, name_w: usize, email_w: usize, agents: bool) -> Fit {
         email: if room >= EMAIL_MIN { room.min(email_w) } else { 0 },
         ..bare
     };
-    let wide = [all, no_model, Fit { bar: 5, ..no_model }, bare, cut];
-    wide.into_iter().find(|f| f.cells(name_w) <= w).unwrap_or_default()
+    let bars = (4..=all.bar).rev().map(|bar| Fit { bar, ..all });
+    bars.chain([no_model, Fit { bar: 5, ..no_model }, bare, cut])
+        .find(|f| f.cells(name_w) <= w)
+        .unwrap_or_default()
 }
 
 /// The widest of `names` as the rows show them.

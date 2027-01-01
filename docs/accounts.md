@@ -77,7 +77,7 @@ ahead of its pace is low too: a line under the list says when it is used up for 
 In a wide window the limit of one model has a column, `Fable 42%  4d`. Else the line under the list says it for the
 chosen account. Where there is no room for the header, as on a phone, each row has `5h` and `7d` in it, and only a low
 window has its time. The popup is as wide as the emails need and as high as its rows, and no column moves when an answer comes.
-Short of room, as at 97 columns, the bars go before an email is cut, and a low window keeps its `⚠` and its colour.
+Short of room, the bars get shorter, down to 4 cells, before the limit of one model loses its column. As at 97 columns, they go before an email is cut, and a low window keeps its `⚠` and its colour.
 
 With two accounts or more, each row ends with the number of Claude agents in this tmux server that the account pays for, by
 the board's own list: an agent billed to another account counts there. A line of its own under the list names those of the
