@@ -16,9 +16,17 @@ use std::path::{Path, PathBuf};
 pub(crate) mod due;
 pub(crate) mod limit;
 pub(crate) mod trust;
+pub(crate) mod usage;
 
 /// The account of `~/.claude`, Claude Code's default config folder.
 pub const MAIN: &str = "main";
+
+/// The account `name` as a screen shows it: one that is a number alone, as Add account names them, would look like
+/// a key.
+pub(crate) fn shown(name: &str) -> String {
+    let number = name.bytes().all(|b| b.is_ascii_digit());
+    if number { format!("account {name}") } else { name.into() }
+}
 
 /// What every other account's folder in the home folder is named after: `.claude-<name>`.
 const PREFIX: &str = ".claude-";
@@ -193,6 +201,12 @@ pub(crate) const PICK_WAIT: std::time::Duration = std::time::Duration::from_secs
 pub(crate) fn auth_status(dir: Option<&Path>, claude: &str, none: &Path) -> std::process::Command {
     let mut c = std::process::Command::new(claude);
     c.args(["auth", "status"]);
+    as_account(&mut c, dir, none);
+    c
+}
+
+/// `c` with the environment in which a claude uses the login of the folder `dir`, as [`auth_status`] says it.
+fn as_account(c: &mut std::process::Command, dir: Option<&Path>, none: &Path) {
     match dir {
         Some(d) => c.env("CLAUDE_CONFIG_DIR", d),
         None => c.env_remove("CLAUDE_CONFIG_DIR"),
@@ -201,7 +215,6 @@ pub(crate) fn auth_status(dir: Option<&Path>, claude: &str, none: &Path) -> std:
         c.env_remove(v);
     }
     c.env("ANTHROPIC_CONFIG_DIR", none);
-    c
 }
 
 /// #2612: [`no_profile_dir`] under the state folder that `state` (`XDG_STATE_HOME`) and `home`
@@ -618,7 +631,7 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
         .into_iter()
         .flatten()
         .filter(|w| w.used == 100)
-        .map(|w| w.left)
+        .filter_map(|w| w.left)
         .max()
 }
 

@@ -4562,6 +4562,8 @@ aswd=$(cd -P "$(mktmpd)" && pwd); aswh="$aswd/h"; aswf="$aswd/a b'c #d"
 mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_API_KEY-none}' \
+    '[ "$1" != --version ] || { echo 2.1.358; exit 0; }' \
+    '[ "$1 $2" != "-p /usage" ] || { cat "${0%/*}/usage${CLAUDE_CONFIG_DIR##*-}"; exit 0; }' \
     '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @panestate running' \
     '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @cockpit_claude_pid "$$:$(cut -d" " -f22 "/proc/$$/stat")"' \
     'printf "%s\n" "${ANTHROPIC_CONFIG_DIR-unset}" > "$ASWOUT.pcd"' \
@@ -4850,6 +4852,23 @@ until_file "$aswd/log" '*moved from 3 to main*'
 is "#2955: a turn's end whose first start of auto mode tmux loses still restarts the pane on a closed account, once" \
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
+# The accounts window asks account 3's claude for its limits and finds it used up before a status line does:
+# the next status line still starts auto mode.
+asw_mark '0 own'
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -p -t "$aswp" @panestate done \; \
+    set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" >/dev/null 2>&1
+rm -f "$aswd/starts" "$aswd/log" "$aswd/state/tmux-cockpit/accounts/"*
+printf '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":100,"resets_at":"%s"},{"kind":"weekly_all","percent":0,"resets_at":null}]}}}\n' \
+    "$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%S.5+00:00)" > "$aswd/usage3"
+"$TMUX_REAL" -L "$ASW" new-window -d -t t: -n accounts "env HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") \
+    COCKPIT_LOG=$(tq "$aswd/log") COCKPIT_CLAUDE=$(tq "$aswd/zzclaude") $(tq "$COCKPIT_TUI_BIN") accounts pick" >/dev/null 2>&1
+until_cap "$ASW" t:accounts '*account 3*100%*0%*' && aswsee=shown || aswsee=unseen
+"$TMUX_REAL" -L "$ASW" kill-window -t t:accounts >/dev/null 2>&1
+aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+asw_line 4 2; asw_line 5 2   # the limits count from the new claude's next answer on
+until_file "$aswd/log" '*moved from 3 to main*'
+is "the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode" \
+    "shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line
 fi

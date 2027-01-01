@@ -46,7 +46,7 @@ mod dispatch;
 mod env;
 mod event;
 mod input;
-mod plan;
+pub(crate) mod plan;
 pub(crate) mod plugin;
 pub(crate) mod plugins;
 pub(crate) mod review;

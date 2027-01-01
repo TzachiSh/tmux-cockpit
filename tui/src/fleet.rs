@@ -664,41 +664,75 @@ fn picker(managed: &Path) -> i32 {
             Ok(set.map(std::path::PathBuf::from))
         })
         .collect();
-    let ask = move || {
+    let names: Vec<String> = found.accounts.iter().map(|(name, _)| name.clone()).collect();
+    let limits_of = |a: &mut accounts_pick::Account| {
+        a.reading = accounts::reading(&root, &a.name);
+        a.model = accounts::usage::model(&root, &a.name, crate::data::sessions::now());
+    };
+    let ask = |due: Vec<bool>, ended: std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        use accounts_pick::Answer;
         let (tx, answers) = std::sync::mpsc::channel();
-        for (i, set) in dirs.into_iter().enumerate() {
-            let (tx, claude, none) = (tx.clone(), claude.clone(), none.clone());
+        let report = std::sync::Arc::new(std::sync::OnceLock::new());
+        let account = |(i, (set, name)): (usize, (&Result<Option<std::path::PathBuf>, String>, &String))| {
+            let (tx, claude, none, root) = (tx.clone(), claude.clone(), none.clone(), root.clone());
+            let (set, name, due, ended, report) = (set.clone(), name.clone(), due[i], ended.clone(), report.clone());
             std::thread::spawn(move || {
-                let said = set.and_then(|set| {
+                let go = || !ended.load(std::sync::atomic::Ordering::SeqCst);
+                let said = set.clone().and_then(|set| {
                     let status = accounts::auth_status(set.as_deref(), &claude, &none?);
-                    accounts::auth_said(status, accounts::PICK_WAIT, || true)
+                    accounts::auth_said(status, accounts::PICK_WAIT, go)
                 });
-                let _ = tx.send((i, said));
-            });
-        }
-        answers
+                let asks = due && said == Ok(true);
+                let _ = tx.send(Answer::Login(i, said));
+                if let Ok(dir) = set.as_ref().map(Option::as_deref).map_err(drop)
+                    && asks
+                {
+                    let has: &Result<(), accounts::usage::Why> = report.get_or_init(|| accounts::usage::has_report(&claude, go));
+                    let said = has.and_then(|()| accounts::usage::ask(&root, &name, dir, &claude, go));
+                    let _ = tx.send(Answer::Limits(i, said));
+                }
+            })
+        };
+        let threads = dirs.iter().zip(&names).enumerate().map(account).collect();
+        accounts_pick::Round { answers, threads }
     };
     let rows = found
         .accounts
-        .into_iter()
+        .iter()
         .map(|(name, dir)| {
-            let reading = accounts::reading(&root, &name);
-            let limit = accounts::limit::left(&root, &name, crate::data::sessions::now(), || accounts::login_at(&name, &dir));
-            let email = accounts::login_at(&name, &dir).map(|l| l.map(|l| l.email));
+            let limit = accounts::limit::left(&root, name, crate::data::sessions::now(), || accounts::login_at(name, dir));
+            let email = accounts::login_at(name, dir).map(|l| l.map(|l| l.email));
             // #1817: a row has no room for why its config cannot be read, so the log has it
             if let Err(why) = &email {
                 crate::data::log(&format!("accounts pick: {name}: email unknown: {why}"));
             }
-            accounts_pick::Account {
-                name,
+            let mut a = accounts_pick::Account {
+                name: name.clone(),
                 email,
-                reading,
+                reading: Ok(None),
                 limit,
                 login: None,
-            }
+                model: None,
+                asking: false,
+                why: None,
+            };
+            limits_of(&mut a);
+            a.asking = accounts::usage::stale(&a.reading, crate::data::sessions::now());
+            a
         })
         .collect();
-    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask)
+    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask, limits_of)
+}
+
+/// The columns and rows of the accounts picker's popup ([`accounts_pick::wants`]). None of it when there is no
+/// account: the picker says why in any size.
+pub(crate) fn picker_wants() -> (u32, u32) {
+    let found = crate::data::accounts::read().map_or(vec![], |f| f.accounts);
+    let email = |(name, dir): (String, std::path::PathBuf)| {
+        let login = crate::data::accounts::login_at(&name, &dir);
+        (name, login.ok().flatten().map(|l| l.email))
+    };
+    accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>())
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
@@ -2599,8 +2633,25 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
             failed = true;
         }
     }
+    // after the trust's copy, as this claude writes the same .claude.json
+    limits_once(&name, d);
     setup_token(&name, dir, who.as_deref());
     failed
+}
+
+/// Reads the limits of the new account `name` once, beside the window's other steps, so that the accounts picker has
+/// them. It says nothing: the picker asks again and says why. The claude it starts ends with this window.
+fn limits_once(name: &str, dir: &std::path::Path) {
+    let (name, dir) = (name.to_string(), dir.to_path_buf());
+    std::thread::spawn(move || {
+        use crate::data::accounts::usage;
+        let var = |k: &str| std::env::var(k).ok();
+        let root = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?;
+        let claude = crate::panel::request::claude_path();
+        let go = || !HUNG_UP.load(std::sync::atomic::Ordering::SeqCst);
+        let _ = usage::has_report(&claude, go).and_then(|()| usage::ask(&root, &name, Some(&dir), &claude, go));
+        Ok::<_, String>(())
+    });
 }
 
 /// #1817: the setup-token step of a window whose account is logged in, offered and skipped by

@@ -620,7 +620,7 @@ fn now() -> i64 {
 }
 
 /// The leading numeric x.y.z of a version; "2.1" is 2.1.0.
-fn version(s: &str) -> Option<[f64; 3]> {
+pub(crate) fn version(s: &str) -> Option<[f64; 3]> {
     let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
     let n = digits(s);
     let mut v = [s[..n].parse().ok()?, 0.0, 0.0];
