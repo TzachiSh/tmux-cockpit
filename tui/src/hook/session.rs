@@ -9,6 +9,7 @@
 //! only in a tmux pane, with TMUX set too ([`super::env::Env::tmux_pane`], #2069). A nested
 //! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
 use super::event::{Body, HookEvent, Title};
+use crate::data::numbers::{NUMBERS, Numbers};
 use crate::data::{RESTARTED, SANDBOXED};
 use crate::name::{KEPT, Named, OWNED, agents_off, if_agents};
 use std::path::Path;
@@ -106,7 +107,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_at}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_socket}}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_at}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_socket}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_numbers}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -149,17 +150,20 @@ pub struct Had {
     pub titled: String,
     /// #3406: [`SOCKET`](crate::msg::SOCKET) as it is.
     pub socket: String,
+    /// #3439: [`NUMBERS`] as it is.
+    pub numbers: String,
 }
 
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
-/// hand-set folder may hold any byte. The last is the address of its claude. Before it, the ten are the pane's name and its mark, its
+/// hand-set folder may hold any byte. The last two are the address of its claude and the numbers it named. Before them, the ten are the pane's name and its mark, its
 /// description, that one's mark, its branch and its time, whether cockpit gave each of the two, the session's title and
 /// the one cockpit gave it. Before them comes
 /// [`SANDBOXED`], the one before it 1 when the record is, and the one before that 1 when [`RESTARTED`] names the pane's process,
 /// 2 when it names another, and 0 when it is unset.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
+    let (rest, numbers) = rest.rsplit_once('\u{1f}')?;
     let (rest, socket) = rest.rsplit_once('\u{1f}')?;
     let (rest, titled) = rest.rsplit_once('\u{1f}')?;
     let (rest, title) = rest.rsplit_once('\u{1f}')?;
@@ -212,6 +216,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         title: title.into(),
         titled: titled.into(),
         socket: socket.into(),
+        numbers: numbers.into(),
     })
 }
 
@@ -304,6 +309,11 @@ pub fn desc(seen: &Seen, had: &Had) -> Option<String> {
     kept.then(|| crate::name::described(&had.desc).ok()).flatten()
 }
 
+/// #3439: the numbers the pane holds that the conversation of `seen` named.
+pub fn numbers(seen: &Seen, had: &Had) -> Option<Numbers> {
+    Numbers::parse(&had.numbers).filter(|n| n.of(seen.sid.as_deref().unwrap_or(&had.cur)))
+}
+
 /// #3112: the pane's description as cockpit's fill asks for it. One with no mark was set by hand, and stays.
 pub fn held(seen: &Seen, had: &Had) -> crate::name::Desc {
     use crate::name::Desc;
@@ -359,7 +369,8 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// - A new id (#315, #1691): the old transcript, start folder and count of messages dropped, which are not its own
 ///   (/clear, --resume), then the id, then the folder as @cockpit_resume_dir, so the pane never
 ///   has one session's folder with another's id. Last, @cockpit_layout_bump, so the new session
-///   is in a layout save a second later.
+///   is in a layout save a second later. The numbers another conversation named go too ([`NUMBERS`], #3439). Those the
+///   new id named stay: a restart takes the id off the pane before the same one comes back, and a restored pane has none.
 /// - A launch of the id the pane holds ([`Seen::launch`], #2077), as `claude --resume` in the
 ///   pane that ran that session: its folder as @cockpit_resume_dir, then the bump, at each
 ///   launch, so a pane whose id was saved with no folder gets one. A launch with no folder
@@ -437,6 +448,9 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
         c.push(unset("@cockpit_transcript"));
         c.push(unset("@cockpit_resume_dir"));
         c.push(unset(crate::msg::UNREAD));
+        if !had.numbers.is_empty() && numbers(seen, had).is_none() {
+            c.push(unset(NUMBERS));
+        }
         c.push(set("@cockpit_session", sid.clone()));
     }
     // ahead of the claude: once the pane names that, it has the address too, which crate::msg's `own_as` goes by
@@ -583,6 +597,7 @@ mod tests {
             title: String::new(),
             titled: String::new(),
             socket: String::new(),
+            numbers: String::new(),
         };
         let with = |claude| Seen {
             sid: Some(ID.into()),

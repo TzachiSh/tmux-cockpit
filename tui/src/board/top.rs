@@ -7,6 +7,7 @@ use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign
 use crate::behind::{Behind, Kind};
 use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::Changes;
+use crate::data::numbers::Numbers;
 use crate::data::pull::{self, Place, Pull};
 use crate::data::subagents::{Sub, SubState};
 use crate::data::words::Command;
@@ -253,6 +254,9 @@ fn session(p: &Pane, w: usize, th: &Theme) -> Vec<Span<'static>> {
     ]
 }
 
+/// The least the numbers leave of a folder's path.
+const FOLDER_MIN: usize = 12;
+
 /// The folder agent `p` works in: its repo's, else its own. Empty when it has none.
 fn dir(p: &Pane) -> String {
     short(if p.root.is_empty() { &p.dir } else { &p.root })
@@ -323,7 +327,13 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &
     }
     out.push(Line::from([vec![name("Session")], session(p, room, th)].concat()));
     if !dir(p).is_empty() {
-        out.push(Line::from([vec![name("Folder")], folder(p, room, th)].concat()));
+        // the path is cut first, then the numbers go from the last on
+        let least = folder(p, room, th).iter().map(Span::width).sum::<usize>().min(FOLDER_MIN);
+        let all = numbers(p);
+        let some = (1..=all.len()).rev().map(|n| format!("  {}", all[..n].join(" ")));
+        let some = some.into_iter().find(|s| least + s.width() <= room).unwrap_or_default();
+        let folder = folder(p, room - some.width(), th);
+        out.push(Line::from([vec![name("Folder")], folder, vec![Span::styled(some, meta)]].concat()));
     }
     if let Some(first) = p.behind.first().filter(|_| p.state != State::Behind && !p.ended) {
         let mut row = vec![name("Runs")];
@@ -471,6 +481,18 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
 pub(super) fn pull(p: &Pane, ps: &[Pane]) -> Option<String> {
     let place = Place::new(&p.root, fleet::branch(&p.loc))?;
     pull::of(&place, ps.iter().filter_map(|o| o.pr.as_ref())).map(Pull::name)
+}
+
+/// The PR and issue numbers that agent `p` named itself.
+fn numbers(p: &Pane) -> Vec<String> {
+    p.numbers.as_ref().map(Numbers::names).unwrap_or_default()
+}
+
+/// The number that tells agent `p` from the others in the list: its branch's pull request, unless it shares that with another
+/// of `ps`, else the first one it named itself.
+pub(super) fn number(p: &Pane, ps: &[Pane]) -> Option<String> {
+    let pull = if shares(p, ps) { None } else { pull(p, ps) };
+    pull.or_else(|| numbers(p).into_iter().next())
 }
 
 /// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch with
@@ -648,6 +670,10 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             rows.extend(text(&dir(p), meta));
         }
         part(&mut out, head("Folder", meta), rows);
+    }
+    let all = numbers(p).join(" ");
+    if !all.is_empty() {
+        part(&mut out, head("Numbers", meta), text(&all, value));
     }
     let work = p.work.as_ref().filter(|_| !shares(p, ps));
     if shares(p, ps) {
