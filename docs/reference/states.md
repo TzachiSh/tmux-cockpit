@@ -1486,7 +1486,7 @@ one at the next launch of claude in it. Such an id was saved before `@cockpit_re
 existed, by a `Stop` first (it drops the option and writes none), or with
 a `cwd` the hook refused. `compact`, a prompt and a cd leave the folder, as their `cwd` follows
 the agent. A new `session_id`, and a launch with a valid folder, also run `@cockpit_layout_bump`,
-the event bump the `window-linked` and `after-split-window` hooks run, so the session is in a
+the event bump the `window-linked`, `pane-moved` and `after-split-window` hooks run, so the session is in a
 layout save a second later (docs/layouts.md "Layout saves"). A prompt, a cd or a `compact` in the
 same session runs none. The bump is in cockpit-tui's hook, the one place that decides an id is
 new or claude launched. It comes after `@cockpit_resume_dir`, so the save
