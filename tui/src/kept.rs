@@ -1,7 +1,7 @@
 //! Words that a person typed and did not send, and the tmux server they were kept under (#3428). A file in `panel/` of
 //! the state folder is named `<server>-<pane number>...`, and the server is its pid, `:` and its start, as tmux says
 //! them. A pane's number comes again with the next server, so words whose server is gone are nobody's by their name.
-//! They belong to the conversation they were typed for: the pane that runs it takes them back ([`one_of`]). Words
+//! They belong to the conversation they were typed for: the pane that runs it takes them back ([`for_conversation`]). Words
 //! with no conversation go to tmux's paste list, where the board and the panel's wrapper put those of a closed pane.
 
 use std::path::{Path, PathBuf};
