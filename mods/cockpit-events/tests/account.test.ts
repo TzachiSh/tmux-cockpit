@@ -148,7 +148,7 @@ function world($: Engine, on: On, w: World = {}) {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  // What the start hook's other parts need (send.js, wakes.js, the draft mark's box read in
+  // What the start hook's other parts need (message.js, wakes.js, the draft mark's box read in
   // draft.js), which these tests leave alone.
   on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
   on('session.id', () => ({ value: `sid${pane}` }))

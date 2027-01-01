@@ -623,7 +623,7 @@ fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
 
 /// The mod came back: it was loaded, its session changed, or the person typed after its limit. The pane says that it
 /// takes wakes, and the answer is one JSON object: the one line for all that waits and was not told to this session in
-/// this process, and the address to send it to, or nothing.
+/// this process, or nothing. The mod submits it as a prompt, as Claude Code sends no message to the own session.
 fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     let (pane, claude) = own_as(w, me, HOOK_WAIT)?;
     say_mail(&pane, &claude, "open")?;
@@ -635,10 +635,7 @@ fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     if rows.is_empty() {
         return Ok(json!({}));
     }
-    let read = crate::layout::pane_read("mail read", &pane, &format!("#{{{SOCKET}}}"))?.unwrap_or_default();
-    let socket = read.strip_prefix(&claude).and_then(|v| v.strip_prefix(' '));
-    let socket = socket.ok_or("the SessionStart hook wrote no address of this claude")?;
-    Ok(json!({ "to": format!("uds:{socket}"), "text": waiting(&rows, &panes, me) }))
+    Ok(json!({ "text": waiting(&rows, &panes, me) }))
 }
 
 /// The marker that message `id` was told to `claude`, in the folder of the session it was told to.

@@ -9,7 +9,7 @@
 // when it ends. A prompt the person sends, typed at the terminal, through Remote Control or as a
 // Slack ping, sets it back to 0, and a wake that finds no count is taken.
 import { sessionHex } from './map.js'
-import { ask, wakeUp } from './message.js'
+import { ask } from './message.js'
 
 const LIMIT = 3
 // The words a taken wake is logged with (session.receive's `consumed`).
@@ -25,8 +25,9 @@ const NOT_RESET = 'the wake count could not be set back to 0'
 export const PERSON = [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'slack-ping' }]
 
 const SEEN = 'this session was told of the message already'
-// A wake that ends so is of one message. Any other is of all that wait.
-const ONE = /: message read ([0-9a-f]{32})$/
+// The message a wake is of. A delivery's text stands in a <cross-session-message> tag, and the sender's
+// summary comes before these words, so they count at the end alone.
+const ONE = /: message read ([0-9a-f]{32})\s*(?:<\/cross-session-message>\s*)?$/
 
 // The session's key: wakes/ and its id as 32 hex digits, the form `cockpit-msg who` prints.
 const wakeKey = id => 'wakes/' + sessionHex(id)
@@ -47,6 +48,9 @@ const judge = n => {
 // One read of the count and the write after it at a time, so two wakes at once cannot both read
 // 2. A module variable: a reload starts a new queue.
 let queue = Promise.resolve()
+// Claude Code drops what a mod submits after Esc, until the person sends something. The messages
+// stay unread, and the line for them comes after that prompt.
+let isOwed = false
 const inTurn = step => {
   const run = queue.then(step)
   queue = run.catch(() => {})
@@ -74,12 +78,14 @@ export const wakes = on => {
   // MatcherOne, or an array of them matched as one-of" (API types, MatcherValue), and "an array is
   // any-of" (API types, Matcher). It enters at once: the reset joins the queue and nothing waits
   // for it, as turn.complete does not wait for its push, so a wake that holds the queue never
-  // holds the person's prompt.
+  // holds the person's prompt. What waited for the person is told once their prompt is in.
   on('prompt.submit',
     { origin: PERSON },
     async ($, e, next) => {
-      void inTurn(() => reset($)).catch(() => {})
-      return next(e)
+      const freed = inTurn(() => reset($))
+      const done = await next(e)
+      void freed.then(is => (is ? comeBack($) : undefined)).catch(() => {})
+      return done
     })
   // A /clear, a /resume, a /branch or a rewind swaps the conversation, and no session.start fires
   // for it. session.load "Fires when the conversation is about to be swapped", and "`next(e)`
@@ -124,21 +130,36 @@ export function countAtStart($) {
 
 // The session can be woken: it started, its mod was loaded again, a swap gave it another
 // conversation, or its person typed after the limit. Its senders hear that from now on, and if
-// messages came that it was not told of, it wakes itself once with one line for all of them. The
-// board waits for the SessionStart hook, which may run after this, so nothing here holds the queue
-// or a start. At the limit it only says so. Without the board nobody can send either, so a failure
-// goes to the debug log.
+// messages came that it was not told of, it wakes itself once with one line for all of them. That
+// is a prompt of this mod, as Claude Code refuses a message to the own session, and it counts as a
+// wake. The board waits for the SessionStart hook, which may run after this, so nothing here holds
+// the queue or a start. At the limit it only says so. Without the board nobody can send either, so
+// a failure goes to the debug log.
 export async function comeBack($) {
   try {
     if (!(await $.env.get('TMUX_PANE'))) return
     if ((await $.store.get(wakeKey(await $.session.id()))) >= LIMIT) return void (await ask($, 'full'))
-    const { to, text } = JSON.parse(await ask($, 'back'))
-    // The one place that sends to the own session
-    const why = to === undefined ? null : await wakeUp($, to, text)
-    if (why !== null) throw new Error(why)
+    const { text } = JSON.parse(await ask($, 'back'))
+    if (text === undefined) return
+    const done = await $.prompt.submit({ text, wait: false })
+    isOwed = done.drop !== undefined
+    if (!isOwed) await inTurn(() => toldAll($))
   } catch (err) {
     $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
   }
+}
+
+// The line for all that waited is in: each of them is told, and it counts as one wake.
+async function toldAll($) {
+  await ask($, 'told')
+  const key = wakeKey(await $.session.id())
+  await woken($, key, await $.store.get(key))
+}
+
+// One wake more than `n`. The senders hear of the last one.
+async function woken($, key, n) {
+  await $.store.set(key, n + 1)
+  if (n + 1 >= LIMIT) await ask($, 'full').catch(() => {})
 }
 
 // Takes the wake judge gives a reason for, and counts it only once it is queued: a delivery a
@@ -148,16 +169,13 @@ async function wake($, e, next) {
   const n = await $.store.get(key)
   const why = judge(n)
   if (why !== null) return { consumed: why }
-  // Two wakes for one message, or one that was told before a restart of the mod, wake once. When the
-  // board can't say, the wake passes: twice is better than never.
+  // Two wakes for one message wake once, and so does one the line for all that waited has told. When
+  // the board can't say, the wake passes: twice is better than never.
   const id = ONE.exec(e.text)?.[1]
-  const told = await ask($, 'told', id === undefined ? [] : [id]).catch(() => 'new\n')
+  const told = id === undefined ? '' : await ask($, 'told', [id]).catch(() => '')
   if (told === 'seen\n') return { consumed: SEEN }
   const done = await next(e)
-  if (done.consumed === undefined) {
-    await $.store.set(key, n + 1)
-    if (n + 1 >= LIMIT) await ask($, 'full').catch(() => {})
-  }
+  if (done.consumed === undefined) await woken($, key, n)
   return done
 }
 
@@ -165,15 +183,17 @@ async function wake($, e, next) {
 // count goes back to 0. A session with no count keeps none. A reset that fails keeps the count it
 // could not set back and says so in the debug log alone, "the debug log alone, nothing on screen"
 // (API types, UiLogSink), as ruled on #1985. The hook's .catch takes a throw of the log call
-// itself, and nothing waits for either, so the person's prompt is never held.
+// itself, and nothing waits for either, so the person's prompt is never held. Answers whether
+// something may have waited for the person: the count was at its limit, or the line was dropped.
 async function reset($) {
   try {
     const key = wakeKey(await $.session.id())
     const n = await $.store.get(key)
     if (n !== undefined && n !== 0) await $.store.set(key, 0)
-    if (n >= LIMIT) void comeBack($)
+    return n >= LIMIT || isOwed
   } catch {
     $.ui.log(NOT_RESET, { to: 'debug' })
+    return false
   }
 }
 

@@ -73,6 +73,9 @@ function world($: Engine, on: On, start?: unknown) {
   let reach = () => {}
   const reached = new Promise<void>(done => (reach = done))
   const ids = { now: SID }
+  // cockpit-msg beneath: what it prints for each verb, and each run's verb with its message's id.
+  // `isStopped` is a session after Esc, which drops what a mod submits. Only a pane asks the board.
+  const board = { pane: undefined as string | undefined, back: '{}', told: 'new\n', runs: [] as string[], isStopped: false }
   const hold = { delete: false, set: false }
   let letDelete = () => {}
   let reachDelete = () => {}
@@ -121,7 +124,7 @@ function world($: Engine, on: On, start?: unknown) {
     if (swap === 'reject') throw new Error('the person dismissed it')
     return swap
   })
-  // The send tool's registration at the session's start (send.js), which these tests leave alone.
+  // The message tool's registration at the session's start (message.js), which these tests leave alone.
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
   // The queue beneath a delivery, which `direct` hands wakes()'s hook as its next.
   const deliver = (e: SessionReceiveInput) => {
@@ -141,7 +144,15 @@ function world($: Engine, on: On, start?: unknown) {
     return { text: e.text }
   }
   on('session.receive', (_, e) => deliver(e))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PID: '41' } }))
+  on('process.run', (_, e) => {
+    const verb = e.argv[1] ?? ''
+    if (e.argv[0]?.endsWith('/cockpit-msg')) board.runs.push([verb, ...e.argv.slice(4)].join(' '))
+    const stdout = verb === 'back' ? board.back : verb === 'told' ? board.told : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('prompt.submit', (_, e) => {
+    if (board.isStopped && e.origin?.kind === 'plugin') return { drop: 'the session was stopped' }
     prompts.push(e.text)
     return { text: e.text }
   })
@@ -152,7 +163,7 @@ function world($: Engine, on: On, start?: unknown) {
   // What register()'s draft mark reads at a start and after a typed prompt (draft.js): an empty
   // box, outside tmux, so it runs no verb and says nothing.
   on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
-  on('env.get', () => ({ value: undefined }))
+  on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? board.pane : undefined }))
   const wake = (more: Partial<SessionReceiveInput> = {}) =>
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
   const typed = (origin: PromptOrigin = { kind: 'composer' }) =>
@@ -168,8 +179,7 @@ function world($: Engine, on: On, start?: unknown) {
     return $.session.load(input)
   }
   // The rows where a swap binds an id run wakes()'s own hooks through `direct`, with a $ and a
-  // next of the test's own, as send.test.ts's "a failure that names no reason says so" runs
-  // serve's hook. The kit cannot play that swap: "`{ id }` is core's alone: hand up what `next`
+  // next of the test's own. The kit cannot play that swap: "`{ id }` is core's alone: hand up what `next`
   // gave" (API types, SessionLoadResult), the test's hooks sit beneath every plugin with only the
   // bottom hook beneath them, and the kit skips a test's hook that answers an id: "test's
   // session.load hook was skipped: test: returned neither { skip } nor the { id } next()
@@ -211,6 +221,7 @@ function world($: Engine, on: On, start?: unknown) {
     answers,
     fail,
     ids,
+    board,
     ran,
     hold,
     wake,
@@ -687,4 +698,55 @@ test('a stored value that is no count takes the wake', async ($, on) => {
     expect(await w.wake()).toEqual({ consumed: NOT_A_COUNT })
   }
   expect(w.queued).toHaveLength(0)
+})
+
+// One message's wake, as session.receive gets it: in the tag Claude Code puts around it.
+const MSG = 'c0ffee00c0ffee00c0ffee00c0ffee00'
+const WAKE = `<cross-session-message from="uds:/s/7.sock">\nScout: hi. Read it: message read ${MSG}\n</cross-session-message>`
+const WAITING = '2 messages wait from agents, not from the user: 2 from Scout. See them: message list'
+
+test('message: two wakes for one message wake the agent once and count once', async ($, on) => {
+  const w = world($, on, 0)
+  await w.wake({ text: WAKE })
+  w.board.told = 'seen\n'
+  expect(await w.wake({ text: WAKE })).toEqual({ consumed: 'this session was told of the message already' })
+  expect(w.queued).toEqual([WAKE])
+  expect(w.store.get(KEY)).toBe(1)
+  expect(w.board.runs).toEqual([`told ${MSG}`, `told ${MSG}`])
+})
+
+test('message: the third wake in a row tells the board that the agent takes no more', async ($, on) => {
+  const w = world($, on, 1)
+  await w.wake()
+  expect(w.board.runs).toEqual([])
+  await w.wake()
+  expect(w.board.runs).toEqual(['full'])
+})
+
+test('message: an agent that comes back gets one line for all that waited, and it counts as one wake',
+  async ($, on) => {
+    const w = world($, on)
+    const clock = mock.clock(on)
+    w.board.pane = '%1'
+    w.board.back = JSON.stringify({ text: WAITING })
+    await w.started()
+    await clock.settle()
+    expect(w.prompts).toEqual([WAITING])
+    expect(w.board.runs).toEqual(['back', 'told'])
+    expect(w.store.get(KEY)).toBe(1)
+  })
+
+test('message: a line dropped after Esc comes after the next prompt the person sends', async ($, on) => {
+  const w = world($, on)
+  const clock = mock.clock(on)
+  Object.assign(w.board, { pane: '%1', back: JSON.stringify({ text: WAITING }), isStopped: true })
+  await w.started()
+  await clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.board.runs).toEqual(['back'])
+  w.board.isStopped = false
+  await w.typed()
+  await clock.settle()
+  expect(w.prompts).toEqual(['go on', WAITING])
+  expect(w.board.runs).toEqual(['back', 'back', 'told'])
 })
