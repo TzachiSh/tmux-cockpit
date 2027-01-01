@@ -827,11 +827,14 @@ fn awaited(p: &data::Pane, id: &str) -> Result<Shown, Unrestarted> {
         }
     }
     let secs = START_WAIT.as_secs();
+    // no full stop at the end, as [`restart`] may go on after it
+    let close = Some(crate::board::close_there())
+        .filter(|c| !c.is_empty())
+        .map_or_else(String::new, |c| format!(".{c}"));
     Err(Unrestarted::Unsure(Refused::new(
         format!(
-            "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open in window {at} with it.{}",
-            short(id),
-            crate::board::close_there()
+            "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open in window {at} with it{close}",
+            short(id)
         ),
         slow(pane),
     )))
