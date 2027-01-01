@@ -724,19 +724,18 @@ fn picker(managed: &Path) -> i32 {
         || crate::pick::open_screen("accounts"),
         ask,
         limits_of,
-        || agents_paid(names.len()),
+        || picker_agents(&found.accounts),
     )
 }
 
-/// The Claude agents that have not ended, as the board's list has them, each with the account that pays. Not
-/// read for a single one of `accounts`, which the picker shows no agents for.
-fn agents_paid(accounts: usize) -> accounts_pick::Agents {
-    if accounts < 2 {
+/// The Claude agents of [`agents_paid`](crate::data::agents_paid). Not read for a single one of `accounts`, which the
+/// picker shows no agents for.
+fn picker_agents(accounts: &[(String, std::path::PathBuf)]) -> accounts_pick::Agents {
+    if accounts.len() < 2 {
         return Ok(vec![]);
     }
-    let fleet = crate::data::list_fleet(std::time::Duration::ZERO, false).map_err(|e| e.to_string())?;
     let paid = |p: &crate::data::Pane| (p.called(), p.account.clone().filter(|a| a != crate::data::accounts::UNSEEN));
-    Ok(fleet.panes.iter().filter(|p| !p.other && !p.ended).map(paid).collect())
+    Ok(crate::data::agents_paid(accounts)?.iter().filter(|p| !p.other).map(paid).collect())
 }
 
 /// The columns and rows of the accounts picker's popup on a terminal of `w` columns ([`accounts_pick::wants`]). None of it when there is no
@@ -747,7 +746,7 @@ pub(crate) fn picker_wants(w: u32) -> (u32, u32) {
         let login = crate::data::accounts::login_at(&name, &dir);
         (name, login.ok().flatten().map(|l| l.email))
     };
-    let agents = agents_paid(found.len());
+    let agents = picker_agents(&found);
     accounts_pick::wants(&found.into_iter().map(email).collect::<Vec<_>>(), &agents, w)
 }
 

@@ -344,18 +344,11 @@ impl View {
             now,
             lines,
             g,
-            agents: Ok(vec![]),
+            agents,
         };
-        // the header's row decides where the list starts, and this one where it ends
+        // the header's row decides where the list starts
         v.pick.header = v.header(0);
-        v.set_agents(agents);
         v
-    }
-
-    /// Takes a new read of the agents.
-    fn set_agents(&mut self, agents: Agents) {
-        self.pick.below = 1 + agent_lines(self.accounts.len(), &agents);
-        self.agents = agents;
     }
 
     fn many(&self) -> bool {
@@ -811,6 +804,10 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
 pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
     let w = row_width(area, &v.pick);
     (v.pick.header, v.pick.fact) = (v.header(w), v.fact(w));
+    // in a low window the accounts come before the lines on agents, so the chosen row stays in sight
+    let rows = usize::from(v.pick.frame(area).body.height).saturating_sub(v.pick.header.lines().count() + 1);
+    let free = rows.saturating_sub(v.accounts.len()) as u16;
+    v.pick.below = 1 + agent_lines(v.accounts.len(), &v.agents).min(free);
     let v: &View = v;
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
@@ -882,7 +879,7 @@ pub fn run(
             Step::Ask if v.checking() => {}
             Step::Ask => {
                 v.ask_all();
-                v.set_agents(agents());
+                v.agents = agents();
                 round = ask(due(&v), ended.clone());
             }
             s => break s,
