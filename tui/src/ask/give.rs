@@ -500,6 +500,7 @@ impl Popup {
         self.went = match done {
             Ok(()) => {
                 self.sent = sent;
+                self.sent_picks = replies.into_iter().map(|r| r.picks).collect();
                 Went::Sending(Instant::now())
             }
             Err(Refused::Answered) => Went::Not("Another answer went out first, so this one did not".into()),
