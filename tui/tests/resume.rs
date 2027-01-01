@@ -221,6 +221,20 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
         return;
     };
     let pane = claude_pane(&r, ID);
+    // flags of 12 KB, as a config typed on the command line: tmux takes 16 KB in one call
+    let config = format!(r#"{{"mcpServers":{{"a":{{"command":"{}"}}}}}}"#, "x".repeat(12_000));
+    std::fs::write(r.dir.join("config"), &config).unwrap();
+    let d = r.dir.display();
+    r.tmux(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        &pane,
+        &format!("exec {d}/claude {d}/hold.sh --mcp-config \"$(cat {d}/config)\""),
+    ]);
+    let (b, h) = (format!("{d}/claude"), format!("{d}/hold.sh"));
+    fake::settle(&r.sock, &pane, "claude", &[&b, &h, "--mcp-config", &config]);
+    r.mark(&pane, &r.pid(&pane), "0");
     let was = r.pid(&pane);
     let (code, out, err) = r.restart(&[&pane]);
     assert_eq!(
@@ -228,7 +242,7 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
         (Some(0), "", format!("cockpit: {pane} restarted and resumed session 0b5e7c1a\n"))
     );
     let resumed = std::fs::read_to_string(r.dir.join("resumed")).unwrap_or_default();
-    assert_eq!(resumed, format!("--resume\n{ID}\n"));
+    assert_eq!(resumed, format!("--mcp-config\n{config}\n--resume\n{ID}\n"));
     assert_ne!(r.pid(&pane), was, "the same pane runs a new process");
     assert_eq!(
         r.tmux(&["show-options", "-pv", "-t", &pane, "remain-on-exit"]),
