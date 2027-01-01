@@ -67,7 +67,8 @@ const ROLES: [&str; 18] = [
 ];
 
 /// The seconds after which the circle of what still runs is half, and then empty, from the lines of
-/// scripts/lib/statusbar.conf that the tabs and borders go by.
+/// scripts/lib/statusbar.conf that the tabs and borders go by. The board's test fails
+/// when a line there has another form.
 pub static SINCE: LazyLock<[u64; 2]> = LazyLock::new(|| {
     let conf = include_str!("../../scripts/lib/statusbar.conf");
     ["half", "empty"].map(|step| {

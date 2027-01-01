@@ -177,7 +177,8 @@ first. The yellow one is steady for 3 hours. From then on it is half, `◑`, and
 hours on it is empty, `○`, and blinks like the `!`, as the work may be stuck. That stops when the work ends, or when you open
 the agent's pane in any terminal. If you opened it at 4 hours, it blinks again at 5. In the tabs and the pane borders the
 half circle is steady and the empty one blinks, where the terminal shows blinking text. Where cockpit does not know when the
-work began, the hours count from the end of the turn, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim shade is the terminal's own.
+work began, the hours count from the end of the turn, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim
+shade is the terminal's own.
 
 **How a pane is named.** In a window of 120 columns or more a row has the agent's tmux session after its name, dim, as in
 `Builder · shop`. In a narrower one it has the name alone, and the session only where two agents have the same name. Two of one
