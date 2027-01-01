@@ -716,6 +716,9 @@ pub enum TmuxError {
     Unreachable,
     /// A tmux that ran and failed, in its words: tmux's own, or how it exited.
     Failed(String),
+    /// tmux's format time limit cut each try of a call of [`tmux_owned`]'s, in [`cut_words`]. What
+    /// the call was to do is not done, and it says nothing of a pane or a buffer.
+    Cut(String),
 }
 
 impl std::fmt::Display for TmuxError {
@@ -723,7 +726,7 @@ impl std::fmt::Display for TmuxError {
         match self {
             TmuxError::NoAnswer => f.write_str(&no_answer(None)),
             TmuxError::Unreachable => f.write_str(UNREACHABLE),
-            TmuxError::Failed(said) => f.write_str(said),
+            TmuxError::Failed(said) | TmuxError::Cut(said) => f.write_str(said),
         }
     }
 }
@@ -745,7 +748,7 @@ impl std::fmt::Display for ReadFail {
             ReadFail::Call { word, err } => match err {
                 TmuxError::NoAnswer => f.write_str(&no_answer(Some(word))),
                 TmuxError::Unreachable => write!(f, "tmux {word} failed: {UNREACHABLE}"),
-                TmuxError::Failed(said) => write!(f, "tmux {word} failed: {said}"),
+                TmuxError::Failed(said) | TmuxError::Cut(said) => write!(f, "tmux {word} failed: {said}"),
             },
             ReadFail::Listing(why) => f.write_str(why),
         }
@@ -987,7 +990,7 @@ fn replaced_test(pane: &str, up: &[String]) -> String {
 /// is an unset of the option it names, first in the call and without `-q`: tmux fails on `refused`
 /// and drops the rest of the call (cmd-queue.c, `cmdq_remove_group`). A name that tmux's format time
 /// limit cut is empty, which is no refusal: the call goes again, [`READ_TRIES`] times in all and
-/// each behind the test, then fails ([`cut_words`]). A name cut later in the call reads the same, and
+/// each behind the test, then fails ([`TmuxError::Cut`]). A name cut later in the call reads the same, and
 /// is sent again too. Only the name after `option:` tells the two apart, as tmux calls an empty one
 /// ambiguous or invalid by its version (#3446). `am_tmux` in scripts/agent-state is this rule for a
 /// script.
@@ -1004,7 +1007,7 @@ pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
             r => return r,
         }
     }
-    Err(TmuxError::Failed(cut_words(&format!("claude test {pane}"))))
+    Err(TmuxError::Cut(cut_words(&format!("claude test {pane}"))))
 }
 
 /// `text` in a file in memory, for a tmux call to read: as an argument it shows in `ps`.
