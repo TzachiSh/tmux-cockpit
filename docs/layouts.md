@@ -750,7 +750,7 @@ whether a server runs, reads every live pane with the save's `list-panes -a`, an
 `resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
 conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
 what a restore does with it, but none for a pane of a window that is there,
-unless the pane or its Claude Code is missing, or that runs without a session id, then a line per window added elsewhere, made with fewer panes or
+unless the pane or its Claude Code is missing, or runs in another window, or runs without a session id, then a line per window added elsewhere, made with fewer panes or
 not made, then the counts:
 
 ```
