@@ -5,7 +5,7 @@ use crate::data::accounts::rename::{End, Kind, LOCK, Note, Place, Step, Tmux, id
 use crate::data::accounts::runs::{self, Found};
 use crate::data::accounts::{self, shown};
 use crate::data::agents::{proc_mark, proc_root};
-use crate::data::{Reread, TmuxError, global_option, rows_by, slot_listing, tmux_said, tmux_write_said};
+use crate::data::{Reread, TmuxError, global_option, passed_on, rows_by, slot_listing, tmux_said, tmux_write_said};
 use crate::store::{Held, hold};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -87,31 +87,31 @@ fn short(path: &Path) -> String {
 }
 
 fn server_pid() -> Option<u32> {
-    tmux_said(&["display-message", "-p", "#{pid}"]).ok()?.trim_end().parse().ok()
+    passed_on(&["pid"]).ok()?[0].parse().ok()
 }
 
-fn window_of(pane: &str) -> Option<String> {
-    let said = tmux_said(&["display-message", "-p", "-t", pane, "#{window_index}"]).ok()?;
-    Some(said.trim_end().to_string()).filter(|w| !w.is_empty())
+/// Where `pane` is, its window or the pane itself when tmux doesn't say. None for one that ended.
+fn place_of(pane: &str) -> Option<String> {
+    let window = crate::layout::pane_read("rename read", pane, "#{window_index}");
+    window.map_or(Some(format!("pane {pane}")), |w| Some(format!("window {}", w?)))
 }
 
 /// What each claude on the folder is called: those of `found`, and the agents in the panes `on`, one for a pane.
 fn called(found: &Found, on: &[String]) -> Vec<String> {
     let server = server_pid();
     let agents = crate::data::agents_paid(&[]).unwrap_or_default();
-    let in_pane = |pane: &str, window: Option<String>| {
+    let in_pane = |pane: &str, at: String| {
         let name = agents.iter().find(|a| a.id == pane);
-        let at = window.map_or(format!("pane {pane}"), |w| format!("window {w}"));
         format!("{} ({at})", name.map_or("a Claude".into(), crate::data::Pane::called))
     };
     let mut panes: Vec<&str> = on.iter().map(String::as_str).collect();
-    let mut all: Vec<String> = on.iter().map(|p| in_pane(p, window_of(p))).collect();
+    let mut all: Vec<String> = on.iter().map(|p| in_pane(p, place_of(p).unwrap_or(format!("pane {p}")))).collect();
     for c in &found.claudes {
         let here = c.pane.as_ref().filter(|(s, _)| Some(*s) == server).map(|(_, p)| p.as_str());
-        if let Some((pane, window)) = here.and_then(|p| Some((p, window_of(p)?))) {
+        if let Some((pane, at)) = here.and_then(|p| Some((p, place_of(p)?))) {
             if !panes.contains(&pane) {
                 panes.push(pane);
-                all.push(in_pane(pane, Some(window)));
+                all.push(in_pane(pane, at));
             }
             continue;
         }
@@ -524,10 +524,20 @@ fn plan(root: &Path, home: &str, old: &str, new: &str, settings: Option<&Path>, 
 
 /// Each line of the user's tmux.conf that still names the account, which cockpit never edits.
 fn conf_lines(note: &Note) -> Vec<String> {
-    let files = tmux_said(&["display-message", "-p", "#{config_files}"]).unwrap_or_default();
+    let unread = |file: &str| format!("{file} couldn't be read. If it still says {}, write {} there", note.old, note.new);
+    let Ok(files) = passed_on(&["config_files"]) else {
+        return vec![unread("Your tmux.conf")];
+    };
     let mut says = vec![];
-    for file in files.trim_end().split(',').filter(|f| !f.is_empty()) {
-        let text = std::fs::read(file).unwrap_or_default();
+    for file in files[0].split(',').filter(|f| !f.is_empty()) {
+        let text = match std::fs::read(file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                says.push(unread(&short(Path::new(file))));
+                continue;
+            }
+        };
         for (i, line) in String::from_utf8_lossy(&text).lines().enumerate() {
             let line = line.trim();
             let word = |w: &str| w.trim_matches(|c| c == '"' || c == '\'') == note.old;
@@ -588,11 +598,11 @@ pub(super) fn rename(old: &str, new: &str) -> Result<Vec<String>, String> {
         .shells
         .iter()
         .filter_map(|s| s.pane.as_ref().filter(|(n, _)| Some(*n) == server));
-    let mut windows: Vec<String> = shells.filter_map(|(_, p)| window_of(p)).collect();
-    windows.dedup();
-    for w in windows {
+    let mut places: Vec<String> = shells.filter_map(|(_, p)| place_of(p)).collect();
+    places.dedup();
+    for place in places {
         says.push(format!(
-            "The shell in window {w} still points at {}. A Claude started there makes that folder again, empty.",
+            "The shell in {place} still points at {}. A Claude started there makes that folder again, empty.",
             short(&at)
         ));
     }
