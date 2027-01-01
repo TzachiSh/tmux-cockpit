@@ -1635,7 +1635,7 @@ must be a pane id, `%N`, and `--session` must be the session that pane publishes
 | `cockpit-msg list --session <id>` | the unread messages, oldest first: `<msg_id>`, the sender's name and the summary, split by tabs |
 | `cockpit-msg read --session <id> <msg_id>` | the body, and marks the message read |
 | `cockpit-msg send --session <id> <to> <summary>`, the body on stdin | stores the message. It wakes nobody, as only the mod can |
-| `call`, `back`, `seen`, `told`, `full` | the mod's own: one call of the tool, its return, whether a message needs no wake any more, the messages it told, its limit |
+| `call`, `back`, `seen`, `told`, `heard`, `full` | the mod's own: one call of the tool, its return, whether a message needs no wake any more, the messages it told, the notices a turn took, its limit |
 
 `<to>` is a name or a session id that `who` lists (#1668, #3064). An id wins over a name of that form. Names
 are compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. A bare name

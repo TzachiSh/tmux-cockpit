@@ -6495,16 +6495,23 @@ ow_got2="$ow_got2$(ow_end 4 end clear)"; ow_up 4 w
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %4 @cockpit_restarted; ow_up 4 w; ow_got2="$ow_got2$(ow_end 4 end)$(ow_end 4 end)$(sleep 1; ow_end 5 end)"
 ow_p=$(echo "$OWD"/state/tmux-cockpit/msg/*4/closing.json); ow_id=$(grep -o 'message [0-9a-f]\{32\}' "$ow_p"); ow_id=${ow_id#message }
 ow_got2="$ow_got2|$(sed -E "s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$ow_p")|$(ow_msg 0 seen "$ow_id")|"
-ow_i=$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | tr '\n' ' '); ow_got2="$ow_got2$(ow_msg 0 told "$ow_i")$(ow_wait 0) $(ow_msg 0 back) $(ow_msg 0 told "$ow_i")$(ow_wait 0)"
+ow_i=$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | tr '\n' ' '); ow_got2="$ow_got2$(ow_msg 0 told "$ow_i")$(ow_wait 0) $(ow_msg 0 told "$ow_i")$(ow_msg 0 back) $(ow_msg 0 heard "$ow_i")$(ow_wait 0)"
 is "message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody" \
-   ', , ,asked 1,asked 1,asked 2,asked |[{"to":"uds:D/s.0","text":"Cockpit, not the user: shop/Painter was closed with 2 of your messages unread. It gets them when that conversation is resumed. (message ID)"}]|{"text":"Cockpit, not the user: these agents were closed with messages of yours unread: shop/Painter (2), shop/Tailor (1). Each gets them when its conversation is resumed.","ids":["ID","ID"]}|2 {} ' \
+   ', , ,asked 1,asked 1,asked 2,asked |[{"to":"uds:D/s.0","text":"Cockpit, not the user: shop/Painter was closed with 2 of your messages unread. It gets them when that conversation is resumed. (message ID)"}]|{"text":"Cockpit, not the user: these agents were closed with messages of yours unread: shop/Painter (2), shop/Tailor (1). Each gets them when its conversation is resumed.","ids":["ID","ID"]}|2 {"notices":["ID","ID"]} ' \
    "$ow_got2"
 ow_up 5 Tailor; ow_send 0 Tailor >/dev/null; "$TMUX_REAL" -L "$OWN" set-option -p -t %5 remain-on-exit on
 "$TMUX_REAL" -L "$OWN" respawn-pane -k -t %5 'exec sleep 600'; : > "$OWD/j"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') HOME="$OWD" XDG_STATE_HOME="$OWD/state" "$DIR/scripts/agent-state" sweep >/dev/null 2>&1
-is "message: a claude that is gone with no SessionEnd leaves the notice too, for the board" \
-   '1 {"text":"Cockpit, not the user: shop/Tailor was closed with 2 of your messages unread. It gets them when that conversation is resumed.","ids":["ID"],"notices":["ID"]}' \
-   "$(ow_wait 0) $(ow_msg 0 back)"
+ow_got2="$(ow_wait 0) $(ow_msg 0 back)"; ow_msg 0 heard "$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | tr '\n' ' ')" >/dev/null
+# cockpit's own restart of 4, whose new claude ends at once
+ow_up 4 w; ow_send 0 Painter >/dev/null; ow_n="$OWD/.claude/projects/$(printf '%s' "$OWD/shop" | sed 's/[^A-Za-z0-9-]/-/g')"
+mkdir -p "$ow_n"; : > "$ow_n/0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b64.jsonl"
+TMUX=$ow_sock HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_CLAUDE=false "$COCKPIT_TUI_BIN" resume restart %4 --yes > "$OWD/restart" 2>&1
+ow_got2="$ow_got2|$(grep -c 'claude exited with status 1' "$OWD/restart") $(ow_wait 0)"
+TMUX=$ow_sock HOME="$OWD" XDG_STATE_HOME="$OWD/state" "$DIR/scripts/agent-state" sweep >/dev/null 2>&1
+is "message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board" \
+   '1 {"notices":["ID"],"text":"Cockpit, not the user: shop/Tailor was closed with 2 of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}|1 0|1 {"notices":["ID"],"text":"Cockpit, not the user: shop/Painter was closed with 3 of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}' \
+   "$ow_got2|$(ow_wait 0) $(ow_msg 0 back)"
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \

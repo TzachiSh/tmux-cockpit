@@ -139,6 +139,11 @@ enum Cmd {
         session: String,
         ids: Vec<String>,
     },
+    /// the mod's: a turn took the line of these notices ([`heard`])
+    Heard {
+        session: String,
+        ids: Vec<String>,
+    },
     /// the mod's: it lets no more wakes through ([`full`])
     Full {
         session: String,
@@ -167,7 +172,7 @@ fn exit_code(done: Result<(), Fail>) -> (i32, Option<String>) {
 
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let verbs = ["who", "list", "read", "send", "call", "back", "seen", "told", "full"];
+    let verbs = ["who", "list", "read", "send", "call", "back", "seen", "told", "heard", "full"];
     Ok(match a[..] {
         ["who"] => Cmd::Who,
         [verb, "--session", session, ref rest @ ..] => {
@@ -190,6 +195,10 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
                     id: id.to_string(),
                 },
                 ("told", ids) if !ids.is_empty() => Cmd::Told {
+                    session,
+                    ids: ids.iter().map(|id| id.to_string()).collect(),
+                },
+                ("heard", ids) if !ids.is_empty() => Cmd::Heard {
                     session,
                     ids: ids.iter().map(|id| id.to_string()).collect(),
                 },
@@ -254,6 +263,7 @@ fn run(args: &[String], w: &dyn World, input: &mut dyn Read, out: &mut dyn Write
         Cmd::Back { session } => print(&format!("{}\n", back(w, &session)?))?,
         Cmd::Seen { session, id } => print(&format!("{}\n", seen(w, &session, &id)?))?,
         Cmd::Told { session, ids } => told(w, &session, &ids)?,
+        Cmd::Heard { session, ids } => heard(w, &session, &ids)?,
         Cmd::Full { session } => full(w, &session)?,
     }
     Ok(())
@@ -672,7 +682,8 @@ fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
 
 /// The mod came back: it was loaded, its session changed, or the person typed after its limit. The pane says that it
 /// takes wakes, and the answer is one JSON object: the one line for all that waits and was not told to this session in
-/// this process, with their ids for [`told`], or nothing. The mod submits it as a prompt, as Claude Code sends no message
+/// this process, with their ids for [`told`], or nothing. `notices` are all that are not read, told here or not, for [`heard`]: a mod that was
+/// loaded again forgot which it told. The mod submits it as a prompt, as Claude Code sends no message
 /// to the own session. `closing` is the file in which the mod finds the wakes to send when this session is closed
 /// ([`closed`]). One of an earlier end goes, as the session is open again. `isEarly` says that no send can wake this claude yet, as one that ran before cockpit kept its
 /// address: the mod asks again after the next prompt, whose hook keeps it.
@@ -686,8 +697,12 @@ fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     let closing = inbox.join(CLOSING);
     let _ = std::fs::remove_file(&closing);
     let dir = inbox.join("told");
-    rows.retain(|r| !dir.join(told_name(&r.id, &claude)).exists());
     let mut answer = json!({ "closing": closing.to_string_lossy() });
+    let unheard: Vec<&str> = rows.iter().filter(|r| r.notice.is_some()).map(|r| r.id.as_str()).collect();
+    if !unheard.is_empty() {
+        answer["notices"] = json!(unheard);
+    }
+    rows.retain(|r| !dir.join(told_name(&r.id, &claude)).exists());
     if !addressed {
         answer["isEarly"] = true.into();
     }
@@ -700,9 +715,6 @@ fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     let waits = (!rest.is_empty()).then(|| waiting(&rest, &panes, me));
     answer["text"] = [said, waits].into_iter().flatten().collect::<Vec<_>>().join(" ").into();
     answer["ids"] = json!(ids);
-    if !notices.is_empty() {
-        answer["notices"] = notices.iter().map(|r| r.id.as_str()).collect();
-    }
     Ok(answer)
 }
 
@@ -733,8 +745,7 @@ fn seen(w: &dyn World, me: &str, id: &str) -> Result<Value, String> {
 }
 
 /// The wake of each message of `ids`, or the line for them, is queued for this session: a marker for each that still
-/// waits. One that is there already stays, and then a notice is read: the mod says it again once the agent's turn took the
-/// line, which says all of it. One whose agent is closed before that is told to its next process.
+/// waits, and one that is there already stays.
 fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
     let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
@@ -743,10 +754,18 @@ fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
     for r in rows.iter().filter(|r| ids.contains(&r.id)) {
         own_leaf(&inbox, euid())?;
         own_dir(&inbox.join("told"), euid())?;
-        let is_first = put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
-        if !is_first && r.notice.is_some() {
-            held(w, me, &r.id)?.mark(w, me)?;
-        }
+        put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
+    }
+    Ok(())
+}
+
+/// A turn of this session took the line of the notices `ids`, which says all of each, so they are read. One whose agent
+/// is closed before that is told to its next process.
+fn heard(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
+    own_as(w, me, Duration::ZERO)?;
+    let (_, rows) = unread_mail(w, me)?;
+    for r in rows.iter().filter(|r| r.notice.is_some() && ids.contains(&r.id)) {
+        held(w, me, &r.id)?.mark(w, me)?;
     }
     Ok(())
 }
@@ -806,7 +825,7 @@ pub(crate) fn crashed(pane: &str) -> Result<(), String> {
 
 /// Stores a notice for each session that wrote to `me` and was not read, and gives the address and the text of each
 /// wake. A notice's id comes from the newest message it is about, so whoever finds the end a second time stores none, and
-/// a notice that nobody read makes none itself. None while `me` goes on: cockpit restarts it in `pane`, or another pane runs it.
+/// a notice that nobody read makes none itself. None while `me` goes on: cockpit restarts it in `pane`, which is not dead, or another pane runs it.
 fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<Vec<(String, String)>, String> {
     if unread_in(w, root, &[], me)?.iter().all(|r| r.notice.is_some()) {
         return Ok(Vec::new());
@@ -815,7 +834,7 @@ fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<V
     if receivers(&panes).any(|(s, p)| s == me && !p.ended) {
         return Ok(Vec::new());
     }
-    let again = format!("#{{?#{{==:#{{{}}},#{{pane_pid}}}},1,0}}", crate::data::RESTARTED);
+    let again = format!("#{{?pane_dead,0,#{{==:#{{{}}},#{{pane_pid}}}}}}", crate::data::RESTARTED);
     if let Some(p) = pane
         && crate::layout::pane_read("mail read", p, &again)?.as_deref() == Some("1")
     {
