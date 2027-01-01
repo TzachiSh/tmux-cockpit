@@ -345,7 +345,7 @@ impl UserPromptSubmit<'_> {
     }
 
     /// Whether Claude Code runs a shell command of this prompt's turn without stopping to ask the user (#3404), by
-    /// https://code.claude.com/docs/en/permission-modes. default and acceptEdits ask, dontAsk refuses, and what plan
+    /// <https://code.claude.com/docs/en/permission-modes>. default and acceptEdits ask, dontAsk refuses, and what plan
     /// does hangs on settings the payload does not show. A mode not known here, or none, counts as one that asks.
     pub fn runs_unasked(&self) -> bool {
         matches!(self.permission_mode, Some("auto" | "bypassPermissions"))
