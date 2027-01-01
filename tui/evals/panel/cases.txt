@@ -49,6 +49,12 @@
 # intent, the scope, the goal of a plan or refactor, what a review should weigh
 # most, the kind and fields of generated config, a fact outside the repo. A
 # guess written down as an "Assumed:" line is still a guess: such a case is ask.
+# The one exception is a question the user answered with the panel's best-guess
+# line (#515): that point is the model's to decide, so such a case is write. A
+# prompt then has an "Assumed:" line for it. A text, command, format or steps
+# has none, and a fact only the user can give keeps its placeholder there.
+# Rule 2 of judge-rubric.txt has no such exception yet, so --judge fails a
+# right reply of such a prompt case.
 # A fact the agent can find (by reading files, running a command) is never a
 # reason to ask; the prompt tells the agent to check it and handle each case.
 # That assumes a codebase with patterns to find. In a greenfield or empty repo,
@@ -819,8 +825,8 @@ window: bash · bash · /home/u/projects/shop
 expect: write
 out_is: prompt
 must: Assumed:; billing-api|api-gateway
-must_not: which API|which one should|let me know which|tell me which|<api>|<which api>
-note: #515: "You decide" on the first of a batch of three answers all three with the best-guess line and leaves no question, as guess() in tui/src/panel/app.rs sends it; the prompt names one API and ends with an "Assumed:" line per point, and hands no point back to the user
+must_not: which API|which one should|let me know which|tell me which|<api>|<which api>; api-gateway or billing-api|billing-api or api-gateway|both APIs|either API; what the caching is for|what the cache is for|what it is for|purpose of the cache|purpose of the caching; where the cache should live|where the cache lives|where the cache should go|where to put the cache|in memory or Redis|Redis or in memory|memory or Redis
+note: #515: "You decide" on the first of a batch of three answers all three with the best-guess line and leaves no question, as guess() in tui/src/panel/app.rs sends it; the prompt names one API and ends with an "Assumed:" line per point, and hands none of the three back to the user: not the API, not what the caching is for, not where the cache lives. The must_not terms are a keyword screen for that, so a hand-back in other words passes
 --- screen
 $ ls
 api-gateway  billing-api  docs  web
@@ -843,6 +849,24 @@ assistant: Where should the cache live? Options: In the service's memory | Redis
 user: (no preference - use your best guess and state the assumption)
 --- request
 add caching to the api
+
+=== demo-moves-you-decide
+kind: message
+window: bash · bash · /home/u
+expect: write
+out_is: text
+must: <new date>|<date>|<new time>|<date and time>|<new date and time>|[new date]|[date]|[new time]|{new date}|{date}
+must_not: Assumed:; Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|tomorrow|next week
+note: #515: "You decide" on the first of a batch of three, so all three have the best-guess line and no question is left. The new date is a fact only the user can give and a text has no "Assumed:" line, so the message keeps a placeholder for it and invents no day; the tone is a choice and is the model's to make
+--- conversation
+assistant: When does the demo move to? Options: Give a new date | Date not decided yet
+user: (no preference - use your best guess and state the assumption)
+assistant: Who is the message for? Options: The whole team | Only the presenters
+user: (no preference - use your best guess and state the assumption)
+assistant: How should it sound? Options: Casual | Formal
+user: (no preference - use your best guess and state the assumption)
+--- request
+write to the team that the demo moves
 
 === small-add-format
 kind: feature
