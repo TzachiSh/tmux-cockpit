@@ -5096,11 +5096,17 @@ pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_
 /// #3254: `<session id>_<time>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, what the session's last status line showed: the
 /// payload's time spent on answers and its limits (hook/statusline.rs). It starts with [`RL_OWN`] once an answer came on the
 /// pane's login since its bill last changed, and moves to a new answer only after the account's file has it, so a line whose
-/// run was cut off is filed by the next one. Each write that changes the bill unsets it.
+/// run was cut off is filed by the next one. Each write that changes the bill unsets it, but for the SessionStart of a new
+/// session in a pane with no bill, which writes [`unanswered`].
 pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
 /// What [`RL_FROM`] starts with once an answer came on the login: every later one is on it too until the bill
 /// changes, also in the session that `/clear` starts.
 pub(crate) const RL_OWN: &str = "own_";
+
+/// [`RL_FROM`] of the new session `sid`, which has no answer yet: its first one is a new one ([`newer`]).
+pub(crate) fn unanswered(sid: &str) -> String {
+    format!("{sid}_0_-_-_-_-")
+}
 
 /// Whether the payload's mark `line` shows an answer that `mark`, the pane's with no [`RL_OWN`], does not: the one rule of a
 /// new reading. The payload repeats the last answer's limits, so the time has grown, or a window has another share or reset
