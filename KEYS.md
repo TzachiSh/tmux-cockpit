@@ -24,7 +24,7 @@ as `L` and opens the saves picker, and esc comes back to the board. With Caps Lo
 | `prefix s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), with each session's agents previewed. Replaces stock `choose-tree`. |
 | `prefix w` | the board: every agent pane in a list, who waits for you first, then who runs, then who is done; `v` shows them as live tiles, `/` filters the list as you type (`Enter` keeps the filter, `esc` clears it). `r`, `f`, `x`, `m`, `R` and an `o` that is refused or fails come back to it (`@cockpit_board_return off` makes them one-way, except that a `✕` note brings the board back once to show it); `L` opens the layout saves in its popup, and a cancel comes back to it too; `i` shows the pane's info over it; `x` kills the agent's pane after a confirm. An agent whose process is gone shows dimmed as `ended`; `o` on it runs `claude --resume` on its session in a new pane, under the account it ran under. `m` on a claude with no turn running or waiting for an answer moves it to the next open account of `@cockpit_pool` (`cockpit-tui accounts switch`), through the account mod, or by a restart in the same pane when the mod is not loaded or cannot switch it, and a refusal stays on the footer. Before a restart of a claude whose hooks set no state, as after Esc, or `error`, it asks first, as a background command may still be running. `R` on a claude with a session id and no turn running restarts it in the same pane and resumes its conversation (`cockpit-tui resume restart`), after a question that says unsent text in its prompt is lost and names what the resume starts it without. Where its session holds another idle claude, the question has a row that restarts all of them, one at a time, after one question that counts the ones it skips. `d` shows the done agents, which are one line at first, and hides them again. `w` shows the selected agent's live screen beside the list, in a window of 96 columns or more, and hides it again. `^L` sorts the list again. Needs the `cockpit-tui` binary. |
 | `prefix M` | move this window to another session, or a new one. The client follows. |
-| `prefix y` | the accounts picker, a popup with a row per account, the config folders `~/.claude` and each `~/.claude-<name>`: its login's email, what is used of its 5-hour and weekly limit, and for one that is low when it resets or runs out, or `not logged in` when its folder's claude says so. `1` to `9`, or `Enter` on a row, runs `claude` under that account in a new window here, after giving an account other than `main` each folder `main` trusts that it does not trust yet. `a` asks for a name and logs a new `~/.claude-<name>` in and gives it the folders `main` trusts, and `?` shows the keys. tmux-yank loaded after cockpit takes it: see [tmux-yank and prefix + y](docs/reference/options.md#tmux-yank-and-prefix--y). |
+| `prefix q` | the accounts picker, a popup with a row per account, the config folders `~/.claude` and each `~/.claude-<name>`: its login's email, what is used of its 5-hour and weekly limit, and for one that is low when it resets or runs out, or `not logged in` when its folder's claude says so. `1` to `9`, or `Enter` on a row, runs `claude` under that account in a new window here, after giving an account other than `main` each folder `main` trusts that it does not trust yet. `a` asks for a name and logs a new `~/.claude-<name>` in and gives it the folders `main` trusts, and `?` shows the keys. Replaces stock `display-panes`; `bind-key <key> display-panes` in your tmux.conf puts the pane numbers on another key. |
 | `prefix R` | reload every config file tmux loaded. |
 
 `M` and `R` are the two Shift keys left: both are rare, and both have a
@@ -54,7 +54,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | Skills and MCP servers… (what this pane's session used) | `u` |
 | Rename session | `$` |
 | Layouts… (the saves picker: restore a layout save, or save now) | `l` |
-| Accounts… (the `prefix y` picker) | `y` |
+| Accounts… (the `prefix q` picker) | `y` |
 | Detach | `d` |
 | Settings… (every setting, its value, its default and where the value comes from) | `s` |
 | Reload config | `R` |
@@ -63,7 +63,7 @@ the path or the branch, and the two splits are left out on a touch client.
 The rows for plugin keys press the key they name, so rebinding a key moves its
 row and `off` drops it. `Skills and MCP servers…`, `Accounts…` and `Settings…`
 press `u`, `y` and `s` in cockpit's own key table, so they stay whatever `prefix u`,
-`prefix y` and `prefix s` are.
+`prefix q` and `prefix s` are.
 
 ## Mouse and touch
 
@@ -174,7 +174,6 @@ the double click.
 | `prefix v` | toggle stacked / side-by-side |
 | `Alt`+arrows | move between panes, no prefix |
 | copy mode `v` `y` `C-v` | select, copy, rectangle, like vim |
-| `prefix y` | the accounts picker again, after tmux-yank took it: the last line, after tpm's |
 
 `H J K L` are the vim resize convention (tmux-pain-control does the same) and
 stay Shift; the mouse drag does the same job.
@@ -202,5 +201,5 @@ set -g @cockpit_fullscreen_key e    # hide the chrome; off keeps stock tmux
 set -g @cockpit_move_key      M
 set -g @cockpit_reload_key    R
 set -g @cockpit_branch_key    b    # the branch popup; off disables
-set -g @cockpit_start_key     y    # the accounts picker
+set -g @cockpit_start_key     q    # the accounts picker; off restores stock display-panes
 ```

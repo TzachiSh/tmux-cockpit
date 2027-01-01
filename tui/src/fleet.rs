@@ -626,7 +626,7 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 
 /// The accounts picker ([`accounts_pick`](mod@accounts_pick)) on the accounts and their kept
 /// readings and each login's email ([`account_config`](crate::data::accounts::account_config)), as
-/// the popup scripts/tm opens on prefix y runs it. Its exit and its action line are
+/// the popup scripts/tm opens on prefix q runs it. Its exit and its action line are
 /// the picker's. Exit 2, the reason on stderr, when there is no account, no state folder, or an
 /// `accounts/` folder the store refuses (#1941). That refusal would refuse each row's reading, and
 /// a row has no room for it: it is said once and whole, as the board's footer says it. #1846: as
@@ -986,7 +986,7 @@ fn accounts_switch(
             Err(e) => {
                 return Err(refused(Refused::new(
                     format!("no word on whether {next} is logged in, as {e}"),
-                    format!("{not}, is {next} logged in? See the accounts with prefix y"),
+                    format!("{not}, is {next} logged in? See the accounts with prefix q"),
                 ))
                 .into());
             }

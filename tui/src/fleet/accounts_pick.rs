@@ -1,4 +1,4 @@
-//! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix y. A
+//! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix q. A
 //! row per account: its number, its name, its login's email, then what is used of its 5-hour and its
 //! weekly window, each as a bar and a number, from the account's kept reading (data/accounts.rs), then
 //! the limit of one model. A window that is low has a mark. As the picker
