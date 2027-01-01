@@ -282,7 +282,7 @@ layouts() {
 }
 
 # The accounts picker, prefix q's popup: `cockpit-tui accounts pick`, a row per account with what is
-# used of its allowance. Enter or a row's digit writes `start <name>` and a writes `add`, and tm runs
+# used of its allowance. Enter or a row's digit writes `start <name>` and a writes `add` with the name typed, and tm runs
 # that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). cockpit-tui checks the
 # terminal and the pane id, so tm checks neither. The popup closes as tm exits, so a reason waits
 # for esc. The picker logs why a folder's login is unknown to the log lib/xdg.sh's tui_log
@@ -317,7 +317,7 @@ accounts() {
   if [ "$verb" = start ]; then
     "$COCKPIT_TUI_BIN" accounts start "$arg" "${TM_PANE:-}"
   else
-    "$COCKPIT_TUI_BIN" accounts add "${TM_PANE:-}"
+    "$COCKPIT_TUI_BIN" accounts add "${TM_PANE:-}" ${arg:+"$arg"}
   fi 2>"$PICK_DIR/said"
   rc=$?
   # What it said stays until esc, a start's trust it could not copy too (#1816): the popup

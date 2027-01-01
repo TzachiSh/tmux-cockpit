@@ -7,7 +7,7 @@ use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{E_FAIL, E_JSON, claude_agents, unrun};
 use crate::data::transcript::{Notes, Steps};
-use crate::data::{GLOB_FIELD, PANE_PID, Reread, TmuxError, WAITS_FOR_YOU, clean_option, pane_listing, runs_agent, tmux, tmux_set};
+use crate::data::{GLOB_FIELD, Reread, TmuxError, WAITS_FOR_YOU, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -23,7 +23,7 @@ const US: &str = "\x1f";
 /// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
 /// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
-/// `@cockpit_claude_pid`, what still runs behind its turn, `@cockpit_behind`, 1 when that claude named the pane (#3064), its transcript,
+/// `@cockpit_claude_pid`, what still runs behind its turn, `@cockpit_behind`, its transcript,
 /// `@cockpit_transcript` (#1565), its turn's times, since when it is quiet, and its title. A newline left in a row splits it, and
 /// [`pane_listing`] reads a split row as cut at each read (#2718), so the job's name and session,
 /// the dir, that record and the transcript turn a newline, a tab and a `\037` into a space, in one
@@ -37,6 +37,7 @@ const US: &str = "\x1f";
 /// `agents::hook_mark` gives. `agents::claude_ended` reads any other mark as no news.
 fn pane_fmt(slot: &str) -> String {
     let owner = format!("#{{{slot}}}");
+    let claude_pane = panestate::claude_pane();
     [
         "#{pane_id}",
         // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
@@ -53,10 +54,9 @@ fn pane_fmt(slot: &str) -> String {
         clean_option!("@cockpit_cfg"),
         "#{@cockpit_claude_pid}",
         "#{@cockpit_agent_cmd}",
-        PANE_PID,
+        &claude_pane,
         "#{pid}",
         clean_option!("@cockpit_behind"),
-        crate::name::ITS,
         clean_option!("@cockpit_transcript"),
         clean_option!("@cockpit_turn"),
         "#{@cockpit_quiet}",
@@ -292,7 +292,7 @@ impl Tick {
     /// read, or that it listed none, off [`pane_listing`], which reads a listing tmux cut again
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude. A running turn is marked quiet, or no longer ([`quiet_since`]). A state or an agent's name whose claude is gone with no SessionEnd, whatever
+    /// pane that runs no claude. A running turn is marked quiet, or no longer ([`quiet_since`]). What a claude that is gone with no SessionEnd left, whatever
     /// runs in the pane, goes as the sweep's does ([`panestate::gone`], #2711). A task behind an ended
     /// turn that was killed, as its transcript says, leaves the pane's record, and a held task of
     /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
@@ -304,7 +304,7 @@ impl Tick {
         let mut seen = false;
         let mut roots = None;
         for l in &rows {
-            let f: Vec<&str> = l.splitn(22, '\t').collect();
+            let f: Vec<&str> = l.splitn(21, '\t').collect();
             let [
                 id,
                 cmd,
@@ -323,7 +323,6 @@ impl Tick {
                 pane_pid,
                 server,
                 behind,
-                named,
                 transcript,
                 turn,
                 quiet,
@@ -361,7 +360,7 @@ impl Tick {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_fg"]);
                 r.fg.clear();
             }
-            if !(r.pstate.is_empty() && named != "1")
+            if !mark.is_empty()
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
                 // tried once: after a failure no writer hears of this end, and the messages stay stored

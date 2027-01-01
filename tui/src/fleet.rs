@@ -328,7 +328,7 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `@cockpit_switch` is `auto` and the pane's own account is closed ([`accounts_auto`], #1604).
 /// `accounts auto-all <name>` does that for each pane the board names account `<name>` for
 /// ([`accounts_auto_all`]).
-/// `accounts add %N` makes a new account's folder and opens a window that runs
+/// `accounts add %N [<name>]` makes a new account's folder and opens a window that runs
 /// `accounts login <dir> <dev>:<ino>` ([`accounts_login`], #1815, #1817). `accounts dirs` prints
 /// each account's name and folder for a script ([`accounts_dirs`], #2062), and with no account it
 /// prints nothing and exits 0. `accounts token <name>` keeps the setup-token pasted on its terminal
@@ -363,7 +363,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
         ["auto-all", name] => return auto_all_main(name, &managed),
-        ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane),
+        ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane, None),
+        ["add", pane, name] if crate::board::is_pane_id(pane) => accounts_add(pane, Some(*name)),
         ["login", dir] => return accounts_login(dir, None, &managed),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
@@ -382,7 +383,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N [<name>] | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
             );
             return 2;
         }
@@ -719,12 +720,18 @@ fn picker(managed: &Path) -> i32 {
             a
         })
         .collect();
+    let home = accounts::home().unwrap_or_default();
+    let new = accounts_pick::New {
+        next: accounts::next_number(&home),
+        refused: &|name| accounts::name_refused(&home, name),
+    };
     accounts_pick::run(
         rows,
         || crate::pick::open_screen("accounts"),
         ask,
         limits_of,
         || picker_agents(&found.accounts),
+        &new,
     )
 }
 
@@ -888,7 +895,7 @@ fn accounts_switch(
     // would read as one that started working (#2695)
     let label = p.full_label().spelled("·");
     let claude = crate::data::claude_id(p);
-    let read = Read::new(pane, found, root, on, login)?;
+    let read = Read::new(p, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
         crate::data::Seen::Idle { by, free: doubt.is_none() },
@@ -1547,26 +1554,33 @@ struct Read {
     said: String,
 }
 
+/// Why the account of the claude in `p` can't be changed, as the board names none that pays for it.
+pub(crate) fn no_account(p: &crate::data::Pane) -> Refused {
+    let pane = &p.id;
+    let said = if p.own_key {
+        format!("account not changed, {pane} pays with a key of its own, so cockpit can't move it")
+    } else {
+        format!("account not changed, the account of {pane} isn't known. Send it a prompt first")
+    };
+    Refused::new(format!("the board names no account for {pane}"), said)
+}
+
 impl Read {
-    /// `pane`'s read, off `found` and `root`, with `on` and `login` as [`agent_at`](crate::data::agent_at)
+    /// `p`'s read, off `found` and `root`, with `on` and `login` as [`agent_at`](crate::data::agent_at)
     /// named them. Refused, with why: no account named for the pane (with the pool's note when the
     /// pool cannot be read, #2714), no pool or one that leaves the pane's account out, and no answer
     /// from tmux on the pane's process and marks.
     fn new(
-        pane: &str,
+        p: &crate::data::Pane,
         found: crate::data::accounts::Found,
         root: std::path::PathBuf,
         on: Option<String>,
         login: Option<String>,
     ) -> Result<Read, Unswitched> {
         use crate::data::accounts;
+        let pane = p.id.as_str();
         let on = on.filter(|n| n != accounts::UNSEEN).ok_or_else(|| {
-            Refused::new(
-                found.with_pool_note(format!(
-                    "the board names no account for {pane}, so the switch cannot tell which one it leaves"
-                )),
-                format!("account not changed, the account of {pane} isn't known. Send it a prompt first"),
-            )
+            no_account(p).because(|why| found.with_pool_note(format!("{why}, so the switch cannot tell which one it leaves")))
         })?;
         let silent = |why: String| Refused::new(why, "account not changed, tmux didn't answer. Try again");
         let raw = crate::data::global_option("@cockpit_pool").map_err(silent)?;
@@ -1659,7 +1673,7 @@ pub(crate) fn restarts(pane: &str) -> Option<Loses> {
     let found = crate::data::accounts::read().ok()?;
     let root = kept_root(&found.accounts).ok()?;
     let restarting = crate::data::restart_read(pane, &found.accounts).ok()??;
-    let read = Read::new(pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
+    let read = Read::new(&restarting.pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
     let (next, way) = read.pick(pane, &[]).ok()?;
     if matches!(way, Way::Mod | Way::Clear) || read.free(pane, Asker::Person { yes: Default::default() }).is_err() {
         return None;
@@ -2328,27 +2342,31 @@ fn not_there(pane: &str) -> String {
     format!("{pane} is not there")
 }
 
-/// #1815: a new account. The next `~/.claude-<N>` is made
-/// ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
+/// #1815: a new account. `~/.claude-<name>` is made ([`named_folder`](crate::data::accounts::named_folder)), or with no
+/// name the next `~/.claude-<N>` ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
 /// claude in under it ([`add_args`]), then runs the board's command, which the plugin keeps in
 /// `@cockpit_tui_cmd`, with the folder's mark
 /// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux refuses the window
-/// the folder, still empty, goes again. When tmux does not answer, the window may still open and
+/// the folder goes again. When tmux does not answer, the window may still open and
 /// log in under the folder, so it stays and the error names it (#2695).
-fn accounts_add(pane: &str) -> Result<(), String> {
+fn accounts_add(pane: &str, name: Option<&str>) -> Result<(), String> {
+    use crate::data::accounts::{named_folder, next_folder, unmake};
     let home = crate::data::accounts::home()?;
     let (win, _, _) = pane_at(pane)?.ok_or_else(|| not_there(pane))?;
     let cmd = crate::data::global_option("@cockpit_tui_cmd")?;
     if cmd.is_empty() {
         return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());
     }
-    let (n, dir) = crate::data::accounts::next_folder(&home)?;
+    let (n, dir) = match name {
+        Some(name) => (name.to_string(), named_folder(&home, name)?),
+        None => next_folder(&home)?,
+    };
     let opened = dir
         .to_str()
         .ok_or_else(|| format!("{}: not UTF-8", dir.display()))
         .and_then(|d| {
             let mark = crate::data::accounts::made_mark(&dir)?;
-            add_args(&win, &home, n, d, &mark, &crate::panel::request::claude_path(), &cmd)
+            add_args(&win, &home, &n, d, &mark, &crate::panel::request::claude_path(), &cmd)
         })
         .map_err(crate::data::WriteError::Refused)
         .and_then(|args| {
@@ -2358,11 +2376,11 @@ fn accounts_add(pane: &str) -> Result<(), String> {
     match opened {
         Ok(_) => Ok(()),
         Err(e @ crate::data::WriteError::Late(_)) => Err(format!(
-            "{e}. {} is kept for its login. If no Add account window opens, it is empty and safe to remove",
+            "{e}. {} is kept for its login. If no Add account window opens, nobody is logged in there and it is safe to remove",
             crate::store::shown(&dir)
         )),
         Err(e) => {
-            let _ = std::fs::remove_dir(&dir); // made empty above; the error says what failed
+            unmake(&dir); // the error says what failed
             Err(e.to_string())
         }
     }
@@ -2374,7 +2392,7 @@ fn accounts_add(pane: &str) -> Result<(), String> {
 /// `mark`, the folder as it was made, lets it remove the folder. `claude` is refused here as
 /// [`run_under`](crate::data::accounts::run_under) refuses it, so that no window opens for a login
 /// that cannot start.
-pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &str, board: &str) -> Result<Vec<String>, String> {
+pub fn add_args(win: &str, home: &str, n: &str, dir: &str, mark: &str, claude: &str, board: &str) -> Result<Vec<String>, String> {
     use crate::msg::sh_quote;
     crate::data::accounts::run_under(Some(dir), claude, None)?;
     let run = format!("exec {board} accounts login {} {}", sh_quote(dir), sh_quote(mark));
@@ -2543,7 +2561,7 @@ fn claude_child(dir: &str, verb: &str, what: &str) -> Result<std::process::ExitS
 
 /// #1815: `accounts login`'s steps on `dir`, each saying what it did; whether one failed. A path
 /// that is no folder `accounts add` makes is left as it is
-/// ([`made_number`](crate::data::accounts::made_number)). Whether the login finished is claude's
+/// ([`made_name`](crate::data::accounts::made_name)). Whether the login finished is claude's
 /// answer ([`auth_status`](crate::data::accounts::auth_status)), whatever kind of login it is. Not
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
@@ -2570,7 +2588,7 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             return true;
         }
     };
-    let Some(n) = accounts::made_number(&home, dir) else {
+    let Some(name) = accounts::made_name(&home, dir) else {
         say(&format!("{shown} is no folder accounts add makes, so it is left as it is"));
         return true;
     };
@@ -2615,16 +2633,15 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             return true;
         }
     }
-    let name = n.to_string();
     let mut failed = false;
     let home = std::path::Path::new(&home);
     let mut who = None;
-    match accounts::login(&accounts::account_config(home, &name, d)) {
+    match accounts::login(&accounts::account_config(home, name, d)) {
         Ok(Some(l)) => {
             let email = crate::pick::clean(&l.email);
-            crate::out::line(format_args!("account {n} is logged in as {email}, its folder {shown}"));
+            crate::out::line(format_args!("account {name} is logged in as {email}, its folder {shown}"));
             who = Some(email.clone());
-            match same_login(home, &name, &l) {
+            match same_login(home, name, &l) {
                 Ok(others) => {
                     for OtherLogin { name: m, same } in others {
                         match same {
@@ -2646,11 +2663,11 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             }
         }
         Ok(None) => crate::out::line(format_args!(
-            "account {n} is logged in with no account email (an API key or token login), its folder {shown}"
+            "account {name} is logged in with no account email (an API key or token login), its folder {shown}"
         )),
         Err(why) => {
             say(&format!(
-                "account {n} is logged in, but its config could not be read: {why}, its folder {shown}"
+                "account {name} is logged in, but its config could not be read: {why}, its folder {shown}"
             ));
             failed = true;
         }
@@ -2662,7 +2679,7 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
             failed = true;
         }
     }
-    let trust = trust_from_main(&name, d);
+    let trust = trust_from_main(name, d);
     if let Some(seen) = &trust.seen {
         crate::out::line(seen);
     }
@@ -2674,8 +2691,8 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path, limits: &dyn Fn(&s
         }
     }
     // after the trust's copy, as this claude writes the same .claude.json
-    limits(&name, d);
-    setup_token(&name, dir, who.as_deref());
+    limits(name, d);
+    setup_token(name, dir, who.as_deref());
     failed
 }
 
@@ -2967,7 +2984,7 @@ struct Trust {
 
 /// #1815, #1816: main's trust values into account `name` at `dir`
 /// ([`copy_trust`](crate::data::accounts::trust::copy_trust), main's config under `HOME`), once the
-/// board can tell that no claude runs on it ([`agents_on`](crate::data::agents_on)). While one runs
+/// board can tell that no claude uses it ([`agents_in`](crate::data::agents_in)). While one runs
 /// there, or when the board cannot tell, it copies none and says why. The one rule for Add account,
 /// `accounts start` and `accounts switch` (#1725).
 fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
@@ -2976,7 +2993,7 @@ fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
         seen: None,
         copy: Err(why),
     };
-    match crate::data::agents_on(name) {
+    match crate::data::agents_in(name) {
         Err(e) => not(format!(
             "the board cannot tell whether a claude runs on account {name}, so no trust was copied: {e}"
         )),

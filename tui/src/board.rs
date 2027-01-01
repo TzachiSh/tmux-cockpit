@@ -2727,10 +2727,10 @@ const SIGN_W: usize = 2;
 /// The name's column, a space behind it counted, and that of what the agent does where the last commit stands beside it.
 const NAME_W: usize = 26;
 /// From this width, that of the list in a window of 120 columns, each name has its session behind it, and its column is this wide.
-const SESSION_FROM: usize = 108;
+const SESSION_FROM: usize = 106;
 const NAME_AND_SESSION_W: usize = 34;
-/// The account's column, from [`ACTION_FROM`] on, two behind a name counted. The part over the list has more of a long one.
-const ACCOUNT_W: usize = 14;
+/// The least a row keeps for its text beside a long account.
+const TEXT_MIN: usize = 12;
 /// A new task has 45 columns at most (`cockpit-tui name`), one from before that limit 60, so neither is cut there.
 const TASK_W: usize = 62;
 /// The last action's column and that of the time. The longest action is `Message`, and two spaces stand after it.
@@ -2752,8 +2752,8 @@ struct Look<'a> {
     /// the row's columns before the sign and those behind it
     lead: usize,
     w: usize,
-    /// whether there is an account to tell
-    accounts: bool,
+    /// the columns of the longest account of the list, and at least those of `account ?`, 0 with none to tell
+    account_w: usize,
     /// the epoch seconds of the read
     now: u64,
     th: &'a Theme,
@@ -2765,7 +2765,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
     let (sign, sign_c) = row_sign(th, p, look.now);
     let wide = w >= ACTION_FROM;
-    // every width goes by the window alone, so that nothing moves when a name comes or goes
+    // the name's column goes by the window alone, so that nothing moves when an agent comes or goes
     let sessions = w >= SESSION_FROM;
     let name_w = match () {
         _ if sessions => NAME_AND_SESSION_W,
@@ -2773,7 +2773,9 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
         _ => (w * 2 / 5).min(NAME_W),
     };
     // in a narrower list the part over it alone has the account
-    let account_w = if wide && look.accounts { ACCOUNT_W } else { 0 };
+    let account_w = if wide && look.account_w > 0 { look.account_w + 2 } else { 0 };
+    // the text gives way to the account, as long as it has room to do so
+    let account_w = account_w.min(w.saturating_sub(SIGN_W + name_w + ACTION_W + TIME_W + TEXT_MIN));
     let commits = commits_in_rows(w.try_into().unwrap_or(u16::MAX));
     let col = |text: &str, w: usize, color| Span::styled(pad(g.trunc(text, w.saturating_sub(2)), w), Style::new().fg(color));
     // #301: an ended agent is dim besides its colour (D17)
@@ -2988,7 +2990,11 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             ps: v.panes,
             lead,
             w: w - lead,
-            accounts: v.panes.iter().any(|p| p.account.is_some()),
+            account_w: (v.panes.iter().filter_map(account))
+                // a new agent is `account ?` until its first hook, and no row moves when its account is known
+                .map(|a| a.width().max(crate::data::accounts::shown(crate::data::accounts::UNSEEN).width()))
+                .max()
+                .unwrap_or(0),
             now: nav.clock,
             th,
         };
@@ -3580,13 +3586,7 @@ pub static EXTRAS: &[Extra] = &[
         // or runs another claude, which the question was not about (#2986). No account, no value.
         expect: Some(|p| match p.account.as_ref().filter(|a| *a != crate::data::accounts::UNSEEN) {
             Some(a) => Ok(format!("{a}:{}", crate::data::claude_id(p))),
-            None => Err(told(
-                p,
-                &Refused::new(
-                    format!("the board names no account for {}", p.id),
-                    format!("account not changed, the account of {} isn't known. Send it a prompt first", p.id),
-                ),
-            )),
+            None => Err(told(p, &crate::fleet::no_account(p))),
         }),
         offered: switchable,
         not_here: "switch needs a claude with no turn or subagent running",
