@@ -66,14 +66,14 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    Session  2  limits                                                                         │
 │    Folder   ~/api                                                                             │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
-│▎ ! Server                    Adds a rate limit to the API                           Asks  4m  │
+│▎ ! Server                    Adds a rate limit to the API                          Asks   4m  │
 │                                                                                               │
-│  ● Tests ←                   Runs the API suite on the new limiter            Run         1m  │
-│  ● Docs                      Writes the page about limits                     Edit       22s  │
-│  ● Builder · shop            Card form: labels for screen readers             Search      9s  │
-│  ● Builder · infra           Moves the DNS records                 quiet 14m  Run        41m  │
+│  ● Tests ←                   Runs the API suite on the new limiter                   >_   1m  │
+│  ● Docs                      Writes the page about limits                            ✎◫  22s  │
+│  ● Builder · shop            Card form: labels for screen readers                    ⌕◫   9s  │
+│  ● Builder · infra           Moves the DNS records                        quiet 14m  >_  41m  │
 │                                                                                               │
-│  ◑ Site                      Builds the new start page                                    1h  │
+│  ◑ Site                      Builds the new start page                                >   4h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -109,8 +109,8 @@ the part over the list names it. Where nobody can tell, it says `account ?`, nev
 account's email. [accounts.md](accounts.md) says what cockpit goes by.
 
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
-agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web`,
-`Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question and for a permission whose tool the hooks could not name, and `Failed` after
+agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
+`Page` for a web page, `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question and for a permission whose tool the hooks could not name, and `Failed` after
 an error. At the right stands for how long: `now, 4s` for an action that still runs.
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
@@ -126,8 +126,8 @@ rows of text, so it stays where it is when the words change. The board doesn't s
 **The commands an agent runs.** Under the description stands the command itself, in grey after a `$`, on one row that is cut at its
 end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the
 one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
-of its own under the folder, `Runs`, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
-the frame. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
+of its own under the folder, `Runs`, which says `in the background`, or `>` where there is no room, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
+the frame, whose border says what the agent waits for: `Runs in the background` for a command, `Waits for a subagent`, `a teammate`, `a monitor` or `a workflow`. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
 second later. Claude Code leaves out the end of about 1 in 100 commands of subagents, and such a row stays until the turn ends.
 
 The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
@@ -157,14 +157,36 @@ Only after that does the list scroll. The popup is as high as what it lists.
 name gives way first. Its row always shows. When that agent is done or idle, the row stands right over the done line, which
 does not count it. A board opened from a pane with no agent has no `←`.
 
-**A row** has the agent's sign, its name, its account where there are two or more, its description, its last action and its time. A done agent whose changes wait for your
+**A row** has the agent's sign, its name, its account where there are two or more, its description, the sign of what it does now and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
-question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs has the time since that began. What runs stands in the part over the list. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
+question. An agent that did nothing new for 12 minutes says so in yellow before that sign, as `quiet 14m`. One whose turn ended while something of it still runs has the time since that began. What runs stands in the part over the list. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
 gave of its work with its name, and it stands there in every state. With none it is the session's title, and with no title the
 folder. An agent that waits for you or failed has `Asks`, `Allow?` or `Failed` in red beside its time. `Allow?` is for a permission or a plan, `Asks` for the rest, also for a permission whose tool the hooks could not name. The question itself
 stands in the part over the list while you are on that agent, and `i` shows all of it. In a window of 154 columns or more a row also has the agent's newest commit, and the
 part over the list has none. `spent`, in red, stands beside the time for an account that ran out, also in place of `Failed`. Such a word takes its room from the end of its own row's
 description, or of the commit's subject where the row has one, so no column moves.
+
+**The signs of the actions.** In place of a word each row has a dim sign of one or two cells right before its time. The part over the
+list says in words what it is, and `?` lists them all.
+
+| sign | ascii | the agent |
+|------|-------|-----------|
+| `◫` | `=` | reads a file |
+| `✎◫` | `e=` | changes a file, or writes a new one |
+| `⌕◫` | `/=` | searches in files |
+| `⌕⊛` | `/#` | searches the web |
+| `⊛` | `#` | opens a web page |
+| `>_` | `>_` | runs a command now |
+| `>` | `>` | its turn ended and a command still runs in the background, with that command's own time |
+| `★` | `s` | uses a skill |
+| `⇄` | `%` | uses a tool of an MCP server |
+| `✉→` | `m>` | writes to another agent |
+| `♙` | `&` | has a subagent or a teammate at work, or waits for one |
+| `✻` | `t` | thinks, between two actions |
+
+Another tool has no sign, and neither has an agent that waits for you, failed, or waits for a monitor or a workflow. Of several things
+that still run the sign and the time are those of the oldest. A yellow `✉2` before them says that 2 messages of other agents wait for the
+agent, and `Unread` in the part over the list says what brings them.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
@@ -177,10 +199,13 @@ claude that still waits there stays: the row has its red word, and the part over
 with no room is cut at its end, with `…`.
 
 **What blinks.** A sign blinks between the bright and the dim shade of its color, and never goes away. A red `!` changes
-each second until you answer. A yellow circle is steady for its first hour. From 1 hour on it dims for a second every 6
-seconds, and from 3 hours on it blinks like the `!`, as the work may be stuck. That stops when the work ends, or when you
-open the agent's pane in any terminal. If you opened it before the 3 hours, it blinks again when they pass. Nothing else
-blinks. With 16 colors or `NO_COLOR` the dim shade is the terminal's own.
+each second until you answer. A green circle works and a yellow one still runs something after its turn, both full at
+first. The yellow one is steady for 3 hours. From then on it is half, `◑`, and dims for a second every 6 seconds. From 5
+hours on it is empty, `○`, and blinks like the `!`, as the work may be stuck. That stops when the work ends, or when you open
+the agent's pane in any terminal. If you opened it at 4 hours, it blinks again at 5. In the tabs and the pane borders the
+half circle is steady and the empty one blinks, where the terminal shows blinking text. Where cockpit does not know when the
+work began, the hours count from the end of the turn, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim
+shade is the terminal's own.
 
 **How a pane is named.** In a window of 120 columns or more a row has the agent's tmux session after its name, dim, as in
 `Builder · shop`. In a narrower one it has the name alone, and the session only where two agents have the same name. Two of one
@@ -234,9 +259,9 @@ with no match hides. The count at the end of the key line says how many match:
 │                                                                                                  │
 │  Find: test▏                                                                                     │
 │                                                                                                  │
-│  ! Server                    Which limit should an anonymous caller get?…                    4m  │
+│  ! Server                    Adds a rate limit to the API                             Asks   4m  │
 │                                                                                                  │
-│▎ ● Tests                     Runs the API suite on the new limiter          Run              1m  │
+│▎ ● Tests                     Runs the API suite on the new limiter                      >_   1m  │
 │                                                                                                  │
 │  ✓ 1 done                                                                                        │
 │  ✓ Evals                     Writes the test report                                          2h  │
@@ -280,7 +305,7 @@ the job's, as `--json`'s is (#1267). The rule, its residual false bind and how t
 starts are in
 [reference/states.md](reference/states.md#agent-view-and-background-jobs).
 
-**Subagents (#313).** While subagents of an agent work, its row says `Agent` and the frame says how many work and on what.
+**Subagents (#313).** While subagents of an agent work and it does nothing else, its row has `♙` and the frame says how many work and on what.
 [All details](#all-details-i) lists each of them. An agent whose own turn ended while something of it still runs has a row of its own part and
 never counts as done.
 
@@ -820,14 +845,29 @@ signs
 !         waiting for you
 ✕         failed
 ●         works
-●         the turn ended and something still runs. It empties at 30m, 1h, 3h and 5h,
-          and blinks from 1h until you open it
+●         the turn ended and something still runs
+◑         the same for 3 hours or more. It blinks gently until you open the pane
+○         the same for 5 hours or more. It blinks like the ! until you open the pane,
+          in the tabs and borders too
 ✓         done
 ·         idle
 82%       in a tab: the agent's context is that full, from 80%
 –         ended
 ◆         changes for you to review
 ←         where you are, the pane you opened the board from
+◫         Read: reads a file
+✎◫        Edit or Write: changes a file, or writes a new one
+⌕◫        Search: searches in files
+⌕⊛        Web: searches the web
+⊛         Page: opens a web page
+>_        Run: runs a command now
+>         a command still runs in the background, with its own time
+★         Skill: uses a skill
+⇄         MCP: uses a tool of an MCP server
+✉→        Message: writes to another agent
+♙         Agent: a subagent or a teammate works for it
+✻         Thinks: between two actions
+✉2        2 messages of other agents wait for it. The part over the list says what brings them
 · shop    behind a name: the agent's tmux session
 account ?  cockpit can't tell which account pays. i says why
 wk/       a worktree, a second folder of the project
