@@ -151,9 +151,9 @@ impl Popup {
         self.caret = self.given.own[self.step].len();
     }
 
-    /// Whether an answer given here reaches the agent.
+    /// Whether an answer given here reaches the agent. A question takes one.
     pub(super) fn takes(&self) -> bool {
-        self.open == Open::Yes && self.ended.is_none()
+        self.open == Open::Yes && self.ended.is_none() && !self.sent()
     }
 
     /// Whether own words can be typed: an answer begun goes on as text also once nobody takes it, and so does what comes
@@ -171,7 +171,7 @@ impl Popup {
     /// Whether `Enter` is a new line: once the answer went out or nobody takes one, and while words stand there. A person
     /// who types several lines would else leave with one, and the next line would be keys of the board or of the pane.
     pub(super) fn lines(&self) -> bool {
-        (self.sending() || !self.takes()) && self.typed()
+        !self.takes() && self.typed()
     }
 
     /// Whether own words stand at any question.
@@ -193,7 +193,17 @@ impl Popup {
 
     /// Whether the row for own words has the cursor.
     pub(super) fn on_own(&self) -> bool {
-        self.writes() && self.cur[self.step] == self.ask.questions[self.step].options.len()
+        self.row() == self.ask.questions[self.step].options.len() && self.writes()
+    }
+
+    /// How many rows the question on screen has: its options, and the one for own words while they can be typed.
+    pub(super) fn rows(&self) -> usize {
+        self.ask.questions[self.step].options.len() + usize::from(self.writes())
+    }
+
+    /// The row the cursor is on, the only place that says so: when its row goes, the last one that is left.
+    pub(super) fn row(&self) -> usize {
+        self.cur[self.step].min(self.rows().saturating_sub(1))
     }
 
     /// Whether an Enter now gives the last answer that is missing.
@@ -283,11 +293,10 @@ impl Popup {
         }
     }
 
-    /// The person goes back to the board. What to say when the question had ended, or has words that were not sent and that
-    /// nobody takes, which closes it.
+    /// The person goes back to the board. What to say when the question had ended, or they were at words that were not sent
+    /// and that nobody takes, which closes it.
     pub fn leave(&mut self) -> Option<String> {
-        self.on = false;
-        let late = self.lines() && !self.sent();
+        let late = std::mem::take(&mut self.on) && self.lines() && !self.sent();
         if self.ended.take().is_none() && !late {
             return None;
         }
@@ -313,7 +322,7 @@ impl Popup {
             let s = p.step;
             let left = f(&mut p.given.own[s], &mut p.caret);
             // what went out stays known until the agent has it
-            if p.sending() {
+            if p.sent() {
                 return;
             }
             p.given.chosen[s] = None;
@@ -328,7 +337,9 @@ impl Popup {
 
     /// The cursor goes to row `i` of the question, the one for own words being the last.
     pub(super) fn point(&mut self, i: usize) {
-        if std::mem::replace(&mut self.cur[self.step], i) != i && !self.sending() {
+        let was = self.row();
+        self.cur[self.step] = i;
+        if was != i && !self.sent() {
             self.given.chosen[self.step] = None;
             self.went = Went::None;
         }
@@ -370,6 +381,13 @@ impl Popup {
         self.sent.is_some()
     }
 
+    /// Whether words that went out still stand there, as it is not known that the agent has them.
+    fn went_out(&self) -> bool {
+        let mut rows = self.given.own.iter().zip(&self.given.chosen);
+        let stands = |own: &str, c: &Reply| !c.own.is_empty() && own.trim_start().starts_with(&c.own);
+        self.sent() && rows.any(|(own, c)| c.as_ref().is_some_and(|c| stands(own, c)))
+    }
+
     pub(super) fn sending(&self) -> bool {
         matches!(self.went, Went::Sending(_))
     }
@@ -406,7 +424,7 @@ impl Popup {
                     return Some(Step::Chose);
                 }
             }
-            KeyCode::Char(' ') if self.ask.questions[self.step].multi => self.pick(self.cur[self.step]),
+            KeyCode::Char(' ') if self.ask.questions[self.step].multi => self.pick(self.row()),
             KeyCode::Char(c) if !ctrl && !c.is_whitespace() && !k.modifiers.contains(KeyModifiers::ALT) => {
                 self.point_own();
                 self.change(|text, cur| edit(text, cur, k, ctrl, true));
@@ -444,7 +462,7 @@ impl Popup {
             },
             (false, true) => Reply { picks: vec![], own },
             (false, false) => Reply {
-                picks: vec![self.cur[s]],
+                picks: vec![self.row()],
                 own: String::new(),
             },
         };
@@ -496,8 +514,11 @@ impl Popup {
 
     /// What stands under the answers, and whether it is bad news.
     pub(super) fn says(&self) -> (Cow<'_, str>, bool) {
-        // an Enter here may be meant to send the words
-        let or = |without| if self.lines() { ". This is not sent" } else { without };
+        // an Enter here may be meant to send the words. Those that went out may have reached the agent
+        let or = |without| match self.lines() && !self.went_out() {
+            true => ". This is not sent",
+            false => without,
+        };
         if let Some(says) = &self.ended {
             return (format!("{says}{}", or("")).into(), false);
         }
@@ -548,7 +569,7 @@ impl Shared for Popup {
                 return false;
             }
             self.went = Went::Not("Another board wrote here too. Your words are kept in tmux's paste list".into());
-        } else if self.on && was != self.given && !self.sending() {
+        } else if self.on && was != self.given && !self.sent() {
             self.went = Went::Changed;
         }
         self.caret = moved(&was.own[self.step], &self.given.own[self.step], self.caret);

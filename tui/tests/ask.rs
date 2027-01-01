@@ -155,6 +155,13 @@ fn a_question_that_ends_under_the_typing_keeps_the_keys_until_esc() {
         for code in [KeyCode::F(2), KeyCode::Enter, KeyCode::F(2)] {
             assert_eq!(window.key(&th, code.into(), area, None), Step::Stay);
         }
+        // with the last letter gone Enter does what it does without words
+        let mut emptied = window.clone();
+        for _ in 0..40 {
+            emptied.key(&th, KeyCode::Backspace.into(), area, None);
+        }
+        let leaves = if ends { Step::Close } else { Step::Jump };
+        assert_eq!(emptied.key(&th, KeyCode::Enter.into(), area, None), leaves);
     }
     let mut drawn = ratatui::Terminal::new(ratatui::backend::TestBackend::new(97, 48)).unwrap();
     drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();

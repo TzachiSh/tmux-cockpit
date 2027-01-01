@@ -6196,7 +6196,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
     }
     nav.msg.leave();
-    nav.leave_ask(); // nobody reads its note any more
+    // nobody reads a note any more, so words of an open question stay in their file, and only those of one that ended move
+    if let Some(a) = &mut nav.ask {
+        a.on = false;
+    }
+    nav.leave_ask();
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one
