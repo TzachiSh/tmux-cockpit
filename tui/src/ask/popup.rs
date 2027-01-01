@@ -333,7 +333,7 @@ impl Popup {
         }
         let there = option == self.cur[self.step];
         if there && !self.takes() {
-            return Step::Jump;
+            return if self.lines() { Step::Stay } else { Step::Jump };
         }
         if boxed {
             self.light_row(option);
@@ -570,7 +570,7 @@ impl Popup {
             kv("letters", "type your own answer"),
         ];
         let enter = match self.ended {
-            Some(_) if self.lines() => "a new line. Only esc goes back while your words stand here",
+            _ if self.lines() => "a new line. Only esc goes back while your words stand here",
             Some(_) => "back",
             None => "open the pane to answer",
         };

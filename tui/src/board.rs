@@ -5540,6 +5540,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         dirty = true;
                     } else {
                         dirty |= was != *a;
+                        // an Enter on its way was to send, not to open the pane
+                        if was.on && was.takes() && !a.takes() {
+                            wait.start(ms());
+                        }
                     }
                 }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
@@ -5782,7 +5786,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 dirty = true;
                 match a.tap(&th, i, screen(here), boxed) {
                     Step::Jump => {
-                        a.hand_over();
                         action_line = Some(format!("jump {}", a.pane));
                         break;
                     }
@@ -5942,7 +5945,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     wait.start(ms());
                 }
                 Step::Jump => {
-                    a.hand_over();
                     action_line = Some(format!("jump {}", a.pane));
                     break;
                 }

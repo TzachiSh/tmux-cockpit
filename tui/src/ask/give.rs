@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 /// How long a hook and Claude Code have to take an answer. The hook looks twice a second.
 const TAKEN: Duration = Duration::from_secs(10);
 
+/// What Enter does with no words where nobody takes an answer.
+const OPENS: &str = ". Enter opens it";
+
 /// What a person gave so far, one for each question.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Given {
@@ -135,7 +138,7 @@ impl Popup {
     }
 
     /// Whether an answer given here reaches the agent.
-    pub(super) fn takes(&self) -> bool {
+    pub fn takes(&self) -> bool {
         self.open == Open::Yes && self.ended.is_none()
     }
 
@@ -150,10 +153,10 @@ impl Popup {
         self.sending() || self.ended.is_some()
     }
 
-    /// Whether `Enter` is a new line: once the answer went out or the question ended, and while words stand there. A
-    /// person who types several lines would else leave with one, and the next line would be keys of the board.
+    /// Whether `Enter` is a new line: once the answer went out or nobody takes one, and while words stand there. A person
+    /// who types several lines would else leave with one, and the next line would be keys of the board or of the pane.
     pub(super) fn lines(&self) -> bool {
-        self.past() && !self.given.words().is_empty()
+        (self.sending() || !self.takes()) && !self.given.words().is_empty()
     }
 
     /// Whether the row for own words has the cursor.
@@ -248,19 +251,15 @@ impl Popup {
         }
     }
 
-    /// The person goes back to the board. What to say when the question had ended, which closes it.
+    /// The person goes back to the board. What to say when the question had ended, or has words that nobody takes, which
+    /// closes it.
     pub fn leave(&mut self) -> Option<String> {
         self.on = false;
-        self.ended.take()?;
-        Some(self.keep_words().trim_start_matches([',', '.', ' ']).to_string())
-    }
-
-    /// The person goes to the agent's pane, so the words go where they can be pasted.
-    pub fn hand_over(&mut self) {
-        let words = self.given.words();
-        if !words.is_empty() && keep(&words, &self.pane).is_ok() {
-            self.forget();
+        let late = self.lines() && !self.sending();
+        if self.ended.take().is_none() && !late {
+            return None;
         }
+        Some(self.keep_words().trim_start_matches([',', '.', ' ']).to_string())
     }
 
     fn forget(&self) {
@@ -346,15 +345,15 @@ impl Popup {
     /// A key that gives an answer, with `w` columns for own words. None for one that is not for that.
     pub(super) fn give(&mut self, k: KeyEvent, w: usize) -> Option<Step> {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if k.code == KeyCode::Enter && k.modifiers.is_empty() && self.lines() {
+            if !self.on_own() {
+                self.point_own();
+            }
+            self.change(|text, cur| put(text, cur, "\n"));
+            return Some(Step::Chose);
+        }
         if self.past() {
             match k.code {
-                KeyCode::Enter if k.modifiers.is_empty() && self.lines() => {
-                    if !self.on_own() {
-                        self.point_own();
-                    }
-                    self.change(|text, cur| put(text, cur, "\n"));
-                    return Some(Step::Chose);
-                }
                 KeyCode::Enter if k.modifiers.is_empty() => return self.sending().then_some(Step::Stay),
                 KeyCode::Char(_) if !ctrl && !self.on_own() => self.point_own(),
                 _ => {}
@@ -470,18 +469,18 @@ impl Popup {
 
     /// What stands under the answers, and whether it is bad news.
     pub(super) fn says(&self) -> (Cow<'_, str>, bool) {
+        // an Enter here may be meant to send the words
+        let or = |without| if self.lines() { ". This is not sent" } else { without };
         if let Some(says) = &self.ended {
-            // an Enter here may be meant to send them too
-            let more = if self.lines() { ". This is not sent" } else { "" };
-            return (format!("{says}{more}").into(), false);
+            return (format!("{says}{}", or("")).into(), false);
         }
         let (says, bad) = match (&self.went, self.open) {
             (Went::Sending(_), _) => ("Sending", false),
             (Went::Not(why), _) => (why.as_str(), true),
             (Went::Changed, _) => ("Another board changed your answer", false),
             (Went::None, Open::Yes) => ("", false),
-            (Went::None, Open::Over) => ("Too late to answer here. Enter opens it", false),
-            (Went::None, Open::No) => ("Answer it in its pane. Enter opens it", false),
+            (Went::None, Open::Over) => return (format!("Too late to answer here{}", or(OPENS)).into(), false),
+            (Went::None, Open::No) => return (format!("Answer it in its pane{}", or(OPENS)).into(), false),
         };
         (says.into(), bad)
     }

@@ -149,14 +149,16 @@ fn a_question_that_ends_under_the_typing_keeps_the_keys_until_esc() {
             let step = window.key(&th, KeyCode::Char(c).into(), area, None);
             assert!(matches!(step, Step::Chose | Step::Stay), "{c}: {step:?}");
         }
+        // another line may follow, so it opens no pane and does not leave
+        assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Chose);
     }
     let mut drawn = ratatui::Terminal::new(ratatui::backend::TestBackend::new(97, 48)).unwrap();
     drawn.draw(|f| drop(window.render(f, area, &th))).unwrap();
     let drawn = drawn.backend().to_string();
-    assert!(drawn.contains("explicitlyq?ijk y"), "a letter is gone: {drawn}");
-    // another line may follow, so only esc leaves the words
-    assert_eq!(window.key(&th, KeyCode::Enter.into(), area, None), Step::Chose);
-    assert_eq!(window.key(&th, KeyCode::Char('x').into(), area, None), Step::Chose);
+    assert!(
+        drawn.contains("explicitly") && drawn.contains("q?ijk y"),
+        "a letter is gone: {drawn}"
+    );
     assert_eq!(window.key(&th, KeyCode::Esc.into(), area, None), Step::Close);
 
     // an Enter that was meant for a new line sends, and the person types on, over the send and the end
