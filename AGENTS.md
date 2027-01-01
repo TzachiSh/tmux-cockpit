@@ -33,23 +33,36 @@ their session.
 
 Several Claude sessions work on this repo at once. The owner of a branch is
 the first name on the opening line of its PR body. Names after it (a
-coordinator, the orchestrator) are not owners. A worktree belongs to
-whoever made it, and `git worktree list` shows it.
+coordinator, the orchestrator) are not owners. A work folder belongs to the
+session named in its claim, the file `<folder>.held` beside it.
 
-- Branch work goes in a `~/.cache/cockpit-wt/<branch>` worktree. The main
+- Branch work goes in one of the fixed worktrees `work-1` to `work-4` in
+  `~/.cache/cockpit-wt/`. `.claude/work-folder take <session> <branch>` gives
+  you a free one, and `.claude/work-folder give <session> <folder>` hands it
+  back once the work is pushed. Never switch into a folder you did not take.
+  When none is free, the task waits. Only the owner allows another worktree.
+- `check` beside them is for the orchestrator's checks of `master`. The main
   checkout stays on `master`.
+- After a take, run `make tui-bin`: the folder keeps its libraries, not its
+  board. Each folder builds in its own `tui/target`, never in a shared one.
 - Never `reset`, `merge`, `rebase`, commit or push in another owner's
   worktree, or push to another owner's branch. If the branch needs master
   merged in or a fix made, ask its owner: a message to that session, or a PR
   comment if it does not answer.
-- Reading is always allowed: fetch a PR's head, check it out detached in a
-  worktree you create, build, test and review it there.
+- Reading is always allowed: fetch a PR's head and read it through git. To
+  build or run it, take a folder on a new branch name. In it, run
+  `git switch --detach`, `git branch -d <that name>` and then
+  `git switch --detach <PR head>`.
 - If the owner is gone (no answer to the message or the PR comment), you may
   take the branch over. Say so in a PR comment first, put your name first in
-  the PR body, and work in a new worktree made from the remote branch.
+  the PR body, and go on in their folder: write your name in place of theirs
+  in its `.held` file. If their folder is not one of `work-1` to `work-4`, or
+  is gone, take a free folder on that branch, but only if no worktree has the
+  branch open.
 - Every worktree shares one `.git`. Never run `git stash`,
   `git worktree prune`, or a fetch without `--no-write-fetch-head`. Fetch PR
-  heads into your own refs or no ref. Add or remove only your own worktrees.
+  heads into your own refs or no ref. Never remove a worktree, or
+  touch another session's claim except to take over from a gone owner as above.
 - The main checkout's `.omc/notepad.md` and `.omc/project-memory.json` are
   shared. Start each entry you write with your session name, and after a
   `/clear` or a compaction treat an entry without it as someone else's.
