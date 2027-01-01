@@ -32,7 +32,10 @@ folders in your home, with nothing to set (#1814):
   run with no tmux, so a folder only the pool lets in has no hooks row there.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
-With two accounts or more, the board names the account on each agent's row and tile, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart. The toolbar shows a
+With two accounts or more, the board names the account on each agent's row and tile, and the toolbar under Claude Code's text box names the pane's (#3238), as `account work` and `main`. With one there is none to tell apart.
+Where not all fits, the toolbar takes away the thinking level, half of each bar, the numbers of skills and MCP servers, the word `used`,
+the bars, the model's name and then the account, which it never cuts. So a wider window never shows less of the account. Without it, the
+rest that fits comes back. The toolbar shows a
 name only where it is sure: none where the board says `account ?`, none until the hooks recorded this very claude, and neither a name nor a limit
 when tmux cut its read of the pane.
 
