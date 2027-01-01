@@ -40,7 +40,7 @@ For each kind of work, include what it needs, as far as the input gives it, and 
 - a refactor: what it is for, and, when the user says it, the behaviour that must not change and the check that shows it;
 - a review: what to look at, what the user wants it to weigh most (for example bugs, code quality and flow, comments), and whether to only report or also change; for more than a small change, ask Claude Code to split the review across subagents, one per focus, run in parallel, then merge their findings, drop duplicates and any it cannot point to in the code, and order them by severity with file:line;
 - a problem outside code (a device, an app, a setup): the exact symptom, expected versus actual, what changed, what was tried, the device or app; ask for the likely causes with a check for each, then the fix;
-- a plan, task or mission: the goal the user gave (never fill one in), what done looks like, time and resources, what is already done; ask for ordered steps and the first next action;
+- a plan, task or mission: the goal the user gave (never fill one in, unless the user left it to your best guess), what done looks like, time and resources, what is already done; ask for ordered steps and the first next action;
 - math: the exact expression (say which typo you fixed), what to find, units or precision; ask to show the steps, give the result on its own line and check it;
 - an idea: the purpose, who it is for, the limits, how many ideas; ask for distinct options with one line each, then the strongest one developed;
 - a decision: the options, what matters most, deal-breakers; ask for a comparison, a recommendation and what would change it;

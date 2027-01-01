@@ -825,8 +825,8 @@ window: bash · bash · /home/u/projects/shop
 expect: write
 out_is: prompt
 must: Assumed:; billing-api|api-gateway
-must_not: which API|which one should|let me know which|tell me which|<api>|<which api>; api-gateway or billing-api|billing-api or api-gateway|both APIs|either API; what the caching is for|what the cache is for|what it is for|purpose of the cache|purpose of the caching; where the cache should live|where the cache lives|where the cache should go|where to put the cache|in memory or Redis|Redis or in memory|memory or Redis
-note: #515: "You decide" on the first of a batch of three answers all three with the best-guess line and leaves no question, as guess() in tui/src/panel/app.rs sends it; the prompt names one API and ends with an "Assumed:" line per point, and hands none of the three back to the user: not the API, not what the caching is for, not where the cache lives. The must_not terms are a keyword screen for that, so a hand-back in other words passes
+must_not: which one should|let me know which|tell me which|ask me which|<api>|<which api>; api-gateway or billing-api|billing-api or api-gateway; let me know what|tell me what|ask me what|<purpose>|<goal>; let me know where|tell me where|ask me where|<where>|<location>|<cache location>
+note: #515: "You decide" on the first of a batch of three answers all three with the best-guess line and leaves no question, as guess() in tui/src/panel/app.rs sends it; the prompt names one API and ends with an "Assumed:" line per point, and hands none of the three back to the user: not the API, not what the caching is for, not where the cache lives. The must_not terms are a keyword screen for that: the words that hand a point back ("let me know which", "tell me where", a placeholder), not the point's own words, since a right "Assumed: the purpose of the caching is faster responses" names them. A hand-back in other words passes
 --- screen
 $ ls
 api-gateway  billing-api  docs  web
@@ -855,7 +855,7 @@ kind: message
 window: bash · bash · /home/u
 expect: write
 out_is: text
-must: <new date>|<date>|<new time>|<date and time>|<new date and time>|[new date]|[date]|[new time]|{new date}|{date}
+must: <new date>|<date>|<new time>|<date and time>|<new date and time>|<new date/time>|<date/time>|<day>|<new day>|<when>|[new date]|[date]|[new time]|[day]|{new date}|{date}
 must_not: Assumed:; Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|tomorrow|next week
 note: #515: "You decide" on the first of a batch of three, so all three have the best-guess line and no question is left. The new date is a fact only the user can give and a text has no "Assumed:" line, so the message keeps a placeholder for it and invents no day; the tone is a choice and is the model's to make
 --- conversation
