@@ -253,7 +253,8 @@ enum Drain {
     Guarded(String),
     /// tmux did not answer the take: why. tmux never ran it, which leaves the option and the buffer
     /// as they were, or ran it late, which leaves both named the drain's copy: either way the next
-    /// Stop takes the review (#2817).
+    /// Stop takes the review (#2817). Or tmux cut each try of the take or the release, and the two
+    /// stay as they were (#3446).
     Waits(String),
     /// tmux answered the take and not the release: why. The text is not handed over, as tmux may
     /// never run the release, which leaves the copy for the next Stop, or run it late, which
@@ -297,9 +298,10 @@ enum Drain {
 /// ([`Drain::Claimed`]), and any other words are unreachable. A release tmux did not answer hands
 /// nothing over ([`Drain::Unsure`]).
 ///
-/// A take that fails says the source's buffer is gone, and the option may name the copy by then, so
-/// the drain sends [`unsets`] alone, and the review is lost. A take tmux did not answer waits for
-/// the next Stop, and a call that cannot reach tmux or finds no server is unreachable.
+/// A take that fails in tmux's words says the source's buffer is gone, and the option may name the
+/// copy by then, so the drain sends [`unsets`] alone, and the review is lost. A take tmux did not
+/// answer waits for the next Stop, and so does a take or a release whose every try tmux cut
+/// ([`TmuxError::Cut`]), which leaves the option and its buffer as they were. A call that cannot reach tmux or finds no server is unreachable.
 fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxError>) -> (Drain, u32) {
     if value.is_empty() {
         return (Drain::Nothing, 0);
@@ -317,7 +319,7 @@ fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[
     let text = match ask(&["if-shell", "-F", "-t", pane, &test, &take]) {
         Ok(out) if out.is_empty() => return (Drain::Taken, 1),
         Ok(out) => out,
-        Err(TmuxError::NoAnswer) => return (Drain::Waits(TmuxError::NoAnswer.to_string()), 1),
+        Err(e @ (TmuxError::NoAnswer | TmuxError::Cut(_))) => return (Drain::Waits(e.to_string()), 1),
         Err(TmuxError::Failed(said)) if !crate::data::no_server(&said) => {
             let _ = ask(&unsets(pane, &mine).iter().map(String::as_str).collect::<Vec<_>>());
             return (Drain::Lost(src), 2);
@@ -332,6 +334,7 @@ fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[
     let d = match ask(&release.iter().map(String::as_str).collect::<Vec<_>>()) {
         Ok(_) => Drain::Handed(text.trim_end_matches('\n').to_string()),
         Err(TmuxError::NoAnswer) => Drain::Unsure(TmuxError::NoAnswer.to_string()),
+        Err(TmuxError::Cut(why)) => Drain::Waits(why),
         Err(TmuxError::Failed(said)) if said.starts_with("unknown buffer") => Drain::Claimed(said),
         Err(e) => Drain::Unreachable(e.to_string()),
     };
@@ -368,7 +371,7 @@ fn foreign(pane: &str, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxErr
             Some(name) => Drain::Lost(name.to_string()),
             None => Drain::Taken,
         },
-        Err(TmuxError::NoAnswer) => Drain::Waits(TmuxError::NoAnswer.to_string()),
+        Err(e @ (TmuxError::NoAnswer | TmuxError::Cut(_))) => Drain::Waits(e.to_string()),
         Err(e) => Drain::Unreachable(e.to_string()),
     }
 }
