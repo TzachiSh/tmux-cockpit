@@ -6,7 +6,7 @@
 //! account's `projects` too (`transcript::roots`). The folders are read again at each refresh, so
 //! one made while the board runs is listed at its next one. Each account's newest status-line
 //! reading is kept in the state folder's [`DIR`], and [`closed_for`] says how long it keeps the
-//! account closed (#1603). [`next_folder`] makes a new account's folder for the picker's Add
+//! account closed (#1603). [`named_folder`] and [`next_folder`] make a new account's folder for the picker's Add
 //! account, [`auth_status`] asks claude whether its login finished, and [`trust`] gives main's
 //! trust values to it, to each account `accounts start` opens a window on, and to the account
 //! `accounts switch` moves a pane to (#1815, #1816, #1725).
@@ -94,15 +94,85 @@ pub(crate) fn home_from(home: Option<&str>) -> Result<String, String> {
 /// The highest number [`next_folder`] tries, so a home full of `.claude-<N>` entries ends it.
 const LAST: u32 = 999;
 
-/// #1815: a new account's folder, `<home>/.claude-<N>` for the smallest `N` from 2 up that no
-/// entry holds, made here with mode 0700, and its `N`. Making a folder fails on any entry already
-/// there, so it never takes one it did not make, and two adds at once never share one.
-pub(crate) fn next_folder(home: &str) -> Result<(u32, PathBuf), String> {
-    use std::os::unix::fs::DirBuilderExt;
-    for n in 2..=LAST {
-        let d = made_folder(home, n);
-        match std::fs::DirBuilder::new().mode(0o700).create(&d) {
-            Ok(()) => return Ok((n, d)),
+/// The empty file in an account's folder that says Add account made it, so that one with no login yet, or a login with
+/// no email, is listed ([`way_in`]). Its login window holds a lock on it.
+const MADE: &str = ".cockpit-made";
+
+/// The most letters of a name typed for an account. A folder there already may have a longer one.
+const TYPED_MAX: usize = 12;
+
+/// Why no account can be made with the typed `name` under `home`: its letters, its length, or a folder that is there
+/// already, but not one an Add account left half made ([`unused`]).
+pub(crate) fn name_refused(home: &str, name: &str) -> Option<String> {
+    let entry = folder_of(home, name);
+    if name == MAIN {
+        Some(format!("{MAIN} is the account of ~/.claude, choose another name"))
+    } else if !crate::hook::subs::plain(name) {
+        Some("a name has letters, digits, - and _ only".into())
+    } else if name.len() > TYPED_MAX {
+        Some(format!("a name has at most {TYPED_MAX} letters, and this one has {}", name.len()))
+    } else if entry.symlink_metadata().is_ok() && !unused(&entry) {
+        Some(format!("{name} is taken: ~/{PREFIX}{name} is there already"))
+    } else {
+        None
+    }
+}
+
+/// Whether `dir` is a folder that an Add account made and left with nothing in it but [`MADE`], and no login window
+/// has it.
+fn unused(dir: &Path) -> bool {
+    let only = |mut d: std::fs::ReadDir| d.all(|e| e.is_ok_and(|e| e.file_name() == MADE));
+    dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+        && dir.join(MADE).is_file()
+        && std::fs::read_dir(dir).is_ok_and(only)
+        && hold_made(dir).is_ok()
+}
+
+/// The lock of `dir`'s login window on its [`MADE`].
+pub(crate) fn hold_made(dir: &Path) -> std::io::Result<crate::store::Held> {
+    crate::store::hold(std::fs::File::open(dir.join(MADE))?, libc::LOCK_EX, std::time::Duration::ZERO)
+}
+
+/// The folder for a new account `name`, made here under `home` with mode 0700 and [`MADE`] in it, or the [`unused`]
+/// one. Making a folder fails on any entry already there, so it never takes one it did not make.
+pub(crate) fn named_folder(home: &str, name: &str) -> Result<PathBuf, String> {
+    if let Some(why) = name_refused(home, name) {
+        return Err(why);
+    }
+    let d = folder_of(home, name);
+    if !unused(&d) {
+        make(&d).map_err(|e| format!("cannot make {}: {e}", crate::store::shown(&d)))?;
+    }
+    Ok(d)
+}
+
+fn make(d: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new().mode(0o700).create(d)?;
+    let made = std::fs::File::options().write(true).create_new(true).mode(0o600).open(d.join(MADE));
+    made.map(drop).inspect_err(|_| {
+        let _ = std::fs::remove_dir(d);
+    })
+}
+
+/// Takes away a folder made here that no login window opened on, unless something else is in it by now.
+pub(crate) fn unmake(d: &Path) {
+    let _ = std::fs::remove_file(d.join(MADE));
+    let _ = std::fs::remove_dir(d);
+}
+
+/// The smallest number from 2 up that no entry under `home` has as its name, which Add account gives with none typed.
+pub(crate) fn next_number(home: &str) -> Option<u32> {
+    (2..=LAST).find(|n| folder_of(home, &n.to_string()).symlink_metadata().is_err())
+}
+
+/// #1815: a new account's folder with the [`next_number`], made as [`named_folder`] makes one, and that number. Two
+/// adds at once never share one.
+pub(crate) fn next_folder(home: &str) -> Result<(String, PathBuf), String> {
+    while let Some(n) = next_number(home) {
+        let d = folder_of(home, &n.to_string());
+        match make(&d) {
+            Ok(()) => return Ok((n.to_string(), d)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("cannot make {}: {e}", crate::store::shown(&d))),
         }
@@ -110,18 +180,17 @@ pub(crate) fn next_folder(home: &str) -> Result<(u32, PathBuf), String> {
     Err(format!("no free ~/{PREFIX}<N> from 2 to {LAST}"))
 }
 
-/// #1815: the folder [`next_folder`] makes for `n` under `home`.
-fn made_folder(home: &str, n: u32) -> PathBuf {
-    PathBuf::from(format!("{home}/{PREFIX}{n}"))
+fn folder_of(home: &str, name: &str) -> PathBuf {
+    PathBuf::from(format!("{home}/{PREFIX}{name}"))
 }
 
-/// #1815: `dir`'s `N` when it is a folder [`next_folder`] makes under `home`: spelled as it spells
-/// one, and a folder, not a link. `None` for any other path.
-pub(crate) fn made_number(home: &str, dir: &str) -> Option<u32> {
-    let n: u32 = dir.strip_prefix(&format!("{home}/{PREFIX}"))?.parse().ok()?;
-    let spelled = (2..=LAST).contains(&n) && made_folder(home, n).as_os_str() == dir;
-    let folder = Path::new(dir).symlink_metadata().is_ok_and(|m| m.is_dir());
-    (spelled && folder).then_some(n)
+/// #1815: the name of the account whose folder under `home` is `dir`, when Add account made it: spelled as it spells one,
+/// a folder, not a link, with [`MADE`] in it. `None` for any other path.
+pub(crate) fn made_name<'a>(home: &str, dir: &'a str) -> Option<&'a str> {
+    let name = dir.strip_prefix(&format!("{home}/{PREFIX}"))?;
+    let d = Path::new(dir);
+    let made = d.symlink_metadata().is_ok_and(|m| m.is_dir()) && d.join(MADE).is_file();
+    (crate::hook::subs::plain(name) && name != MAIN && made).then_some(name)
 }
 
 /// #1815: the folder `d` as it is now, the device and inode of its own entry, never a link's
@@ -478,16 +547,14 @@ pub(crate) fn find(home: &Path, pool: &dyn Fn() -> Result<String, String>) -> Re
 
 /// #2714: whether the `.claude-<name>` folder `dir` under `home` is an account, or why not, so a
 /// folder another tool made, such as one that holds only its `settings.json`, is none. One is when
-/// [`next_folder`] made it ([`made_number`]), it holds a `projects` folder, as a session of any
+/// Add account made it ([`MADE`]), it holds a `projects` folder, as a session of any
 /// login leaves, its `.claude.json` holds a login ([`login`]), or `pool`, `@cockpit_pool`'s
 /// value, names it. A `.claude.json` that `claude auth status` leaves holds no login, and one that
 /// cannot be read is said in the reason, as is a pool that cannot be read. The reason ends with the
 /// two ways in, the login as a shell runs it, the folder quoted
-/// ([`sh_quote`](crate::msg::sh_quote)). [`made_number`] is asked with the folder spelled as
-/// [`made_folder`] spells it, so a `HOME` that ends in `/` still knows a folder Add account made.
+/// ([`sh_quote`](crate::msg::sh_quote)).
 fn way_in(home: &Path, name: &str, dir: &Path, pool: &mut dyn FnMut() -> Result<String, String>) -> Result<(), String> {
-    let spelled = home.to_string_lossy();
-    if made_number(&spelled, &format!("{spelled}/{PREFIX}{name}")).is_some() || dir.join("projects").is_dir() {
+    if dir.join(MADE).is_file() || dir.join("projects").is_dir() {
         return Ok(());
     }
     let login = match login(&global_config(home, Some(dir))) {
