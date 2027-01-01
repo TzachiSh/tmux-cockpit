@@ -56,7 +56,7 @@ impl Why {
         match self {
             Why::NoLimits => "Check the internet, then press r.",
             Why::Old => "Run claude update, then press r. It needs 2.1.273.",
-            Why::NoPlan => "It has no Claude plan, as with an API key, so there is nothing to show.",
+            Why::NoPlan => "It has no Claude plan, as with an API key.",
             Why::Late => "Press r to ask again.",
             Why::Failed => "Press r to ask again. The log says why.",
         }
