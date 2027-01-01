@@ -1407,6 +1407,8 @@ pub struct Pane {
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
+    /// What it said last in its newest turn ([`said_now`]): empty when nothing, `None` when that isn't known
+    pub said_now: Option<String>,
     pub asked: String,
     pub loc: String,
     pub pm: String,
@@ -1825,6 +1827,7 @@ impl Hash for Pane {
             tasks,
             said,
             said_all,
+            said_now,
             asked,
             loc,
             pm,
@@ -1901,22 +1904,9 @@ impl Hash for Pane {
             account_more,
         ]
         .hash(h);
-        (
-            state,
-            subs_n,
-            ended,
-            part,
-            num,
-            ctx,
-            account,
-            kind,
-            session_num,
-            pr,
-            own_key,
-            permit,
-        )
-            .hash(h);
-        (state_from_transcript, spent, other, work, doing_runs).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
+        (pr, own_key, permit).hash(h);
+        (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
@@ -3324,7 +3314,8 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
 /// waits for the git scans it starts ([`fill_git_at`]): the board passes none, starts them itself ([`start_git`]), and
 /// its next read takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
-/// the board's fetch does not, as its subagent thread does (#2876). The fleet holds how long each
+/// the board's fetch does not, as its subagent thread does (#2876). That fetch alone asks for the words of the turn
+/// ([`said_now`]), as only the board's frame shows them. The fleet holds how long each
 /// part took ([`Parts`]), its previews none.
 pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
@@ -3364,10 +3355,14 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             continue;
         };
         log_ended_flip(&p, live_by);
-        if p.sess.is_empty() && !p.other {
+        let named = !p.sess.is_empty();
+        if !named && !p.other {
             p.sess = find_session(&p.pid, &mut procs_t);
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
+        if !read_subs && !p.other {
+            p.said_now = said_now(&p, named, &f, &roots);
+        }
         if !p.other {
             if accounts.len() > 1 {
                 (p.account, p.account_more) = named_account(&f, &accounts, p.ended);
@@ -3395,6 +3390,16 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         poll_err: poll_err.to_string(),
         parts,
     })
+}
+
+/// What `p` said last in its newest turn, off its FIELDS row `f`: empty when nothing, `None` when that isn't known.
+/// `named` is whether its hooks named its session.
+fn said_now(p: &Pane, named: bool, f: &[&str], roots: &[std::path::PathBuf]) -> Option<String> {
+    match transcript::locate(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
+        Some(t) => fold::said_since(&t.to_string_lossy(), p.turn.map(|t| t.0), TAIL_MAX),
+        // one that never got a prompt has no turn and no transcript yet
+        None => (named && f[Field::Turn.i()].is_empty()).then(String::new),
+    }
 }
 
 /// #3281: a message to an address, which holds the process of the claude that gets it, says that agent's name.
