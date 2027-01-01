@@ -69,8 +69,8 @@ fn said(at: &Path, e: std::io::Error) -> String {
 fn shift(from: &Path, to: &Path) -> Result<(), String> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| format!("{} holds a zero byte", p.display()));
     let (a, b) = (c(from)?, c(to)?);
-    // SAFETY: two strings that end in a zero byte and outlive the call.
     // The call by its number, as musl has no function for it.
+    // SAFETY: two strings that end in a zero byte and outlive the call.
     let r = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -82,7 +82,15 @@ fn shift(from: &Path, to: &Path) -> Result<(), String> {
         )
     };
     if r != 0 {
-        return Err(said(from, std::io::Error::last_os_error()));
+        let e = std::io::Error::last_os_error();
+        // never a plain rename in its place: that one can replace what is there
+        return Err(match e.raw_os_error() {
+            Some(libc::ENOSYS | libc::EINVAL) => format!(
+                "{} can't be moved safely: this system has no move that never replaces another folder",
+                crate::store::home_path(&crate::store::shown(from))
+            ),
+            _ => said(from, e),
+        });
     }
     for d in [from.parent(), to.parent()].into_iter().flatten() {
         let _ = std::fs::File::open(d).and_then(|d| d.sync_all());
