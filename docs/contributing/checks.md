@@ -93,7 +93,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | The repo path of the review's d delivery runs nothing through run-shell | `tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329)` | tests/run.sh |
 | 4 | Text from a pane cannot pose as one of cockpit's own sections: a closing tag and a quote come out escaped | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | Redaction on the envelope road, both passes: a key glued to a word by a direction control, or with one inside it, in each redacted section | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
-| 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
+| 5 | The redaction patterns: a token shape is the secret itself, and a password that only its place tells, in an address or behind a program's flag, goes without the name and the host, in a command broken into rows too | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a named secret keeps its name and loses its value (password:, Bearer, API-KEY =, token=) | `a_named_secret_keeps_its_name` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a _-joined, camelCase or quoted secret name has its value hidden | `a_quoted_or_camelcase_secret_name_has_its_value_hidden` | tui/tests/panel_core.rs |
@@ -316,4 +316,5 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `More exports the changed settings and imports them again after a reset of all` | tests/run.sh, the settings screen's block |
 | settings | `a yes puts it back, keeps a copy, and leaves every entry of the user's own` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
+| accounts | `the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode` | tests/run.sh, the accounts switch restarts block |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |

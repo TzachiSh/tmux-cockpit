@@ -459,7 +459,8 @@ on top.
     or a claude outside any sandbox is in front (#3009). An argv that resumes that session is its own.
     Then `session` is `null` and
     `args_fault` is `the claude in it was not the one its hooks last named, whose session the pane
-    held, so its conversation is not known`. Save a layout again when a save from before #2974 had
+    held, so its conversation is not known`. A pane that holds no session id has none of another
+    agent's: its flags are kept, and a restore says `no session id saved`. Save a layout again when a save from before #2974 had
     two agents in one shell: it may join one claude's flags to the other one's session.
   - Claude Code behind a wrapper (#2169). tmux names a pane by its foreground job, so a script
     that runs claude names its pane by its interpreter, `sh`. When the board calls such a pane
@@ -750,7 +751,7 @@ whether a server runs, reads every live pane with the save's `list-panes -a`, an
 `resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
 conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
 what a restore does with it, but none for a pane of a window that is there,
-unless the pane or its Claude Code is missing, or that runs without a session id, then a line per window added elsewhere, made with fewer panes or
+unless the pane or its Claude Code is missing, or runs in another window, or runs without a session id, then a line per window added elsewhere, made with fewer panes or
 not made, then the counts:
 
 ```
