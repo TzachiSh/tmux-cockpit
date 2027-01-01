@@ -257,7 +257,7 @@ it), `@cockpit_desc_branch` (a sum of the branch's name then, #3064) and `@cockp
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
 `@cockpit_titled` (the session, and its title inside Claude Code as cockpit left it last, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
-`@cockpit_rl_from` (whether an answer came on the pane's login since its bill last changed, #3254),
+`@cockpit_rl_from` (whether an answer came on the pane's login since its bill last changed, #3254, and the last one it showed),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
@@ -342,7 +342,7 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | `prefix + w` | the board: a list of every agent pane, who waits for you first, and `v` shows them as live tiles. It needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup. After `r`, `f`, `x`, `m`, `R`, a refused `o` or a cancelled `L` (the layout saves) the board comes back on the same pane, with a note when the action left one; `r` leaves none. `i` never leaves the board. `@cockpit_board_return off` makes them one-way, but a `✕` note still brings the board back once |
 | `prefix + R` | reload the tmux config, the file tmux actually loaded, XDG included. `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu. The client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`). `@cockpit_move_key` rebinds, `off` restores stock. Also `prefix + a M` |
-| `prefix + q` | the accounts picker: a row per account with its login's email and what is used of its 5-hour and weekly limit, a closed one too; `1` to `9` or Enter opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in. The menu's `Accounts…` row opens it too. It replaces stock `display-panes`, the pane numbers, which `bind-key <key> display-panes` in your tmux.conf puts on another key. `@cockpit_start_key` rebinds, `off` restores stock. See [Accounts](../accounts.md#accounts) |
+| `prefix + q` | the accounts picker: a row per account with its login's email and what is used of its 5-hour and weekly limit, a closed one too; `1` to `9` or Enter opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` asks for a name and logs a new `~/.claude-<name>` in. The menu's `Accounts…` row opens it too. It replaces stock `display-panes`, the pane numbers, which `bind-key <key> display-panes` in your tmux.conf puts on another key. `@cockpit_start_key` rebinds, `off` restores stock. See [Accounts](../accounts.md#accounts) |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf. A bare `;` ends the `set`
 command there, and tmux refuses it.

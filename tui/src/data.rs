@@ -3555,15 +3555,26 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
     listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
+/// Whether an answer came on the login a pane's payload has limits of ([`RL_FROM`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// None since the bill last changed.
+    None,
+    /// One that a status line before this one has filed: this one only draws it again.
+    Seen,
+    /// One that no status line has filed yet ([`newer`]).
+    New,
+}
+
 /// #3238: who pays for the claude whose status line runs, and so whose limits its payload has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Payer {
     /// Nobody knows: the pane's record was not read whole, or its bill names no account.
     Unknown,
     /// The account the claude is logged in to. It has a `name` with two accounts or more, once the
-    /// hooks recorded this claude's folder. The payload's limits are its own once `answered`, by an
-    /// answer since the bill last changed ([`RL_FROM`], #3254).
-    Login { name: Option<String>, answered: bool },
+    /// hooks recorded this claude's folder. The payload's limits are its own by an answer since the bill
+    /// last changed ([`RL_FROM`], #3254).
+    Login { name: Option<String>, answer: Answer },
     /// The account the account mod bills (#1817). No run has shown whose limits the payload has then.
     Billed(String),
 }
@@ -3586,13 +3597,13 @@ impl Payer {
     /// hooks recorded the pane's claude, a status line knows more, its own session: until the
     /// SessionStart hook wrote that id, and the folder in the same call, the record is of the claude before or of none.
     /// A resume after a crash has the same id, so a record whose claude has ended is not its own either.
-    /// `api` is the payload's time spent on answers. The mark [`RL_FROM`] says whether one came on this login.
-    pub(crate) fn of(sid: &str, api: &str, read: Option<[&str; 7]>) -> Payer {
-        let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
+    /// `line` is the payload's own mark, [`RL_FROM`]'s text with no [`RL_OWN`], or `-` with no time spent on answers.
+    pub(crate) fn of(sid: &str, line: &str, read: Option<[&str; 7]>) -> Payer {
+        let Some([claude, session, cfg, unseen, bill, pool, mark]) = read else {
             return Payer::Unknown;
         };
         // the mark is set next, so this is said once for a claude and once more after a change of the bill
-        if from.is_empty() && api == "-" {
+        if bill.is_empty() && mark.is_empty() && line == "-" {
             log("status line: no limits: Claude Code's payload has no cost.total_api_duration_ms, which says whose they are");
         }
         let ended = agents::split_key(claude).is_some() && !agents::alive(claude);
@@ -3604,7 +3615,11 @@ impl Payer {
         if bill.is_empty() {
             return Payer::Login {
                 name: login.filter(|n| n != accounts::UNSEEN),
-                answered: from == RL_OWN || grew(from, sid, api),
+                answer: match mark.strip_prefix(RL_OWN) {
+                    last if newer(last.unwrap_or(mark), line) => Answer::New,
+                    Some(_) => Answer::Seen,
+                    None => Answer::None,
+                },
             };
         }
         login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
@@ -3612,7 +3627,18 @@ impl Payer {
 
     /// Whether the payload's limits are the login's own.
     pub(crate) fn limits(&self) -> bool {
-        matches!(self, Payer::Login { answered: true, .. })
+        matches!(
+            self,
+            Payer::Login {
+                answer: Answer::Seen | Answer::New,
+                ..
+            }
+        )
+    }
+
+    /// Whether they are those of an answer that no status line has filed before.
+    pub(crate) fn new_limits(&self) -> bool {
+        matches!(self, Payer::Login { answer: Answer::New, .. })
     }
 
     /// The account's name, when it is known and there is more than one.
@@ -4794,16 +4820,14 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
 
 /// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
 /// the status line, which files its reading under the pane's account, and `None` for a
-/// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
+/// pane with a bill (@cockpit_bill, Field::Bill). The outer `None` is no answer from tmux. No run has shown whose allowance the status line
 /// reports once the account mod sends the pane's model requests on another account's token, so it
 /// files none rather than one under the wrong account.
-pub fn note_account_at(pane: &str) -> Option<String> {
+pub fn note_account_at(pane: &str) -> Option<Option<String>> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    unsentinel(f[Field::Bill.i()])
-        .is_empty()
-        .then(|| account_of(&f, &accounts::listed()))
-        .flatten()
+    let login = unsentinel(f[Field::Bill.i()]).is_empty();
+    Some(login.then(|| account_of(&f, &accounts::listed())).flatten())
 }
 
 /// #1604: the pane options the hooks write about the claude a pane runs, which a restart of the
@@ -4928,21 +4952,34 @@ pub fn draft_of(mark: &str, claude: &str) -> Draft {
 /// (`hook::session::calls`). The one list of them.
 pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said", RL_FROM];
 
-/// #3254: `<session id>_<time>`, the payload's time spent on answers (hook/statusline.rs) at the first
-/// status line of the session since the pane's bill last changed. The payload repeats the limits of the
-/// last answer, so they are the login's only once that time has grown ([`grew`]), and the mark is
-/// [`RL_OWN`] from then on. Each write that changes the bill unsets it.
+/// #3254: `<session id>_<time>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, what the session's last status line showed: the
+/// payload's time spent on answers and its limits (hook/statusline.rs). It starts with [`RL_OWN`] once an answer came on the
+/// pane's login since its bill last changed, and moves to a new answer only after the account's file has it, so a line whose
+/// run was cut off is filed by the next one. Each write that changes the bill unsets it.
 pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
-/// What [`RL_FROM`] holds once an answer came on the login: every later one is on it too until the bill
+/// What [`RL_FROM`] starts with once an answer came on the login: every later one is on it too until the bill
 /// changes, also in the session that `/clear` starts.
-pub(crate) const RL_OWN: &str = "own";
+pub(crate) const RL_OWN: &str = "own_";
 
-/// Whether the mark `from`, `<session id>_<time>`, is of the session `sid` and its time has grown to
-/// `api`, so an answer came. Another session's time proves nothing: `/clear` starts it at 0 again.
-fn grew(from: &str, sid: &str, api: &str) -> bool {
-    let time = |t: &str| t.parse::<u64>().ok();
-    let then = from.split_once('_').filter(|(s, _)| *s == sid).and_then(|(_, t)| time(t));
-    then.zip(time(api)).is_some_and(|(then, now)| now > then)
+/// Whether the payload's mark `line` shows an answer that `mark`, the pane's with no [`RL_OWN`], does not: the one rule of a
+/// new reading. The payload repeats the last answer's limits, so the time has grown, or a window has another share or reset
+/// under the same time, as a refused request may take none. Both only in one session: `/clear` starts the time at 0 again, and
+/// a resumed conversation may bring old limits.
+fn newer(mark: &str, line: &str) -> bool {
+    let parts = |m: &str| {
+        let (sid, rest) = m.split_once('_')?;
+        let (time, limits) = rest.split_once('_')?;
+        Some((
+            sid.to_string(),
+            time.parse::<u64>().ok()?,
+            reading_fields(&format!("0_{limits}"))?.1,
+        ))
+    };
+    let Some((then, now)) = parts(mark).zip(parts(line)) else {
+        return false;
+    };
+    let moved = || then.2.into_iter().zip(now.2).any(|(a, b)| a.zip(b).is_some_and(|(a, b)| a != b));
+    then.0 == now.0 && (now.1 > then.1 || now.1 == then.1 && moved())
 }
 
 /// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`

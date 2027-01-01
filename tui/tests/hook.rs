@@ -204,7 +204,7 @@ fn lines_of(f: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// #1815: a `.claude-<N>` that holds sessions and history but no login, as one used with an API
+/// #1815: a folder Add account made that holds sessions and history but no login, as one used with an API
 /// key or logged out does. `accounts login` on it without the mark of the add that made it, or
 /// with another mark, says the login is not finished and removes nothing. Nor does it remove a
 /// link put in the folder's place while claude answers, or the folder the link names.
@@ -217,6 +217,7 @@ fn accounts_login_removes_only_a_folder_this_add_made() {
     let seven = f.0.join(".claude-7");
     std::fs::create_dir_all(seven.join("projects")).unwrap();
     std::fs::write(seven.join("history.jsonl"), "{}\n").unwrap();
+    std::fs::write(seven.join(".cockpit-made"), "").unwrap();
     let dir = seven.display().to_string();
     let mark = mark_of(&seven);
     let other = format!("{mark}0");

@@ -3,7 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, Lines, Payer, RL_FROM, RL_OWN, ROLE, WARN_AT, Window, clean_option_of, tmux_write, warn_line};
+use crate::data::{Allowance, Answer, Lines, Payer, RL_FROM, RL_OWN, ROLE, WARN_AT, Window, clean_option_of, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -30,7 +30,7 @@ pub struct Seen {
     /// payload lacks, and empty with neither. It starts with a digit, so tmux reads it as no flag.
     rl: String,
     /// `cost.total_api_duration_ms`, "Total time spent waiting for API responses in milliseconds", in
-    /// digits, or `-` with none. Another time than before says that an answer came (#3254).
+    /// digits, or `-` with none (#3254).
     api: String,
     /// When the payload was read, in unix seconds.
     now: u64,
@@ -182,7 +182,9 @@ pub struct Look {
     th: Theme,
     lines: Lines,
     /// Whose name the line shows, and its limits only when they are surely the login's.
-    payer: Payer,
+    pub(super) payer: Payer,
+    /// The pane's [`RL_FROM`] as it was read.
+    from: String,
     /// Whether a click on a link of the line works, so it has some: cockpit has the click, and tmux the mouse.
     links: bool,
 }
@@ -235,9 +237,10 @@ impl Look {
             },
             payer: Payer::of(
                 &seen.sid,
-                &seen.api,
+                &seen.shown(),
                 whole.then_some([claude, session, cfg, unseen, bill, pool, from]),
             ),
+            from: from.into(),
             links: links == "on" && matches!(mouse, "1" | "on"),
         };
         Some((look, rest))
@@ -256,6 +259,7 @@ impl Look {
                 week: Some(WARN_AT.1),
             },
             payer,
+            from: String::new(),
             links: false,
         }
     }
@@ -456,11 +460,20 @@ impl Seen {
         if line.is_empty() { line } else { line + "\n" }
     }
 
-    /// Writes what moved on `pane`. How the line looks, and the allowance when the account's file is to
-    /// have it too: one that moved, once the payload has a context figure.
+    /// What this line shows, as [`RL_FROM`] keeps it with no [`RL_OWN`], or `-` when it cannot tell a new answer.
+    fn shown(&self) -> String {
+        if self.api == "-" || !crate::board::is_session_id(&self.sid) {
+            return "-".into();
+        }
+        let limits = self.rl.split_once('_').map_or("-_-_-_-", |(_, l)| l);
+        format!("{}_{}_{limits}", self.sid, self.api)
+    }
+
+    /// Writes what moved on `pane` but for the limits. How the line looks, and the allowance when the account's file is to
+    /// have it: that of a new answer, once the payload has a context figure. A line that is drawn again
+    /// with no new answer has an old one, and says nothing on how much is used now.
     ///
-    /// The first call prints what the pane holds before it writes, so a reading that moved is known
-    /// with no second call. The title goes in a call of its own, set or unset, only after a whole read
+    /// The title goes in a call of its own, set or unset, only after a whole read
     /// that differs: the last field is a 1 only a whole read prints (#707). The payer is known only then too.
     pub fn write(&self, pane: &str) -> (Look, Option<&str>) {
         let said = tmux_write(&self.call(pane).iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
@@ -471,7 +484,6 @@ impl Seen {
         let whole = whole == "1";
         let (look, held) = Look::from_said(said, self, whole).unwrap_or_else(|| (Look::shipped(Payer::Unknown), ""));
         // a title set by hand may hold any byte
-        let (rl, held) = held.split_once(US).unwrap_or((held, ""));
         let (titled, held) = held.split_once(US).unwrap_or_default();
         let (role, title) = held.split_once(US).unwrap_or_default();
         // #3151: the pane's own name, given back, is no title: a pane with no description would show it twice
@@ -484,69 +496,72 @@ impl Seen {
                 false => tmux_write(&["set-option", "-p", "-t", pane, "@cockpit_title", &name]),
             };
         }
-        let moved = look.payer.limits() && self.pct.is_some() && !self.rl.is_empty() && rl != self.rl;
-        (look, moved.then_some(self.rl.as_str()))
+        let new = look.payer.new_limits() && self.pct.is_some() && !self.rl.is_empty();
+        (look, new.then_some(self.rl.as_str()))
     }
 
-    /// The one tmux call of a run. An unchanged set-option still redraws, so each value is compared
-    /// first, by a test that reads 1 only for an equal compare read whole (#713), and the allowance has
-    /// its own, so a minute's new stamp rewrites only it. tmux expands a set's option name as a format
+    /// The limits on `pane`, after the account's file: the option of a new answer, and the mark [`RL_FROM`], which moves to
+    /// that answer only once it is `filed`. So a run that is cut off before leaves it to the next line. A switch may have
+    /// come since `look` was read, so the write asks for the same mark and no bill.
+    pub fn mark(&self, pane: &str, look: &Look, filed: bool) {
+        let Payer::Login { answer, .. } = &look.payer else { return };
+        let mut set = String::new();
+        let mut put = |option: &str, v: &str| {
+            let one = format!("set-option -pq -t {pane} {option} {v} ; ");
+            set += &one.repeat(2); // tmux can cut one name (#747)
+        };
+        let new = *answer == Answer::New;
+        if new && self.pct.is_some() && !self.rl.is_empty() {
+            put("@panestate_rl", &self.rl);
+        }
+        let own = if *answer == Answer::None { "" } else { RL_OWN };
+        let mark = format!("{own}{}", self.shown());
+        if mark != look.from && (!new || filed || self.rl.is_empty()) {
+            put(RL_FROM, &mark);
+        }
+        if set.is_empty() {
+            return;
+        }
+        // a mark of other characters is none of cockpit's, and would end the format
+        let plain = look.from.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
+        let same = if plain {
+            format!("#{{==:#{{{RL_FROM}}},{}}}", look.from)
+        } else {
+            "1".into()
+        };
+        let test = format!("#{{?#{{&&:#{{==:#{{@cockpit_bill}},}},{same}}},1,0}}");
+        tmux_write(&["if-shell", "-F", "-t", pane, &test, set.trim_end_matches(" ; ")]);
+    }
+
+    /// The one tmux call of a run that shows nothing new. An unchanged set-option still redraws, so each value is compared
+    /// first, by a test that reads 1 only for an equal compare read whole (#713). tmux expands a set's option name as a format
     /// too, and a cut name fails that set and drops the rest of its list (#747): so every set carries -q
     /// and is tested again after it. The session's gauge cells, which the bar's tab budget takes off,
     /// are summed here, so no redraw walks the windows.
     fn call(&self, pane: &str) -> Vec<String> {
         let read = format!(
-            "{}{US}#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}",
+            "{}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}",
             Look::ask()
         );
         let mut c = ["display-message", "-p", "-t", pane, &read].map(String::from).to_vec();
-        let mut put = |when: Option<&str>, test: &str, set: &str, then: &str| {
+        let mut put = |test: &str, set: &str, then: &str| {
             let set = format!("{set} ; if -F -t {pane} '{test}' {{}} {{ {set} }}{then}");
-            c.extend([";", "if-shell", "-F", "-t", pane].map(String::from));
-            c.extend(match when {
-                None => [test.into(), String::new(), set],
-                Some(w) => [w.into(), format!("if -F -t {pane} '{test}' {{}} {{ {set} }}"), String::new()],
-            });
+            c.extend([";", "if-shell", "-F", "-t", pane, test, "", &set].map(String::from));
         };
-        // #3254: [`Payer::limits`]' rule, asked again in the write's own call, as a switch may have
-        // come since the read. Each 1 is picked last, so a test that tmux cut writes nothing
-        let sid = Some(&self.sid).filter(|s| self.api != "-" && crate::board::is_session_id(s));
-        let own = format!("#{{==:#{{{RL_FROM}}},{RL_OWN}}}");
-        // the mark is of this session, and its time compares so with the payload's
-        let time = |than: &str| match sid {
-            Some(sid) => format!(
-                "#{{&&:#{{m:{sid}_*,#{{{RL_FROM}}}}},#{{e|{than}:{},#{{s/^.*_//:#{{{RL_FROM}}}}}}}}}",
-                self.api
-            ),
-            None => "0".into(),
-        };
-        let theirs = format!("#{{?#{{&&:#{{==:#{{@cockpit_bill}},}},#{{||:{own},{}}}}},1,0}}", time(">"));
         if let Some(pct) = self.pct {
             let cells = crate::panestate::CELLS;
             let sum = format!("#{{?#{{e|==:{cells},#{{@cockpit_ctx_all}}}},1,0}}");
             let set = format!("set-option -qF -t {pane} @cockpit_ctx_all '{cells}'");
             put(
-                None,
                 &format!("#{{?#{{==:#{{@panestate_ctx}},{pct}}},1,0}}"),
                 &format!("set-option -pq -t {pane} @panestate_ctx {pct}"),
                 &format!(" ; if -F -t {pane} '{sum}' {{}} {{ {set} ; if -F -t {pane} '{sum}' {{}} {{ {set} }} }}"),
             );
-            let rl = &self.rl;
-            let held = format!("#{{?#{{==:#{{@panestate_rl}},{rl}}},1,0}}");
-            match rl.is_empty() {
-                true => put(None, &held, &format!("set-option -pqu -t {pane} @panestate_rl"), ""),
-                false => put(Some(&theirs), &held, &format!("set-option -pq -t {pane} @panestate_rl {rl}"), ""),
+            if self.rl.is_empty() {
+                let none = "#{?#{==:#{@panestate_rl},},1,0}";
+                put(none, &format!("set-option -pqu -t {pane} @panestate_rl"), "");
             }
         }
-        // last, so the first line since the bill changed, or of another session, counts no limits
-        let set = |mark: &str| format!("set-option -pq -t {pane} {RL_FROM} {mark}");
-        put(Some(&theirs), &format!("#{{?{own},1,0}}"), &set(RL_OWN), "");
-        let (mark, stays) = match sid {
-            Some(sid) => (format!("{sid}_{}", self.api), time(">=")),
-            None => ("-".into(), format!("#{{==:#{{{RL_FROM}}},-}}")),
-        };
-        let stays = format!("#{{||:{own},{stays}}}");
-        put(Some(&format!("#{{?{stays},0,1}}")), &format!("#{{?{stays},1,0}}"), &set(&mark), "");
         c
     }
 }
@@ -560,7 +575,7 @@ mod tests {
     /// One account, whose limits the payload has.
     const OURS: Payer = Payer::Login {
         name: None,
-        answered: true,
+        answer: Answer::Seen,
     };
 
     #[test]
@@ -639,22 +654,22 @@ mod tests {
             read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(payer), None)
         };
         let end = "Fable 5.2 high · work-billing\n";
-        let login = |answered| Payer::Login {
+        let login = |answer| Payer::Login {
             name: Some("work-billing".into()),
-            answered,
+            answer,
         };
         assert_eq!(
-            on("106", login(true)),
+            on("106", login(Answer::Seen)),
             format!("context ━━━━━───── 52% used · 7d ━╸──────── 18% · {end}")
         );
-        assert_eq!(on("106", login(false)), format!("context ━━━━━───── 52% used · {end}"));
+        assert_eq!(on("106", login(Answer::None)), format!("context ━━━━━───── 52% used · {end}"));
         assert_eq!(
             on("106", Payer::Billed("work-billing".into())),
             format!("context ━━━━━───── 52% used · {end}")
         );
         assert_eq!(on("106", Payer::Unknown), "context ━━━━━───── 52% used · Fable 5.2 high\n");
         assert_eq!(
-            on("67", login(true)),
+            on("67", login(Answer::Seen)),
             "context ━━╸── 52% used · 7d ╸──── 18% · Fable 5.2 · work-billi…\n"
         );
         // the numbers go first, the servers' before the skills', and none is a 0
