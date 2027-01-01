@@ -50,7 +50,10 @@ when tmux cut its read of the pane.
   one that only a settings file sets is not seen. Nor is a key from `apiKeyHelper`, and with the env scrub on, one from a
   settings file. Where a claude has such a variable and uses its login all the same, as after a no to the key, it still
   says `account ?`.
-- A pane in a folder that is no account, and a claude whose hooks have said nothing yet, say `account ?` too.
+  One that ran before cockpit was updated to this keeps the name of its folder's account until its next hook. `m` and auto
+  mode leave an agent whose own key pays.
+- A pane in a folder that is no account says `account ?` too. So does a claude whose hooks have said nothing yet, also in a pane
+  where another one ran before: a name holds only for the very process the hooks named, or the one `m` or `R` started there.
 - The board reads a transcript under the `projects` dir of any account, after its
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
@@ -352,7 +355,7 @@ its key outranks the account's sign-in
 would run on the helper's key while the tile names the account. The refusal names the file, and so
 does one for a file that cannot be read or is no JSON (#2606). A project's `.claude/settings.json`
 is not read. A switch through the account mod is not refused: the mod sends the bill's token in
-place of the request's own key.
+place of the helper's key.
 
 In the tmux call that starts a new session, right after `respawn-pane`, the switch unsets each pane
 option that the hooks, auto mode and the account mod wrote about the old claude (`CLAUDE_RECORD` in

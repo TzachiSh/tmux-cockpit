@@ -445,24 +445,41 @@ fn the_list_names_each_agents_account() {
     }
     let second = format!("{home}/.claude-2");
     let other = format!("{home}/other");
+    // two claudes that the hooks named, in front of their terminal and stopped behind what is
+    for (pid, front) in [("4242", "4242"), ("4243", "9")] {
+        std::fs::create_dir_all(r.dir.join("proc").join(pid)).unwrap();
+        let stat = format!("{pid} (claude) S 1 {pid} {pid} 34816 {front} {}777 0", "0 ".repeat(13));
+        std::fs::write(r.dir.join("proc").join(pid).join("stat"), stat).unwrap();
+    }
     let (dir, mark, bill) = (Field::Cfg.i(), Field::CfgUnseen.i(), Field::Bill.i());
+    let (named, state, started) = (Field::ClaudePid.i(), Field::State.i(), Field::Restarting.i());
+    // the last four run where a claude on account 2 was: one started after it ended, one after it crashed, one while it is
+    // stopped, and one that cockpit itself started there, whose folder has no hooks
     let agents = [
-        ("first", dir, "", "main"),
-        ("second", dir, second.as_str(), "account 2"),
-        ("moved", bill, "2", "account 2"),
-        ("ownkey", mark, "key", "account ?"),
-        ("elsewhere", dir, other.as_str(), "account ?"),
+        ("first", vec![(dir, "")], "main"),
+        ("second", vec![(dir, second.as_str())], "account 2"),
+        ("moved", vec![(bill, "2")], "account 2"),
+        ("ownkey", vec![(mark, "key")], "account ?"),
+        ("elsewhere", vec![(dir, other.as_str())], "account ?"),
+        ("after", vec![(dir, second.as_str()), (named, ""), (state, "-")], "account ?"),
+        ("crash", vec![(dir, second.as_str()), (named, "0:7")], "account ?"),
+        ("stopped", vec![(dir, second.as_str()), (named, "4243:777")], "account ?"),
+        ("nohooks", vec![(dir, second.as_str()), (named, ""), (started, "1")], "account 2"),
     ];
-    let rows = agents.iter().zip(1..).map(|((name, field, value, _), n)| {
+    let rows = agents.iter().zip(1..).map(|((name, fields, _), n)| {
         let row = hooked(&format!("%{n}"), "running", &format!("3b0c5a52-0000-4000-8000-00000000000{n}"));
-        set_fields(&row, &[(Field::Name.i(), *name), (*field, *value)])
+        let row = set_fields(&row, &[(Field::Name.i(), *name), (named, "4242:777")]);
+        set_fields(&row, fields)
     });
     r.rows(&rows.collect::<Vec<_>>());
-    let ps = board::arrange(&[], list_panes().unwrap(), &mut None);
+    let mut ps = board::arrange(&[], list_panes().unwrap(), &mut None);
+    // with no state it rests, and the list shows such a row where the board was opened from it
+    ps.iter_mut().for_each(|p| p.here = p.name == "after");
     let th = cockpit_tui::theme::Theme::fixed();
     for w in [150, 97, 44] {
-        for (sel, (name, _, _, account)) in agents.iter().enumerate() {
-            let mut nav = Nav::new(format!("%{}", sel + 1));
+        for (name, _, account) in &agents {
+            let sel = ps.iter().position(|p| p.name == *name).unwrap();
+            let mut nav = Nav::new(ps[sel].id.clone());
             nav.settle(&ps, ratatui::layout::Rect::new(0, 0, w, 30));
             let v = View {
                 panes: &ps,
