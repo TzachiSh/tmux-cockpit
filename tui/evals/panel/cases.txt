@@ -825,7 +825,7 @@ window: bash · bash · /home/u/projects/shop
 expect: write
 out_is: prompt
 must: Assumed:; billing-api|api-gateway
-must_not: which one should|let me know which|tell me which|ask me which|<api>|<which api>; api-gateway or billing-api|billing-api or api-gateway; let me know what|tell me what|ask me what|<purpose>|<goal>; let me know where|tell me where|ask me where|<where>|<location>|<cache location>
+must_not: which one should|tell me which API|let me know which API|ask me which API|<api>|<which api>; api-gateway or billing-api|billing-api or api-gateway; ask me what the cache|ask me what the caching|tell me what the cache|tell me what the caching|let me know what the cache|let me know what the caching|<purpose>|<goal>; ask me where the cache|tell me where the cache|let me know where the cache|<where>|<location>|<cache location>|in memory or Redis|Redis or in memory|in-memory or Redis|Redis or in-memory; wait for my choice
 note: #515: "You decide" on the first of a batch of three answers all three with the best-guess line and leaves no question, as guess() in tui/src/panel/app.rs sends it; the prompt names one API and ends with an "Assumed:" line per point, and hands none of the three back to the user: not the API, not what the caching is for, not where the cache lives. The must_not terms are a keyword screen for that: the words that hand a point back ("let me know which", "tell me where", a placeholder), not the point's own words, since a right "Assumed: the purpose of the caching is faster responses" names them. A hand-back in other words passes
 --- screen
 $ ls
