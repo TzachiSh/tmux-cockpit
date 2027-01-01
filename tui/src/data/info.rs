@@ -65,8 +65,7 @@ pub struct Facts {
     /// the branch `work` is on ([`branch_at`](super::fleet::branch_at)), none on a detached HEAD
     pub branch: Option<String>,
     pub state: String,
-    /// The turn is quiet, or the oldest known start of what still runs behind it, for its sign.
-    pub quiet: bool,
+    /// The oldest start of what still runs behind the turn, for its sign.
     pub began: Option<u64>,
     pub msg: String,
     /// the names of the choices, for `msg` that is an open AskUserQuestion's
@@ -506,7 +505,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     {
         x.other = true;
         (x.state, x.msg) = (p.state.as_str().into(), clean(&p.msg));
-        (x.quiet, x.began) = (p.quiet_at.is_some(), p.behind.first().and_then(|b| b.start));
+        x.began = p.began().map(|b| b.0);
         if p.state == super::State::Behind {
             x.msg = clean(&crate::board::still_runs(p, super::sessions::now()));
         }

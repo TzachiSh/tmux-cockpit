@@ -2,7 +2,8 @@
 //! ([`crate::panestate`]) and the board, the poller and the tabs read.
 //!
 //! - [`TURN`], `<start> <end>`: unix seconds, the end `-` while the turn runs, the start `-` when nobody saw it.
-//! - [`BEHIND`], the tasks, `|` between two: `<kind> <start or -> <id> <words>`. The Stop that leaves the pane
+//! - [`BEHIND`], the tasks, `|` between two: `<kind> <start or -> <id> <words>`. A start that no hook saw is the time of
+//!   the first Stop that listed the task, with a `+` behind it. The Stop that leaves the pane
 //!   in `behind` writes it whole, the oldest known start first. While a turn runs it collects the starts for that
 //!   Stop, so only a pane in `behind` is read for it.
 //! - [`MATES`], the ids of the session's teammates, a space around each: Claude Code lists a teammate at each Stop
@@ -15,6 +16,8 @@ pub const TURN: &str = "@cockpit_turn";
 pub const BEHIND: &str = "@cockpit_behind";
 pub const MATES: &str = "@cockpit_mates";
 pub const QUIET: &str = "@cockpit_quiet";
+/// The unix second at which a client last opened the pane while it was in `behind` (`@cockpit_opened_mark` in cockpit.tmux).
+pub const OPENED: &str = "@cockpit_opened";
 
 /// The seconds without a line in its transcripts after which a running turn is quiet. A command in
 /// the foreground ends after 10 minutes at most.
@@ -56,6 +59,8 @@ const KINDS: [(Kind, &str); 7] = [
 pub struct Behind {
     pub kind: Kind,
     pub start: Option<u64>,
+    /// No hook saw the start: it is when cockpit first saw the task.
+    pub seen: bool,
     pub id: String,
     pub words: String,
 }
@@ -70,7 +75,9 @@ impl Behind {
     /// The entry as [`BEHIND`] holds it.
     pub fn line(&self) -> String {
         let kind = self.kind.word();
-        let start = self.start.map_or("-".into(), |s| s.to_string());
+        let start = self
+            .start
+            .map_or("-".into(), |s| format!("{s}{}", if self.seen { "+" } else { "" }));
         format!("{kind} {start} {} {}", self.id, self.words)
     }
 
@@ -78,10 +85,18 @@ impl Behind {
         let mut f = s.splitn(4, ' ');
         let word = f.next()?;
         let kind = KINDS.iter().find(|k| k.1 == word)?.0;
-        let start = f.next()?.parse().ok();
+        let start = f.next()?;
+        let (start, seen) = start.strip_suffix('+').map_or((start, false), |s| (s, true));
+        let start = start.parse().ok();
         let id = f.next().filter(|i| plain(i))?.to_string();
         let words = f.next().unwrap_or("").to_string();
-        Some(Behind { kind, start, id, words })
+        Some(Behind {
+            kind,
+            start,
+            seen,
+            id,
+            words,
+        })
     }
 }
 
@@ -105,6 +120,7 @@ pub fn record(mut all: Vec<Behind>) -> String {
         all.push(Behind {
             kind: Kind::More,
             start: None,
+            seen: false,
             id: "-".into(),
             words: rest.to_string(),
         });

@@ -118,14 +118,11 @@ impl Nav {
         let area = screen(area);
         let at = chrome::room(area).body;
         let air = !chrome::roomy(area);
-        let commit = !commits_in_rows(at.width);
-        let low = self.low(area.height);
-        let mut plan = Plan::of(at.height, self.asks(ps), air, commit);
-        let rows = plan.rows();
         let (left, side) = split(area, self.live);
-        // where the screen at the right takes the commits from the rows of the list, the agent's own takes a row that the
-        // frame leaves free
-        plan.commit |= !commit && plan.whole() && !commits_in_rows(chrome::room(left).body.width);
+        let commit = !commits_in_rows(chrome::room(left).body.width);
+        let low = self.low(area.height);
+        let plan = Plan::of(at.height, self.asks(ps), air, commit);
+        let rows = plan.rows();
         if side.is_some() || !self.live {
             return (plan, rows);
         }

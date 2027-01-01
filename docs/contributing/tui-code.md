@@ -300,7 +300,7 @@ to it alone redraws a settled board (#1738).
 
 **`turn`, `behind`, `quiet_at`:** `@cockpit_turn`, `@cockpit_behind` and `@cockpit_quiet`, read by `tui/src/behind.rs`
 ([What still runs](../reference/states.md#what-still-runs)). A row has `behind` only in `State::Behind` and `quiet_at` only in
-`State::Running`. `Pane::sign` gives the sign and colour for all of them, and `Pane::works` whether a turn of its own runs.
+`State::Running`. `Pane::sign` gives the sign and colour, and `Pane::works` whether a turn of its own runs.
 
 ### Signatures and the transcript reader
 
@@ -459,7 +459,7 @@ observed plugin's, is dropped and named `board` in the trace line. docs/referenc
 `agent-state recount` and `agent-state sweep`, which run them (#2112). recount sends the pane's
 window, session and fleet sums and the boards' wake in one guarded tmux call, whatever the pane's
 state, and writes nothing of the pane's own, which the hook verbs write. It exits 0 when tmux took
-the call, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
+the call, also for a pane that is gone, as the sweep of what closed it writes the sums, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
 stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
 (`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
 `@cockpit_claude_pid`, a pane whose mark names a pid that is gone or another start time, or for a `sandbox:`
