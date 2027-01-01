@@ -177,7 +177,7 @@ fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
 /// under `root` is not there (NotFound, or ESRCH from a process that exits during the read), or
 /// it reads another start time, as for a pid the kernel handed on. Any other read error, as from
 /// a proc mounted with hidepid=1 (another user's stat refused) or out of file descriptors, a stat
-/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Only
+/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Of a claude only
 /// [`claude_ended`] asks it. One read is wrong for a claude that still runs: with hidepid=2 another
 /// user's pid is not there, so it reads as gone.
 fn mark_gone(root: &Path, mark: &str) -> bool {
@@ -188,6 +188,11 @@ fn mark_gone(root: &Path, mark: &str) -> bool {
         Ok(read) => read.is_some_and(|s| s != start),
         Err(e) => proc_ended(&e),
     }
+}
+
+/// [`mark_gone`] of a process that is no claude.
+pub(crate) fn ended(mark: &str) -> bool {
+    mark_gone(&proc_root(), mark)
 }
 
 /// #3009: whether the claude that `mark`, a pane's `@cockpit_claude_pid`, names has ended: the one
