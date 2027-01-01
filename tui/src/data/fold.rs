@@ -352,6 +352,8 @@ struct Track {
     print: (u64, u64),
     /// whether [`said_since`] has looked further back for it
     looked: bool,
+    /// whether its words come from the whole file
+    whole: bool,
     fold: Fold,
 }
 
@@ -386,6 +388,7 @@ impl Track {
             skip,
             print: (0, 0),
             looked: false,
+            whole: base == 0,
             fold,
         }
     }
@@ -406,7 +409,7 @@ impl Track {
         } = &self.fold;
         let Some((_, (_, all))) = text else {
             let before = *text_over && oldest.and_then(after) == Some(false);
-            return (before || self.base == 0).then(String::new);
+            return (before || self.whole).then(String::new);
         };
         // A prompt typed while the agent works writes a new start, and the agent goes on with its step until it takes it:
         // no turn is over then. The words of a turn that is over can be as old as the next one's start.
@@ -529,7 +532,7 @@ pub(super) fn said_since(path: &str, start: Option<u64>, max: u64) -> Option<Str
         let said = far.said_since(start);
         // all else of `t` stays as its own rows have it
         (t.fold.text, t.fold.text_at, t.fold.text_over) = (far.fold.text, far.fold.text_at, far.fold.text_over);
-        t.fold.oldest = if from == 0 { Some(SystemTime::UNIX_EPOCH) } else { far.fold.oldest };
+        (t.fold.oldest, t.whole) = (far.fold.oldest, far.whole);
         said
     })
 }
