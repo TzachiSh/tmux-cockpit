@@ -407,7 +407,9 @@ transcript shows those.
 Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.message`, one file for each agent, from the first letter until
 they arrived. `<server>` is the tmux server's pid, `:` and its start. No file goes by its age. After tmux restarts, the words
 come back into the box of the pane that runs the conversation they were typed for, not sent, and the send asks for one more
-`Enter`. Until that conversation runs again they stay in their file. Words for a pane with no conversation, as a shell, go to
+`Enter`. A message that was on its way when tmux ended comes back with what its sender said last, in `<file>.said`: one that
+arrived is gone from the box, and of one that was sent with no sign of it the box says `Cockpit can't see whether it was
+sent. Look at its screen`. Until that conversation runs again they stay in their file. Words for a pane with no conversation, as a shell, go to
 tmux's paste list, and the board says so (#3428). Two boards, as on a computer and a phone, show and
 change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
 while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the

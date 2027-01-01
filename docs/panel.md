@@ -1499,9 +1499,8 @@ pane brings it back. After tmux restarts, the pane that runs the same conversati
   The note names the pane by its label (#1407), and the prefix key bound with the note
   `cockpit: panel`, read from the binding. `@cockpit_panel_bound` only picks between two noted
   keys, and with none the note says `the panel key` (#1112).
-- **Stale state is dropped, with a note.** A file older than 24 h
-  (`action::HIDE_AGE`) is refused (`the kept work was dropped: it is older
-  than 24 h`). A corrupt file is refused whole, with the reason in the same note. What it
+- **A corrupt file is refused whole, with a note** that gives the reason (`the kept work was dropped: not JSON: …`).
+  No file is refused for its age, so a panel closed on Friday is back on Monday. What it
   held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **A pane that closes after its panel** leaves work that no panel can bring back. The next panel
   on any pane of that server puts the text into a tmux buffer and says so: `in tmux buffer
@@ -1509,9 +1508,13 @@ pane brings it back. After tmux restarts, the pane that runs the same conversati
   tmux does not take it, or the text can't be read, it stays for the next open (#3082).
 - **After tmux restarts** a pane has another number, so the work belongs to its conversation (#3428). The next panel on
   the pane that runs that conversation takes the file over: `cockpit-tui panel-kept` writes the pane and its claude into it.
-  Until then it stays on disk. Two kept files for one conversation: neither is taken. Work that names no conversation,
-  and a text tmux did not take, go to tmux's paste list at the next panel, with the note
-  `cockpit: words from before tmux restarted are in tmux's paste list`. A tmux server that still runs keeps its files.
+  An answer, a question left open and a filled template name their claude in the state's `of`, and that is read and
+  written too. Until then it stays on disk. Two kept files for one conversation: neither is taken. Work that names no
+  conversation, a file that was cut short, and a text tmux did not take, go to tmux's paste list at the next panel,
+  with the note `cockpit: words from before tmux restarted are in tmux's paste list`. A file that can't be read stays,
+  and the log says so. A tmux server that still runs keeps its files. Two computers, or a computer and a container
+  with its own processes, must not share one state folder: each takes the other's tmux server as gone, and moves
+  its words that name no conversation to its own paste list.
 - **Too much to keep** (over 1 MiB), or a state that can't be read back as it is written: the text goes to a
   tmux buffer, with all the parts above in it.
 
@@ -1557,8 +1560,8 @@ the box of "Change it" with its words, and the conversation as it was.
 A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have a question that `esc` left open and the answers to a template. A `reuse` has `prompt` when its text is an earlier prompt.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
-it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
-and not more than a minute in the future, every key present and none unknown, the model and the type
+it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on,
+not more than a minute in the future, every key present and none unknown, the model and the type
 known, a selection among the steps, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`

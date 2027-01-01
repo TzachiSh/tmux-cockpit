@@ -43,6 +43,8 @@ fn files(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> {
 /// comes from the boot time, which moves when the computer sleeps. With this server's pid it is gone unless it has this
 /// server's start. Another pid is gone when /proc has no such process or it is no tmux. What can't be read counts as
 /// running, and so does every other server when /proc does not show this one: then it shows another set of processes.
+/// A server on another computer, or in a container with its own processes, that keeps its files in this folder is
+/// taken as gone: nothing in a name says where its server ran (docs/panel.md).
 fn gone(server: &str, mine: &str, proc: &Path) -> bool {
     let pid = |s: &str| s.split_once(':').map_or(s, |(p, _)| p).to_string();
     if pid(server) == pid(mine) {
@@ -75,10 +77,10 @@ pub fn conversation(claude: &str) -> Option<&str> {
 
 /// The one of `files` that `of` reads as words for the conversation `id`, with what `of` made of it. None when two
 /// are: nothing says which words are meant, so both wait.
-pub fn one_of<T>(files: Vec<File>, kind: &str, id: &str, of: impl Fn(&str) -> Option<(String, T)>) -> Option<(PathBuf, T)> {
+pub fn one_of<T>(files: Vec<File>, kind: &str, id: &str, of: impl Fn(&Path, &str) -> Option<(String, T)>) -> Option<(PathBuf, T)> {
     let read = |f: File| {
         f.pane(kind)?;
-        let (its, t) = of(&std::fs::read_to_string(&f.path).ok()?)?;
+        let (its, t) = of(&f.path, &std::fs::read_to_string(&f.path).ok()?)?;
         (its == id).then_some((f.path, t))
     };
     let mut all = files.into_iter().filter_map(read);
@@ -87,43 +89,75 @@ pub fn one_of<T>(files: Vec<File>, kind: &str, id: &str, of: impl Fn(&str) -> Op
 }
 
 /// The names of before #3428 had the bare pid, with no start. The files that this server wrote under such a name
-/// since it started get its name of now, so words typed before an update stay where they are read. It holds for a
-/// server that started before [`crate::data::info::OLD_NAME_UNTIL`], and goes on 2027-02-01 with the reader of the
-/// old review folder. The caller holds the folder's lock.
+/// since it started get its name of now, so words typed before an update stay where they are read
+/// ([`crate::data::info::old_since`], which goes on 2027-02-01). The caller holds the folder's lock.
 pub fn old_name(dir: &Path, mine: &str) {
-    let Some((pid, start)) = mine.split_once(':') else { return };
-    let Some(start) = start.parse::<u64>().ok().filter(|s| *s < crate::data::info::OLD_NAME_UNTIL) else {
+    let Some((pid, Ok(start))) = mine.split_once(':').map(|(p, s)| (p, s.parse::<u64>())) else {
         return;
-    };
-    let since = |p: &Path| {
-        let at = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
-        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() >= start)
     };
     for (name, path) in files(dir) {
         let Some(rest) = name.strip_prefix(pid).and_then(|r| r.strip_prefix('-')) else {
             continue;
         };
         let to = dir.join(format!("{mine}-{rest}"));
-        if since(&path) == Some(true) && !to.exists() {
+        if crate::data::info::old_since(&path, start) && !to.exists() {
             let _ = std::fs::rename(&path, to); // one that stays is left over, and goes by its conversation
         }
     }
 }
 
-/// A hidden panel's file with `pane` and its claude `line` written in: the `"pane"` of its state and its line of the
-/// claude. The panel refuses a state for another pane, and its send refuses another claude.
-fn for_pane(text: &str, pane: &str, line: &str) -> Option<String> {
-    let mut parts = text.splitn(4, '\n');
-    let (head, state, _, rest) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    let mut state: serde_json::Value = serde_json::from_str(state).ok()?;
-    *state.as_object_mut()?.get_mut("pane")? = pane.into();
-    Some(format!("{head}\n{state}\npane:{line}\n{rest}"))
+/// Calls `f` with the claude of each `"of"` in a hidden panel's state. An answer, a question left open and a filled
+/// template keep the claude they are for there, and not in the file's line of the claude (`of_out` in panel/action.rs).
+fn ofs(v: &mut serde_json::Value, f: &mut dyn FnMut(&mut serde_json::Value)) {
+    use serde_json::Value;
+    match v {
+        Value::Object(m) => {
+            for (k, v) in m {
+                match v.as_array_mut().map(Vec::as_mut_slice) {
+                    Some([_, _, claude]) if k == "of" => f(claude),
+                    _ => ofs(v, f),
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| ofs(v, f)),
+        _ => {}
+    }
 }
 
-/// The conversation that a hidden panel's file names in its line of the claude, with the file's text.
+/// A hidden panel's file with `pane` written into its state, and its claude `line` wherever the file names the
+/// conversation of that line. The panel refuses a state for another pane, and a send refuses another claude.
+fn for_pane(text: &str, pane: &str, line: &str) -> Option<String> {
+    let mut parts = text.splitn(4, '\n');
+    let (head, state, own, rest) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let same = |claude: &str| conversation(claude).is_some() && conversation(claude) == conversation(line);
+    let mut state: serde_json::Value = serde_json::from_str(state).ok()?;
+    *state.as_object_mut()?.get_mut("pane")? = pane.into();
+    ofs(&mut state, &mut |claude| {
+        if claude.as_str().is_some_and(same) {
+            *claude = line.into();
+        }
+    });
+    let own = match own.strip_prefix("pane:") {
+        Some(claude) if same(claude) => format!("pane:{line}"),
+        _ => own.to_string(),
+    };
+    Some(format!("{head}\n{state}\n{own}\n{rest}"))
+}
+
+/// The conversation that a hidden panel's file names, in its line of the claude or else in its state, with the
+/// file's text.
 fn hidden(text: &str) -> Option<(String, String)> {
-    let own = text.split('\n').nth(2)?;
-    Some((conversation(own.strip_prefix("pane:")?)?.to_string(), text.to_string()))
+    let mut lines = text.split('\n');
+    let (state, own) = (lines.nth(1)?, lines.next()?);
+    let mut id = own.strip_prefix("pane:").and_then(conversation).map(str::to_string);
+    if id.is_none()
+        && let Ok(mut state) = serde_json::from_str(state)
+    {
+        ofs(&mut state, &mut |claude| {
+            id = id.take().or_else(|| conversation(claude.as_str()?).map(str::to_string));
+        });
+    }
+    Some((id?, text.to_string()))
 }
 
 /// `cockpit-tui panel-kept %N`, for scripts/cockpit-panel before it opens on that pane: prints the server's part of
@@ -160,7 +194,7 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
     if !to.exists()
         && let Ok(Some((pid, named, sess))) = crate::panel::claude_read(pane)
         && let Some(line) = crate::panel::claude_line(&pid, &named, &sess)
-        && let Some((from, text)) = one_of(left_over(dir, mine), "kept", &sess, hidden)
+        && let Some((from, text)) = one_of(left_over(dir, mine), "kept", &sess, |_, text| hidden(text))
         && let Some(text) = for_pane(&text, pane, &line)
         && crate::board::write_own(&to, text.as_bytes()).is_ok()
     {
@@ -168,11 +202,24 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
     }
     let mut note = None;
     for f in left_over(dir, mine) {
-        let Ok(text) = std::fs::read_to_string(&f.path) else { continue };
-        let words = match (f.pane("kept"), f.rest.ends_with(".unsent")) {
-            (Some(_), _) if hidden(&text).is_none() => text.split_once('\0').map_or("", |(_, t)| t),
-            (None, true) => &text,
-            _ => continue,
+        if f.pane("kept").is_none() && !f.rest.ends_with(".unsent") {
+            continue;
+        }
+        let text = match std::fs::read_to_string(&f.path) {
+            Ok(text) => text,
+            Err(e) => {
+                let name = f.path.display();
+                crate::data::log(&format!(
+                    "cockpit-tui: panel-kept: {name} of before a restart can't be read, it stays: {e}"
+                ));
+                continue;
+            }
+        };
+        let words = match f.pane("kept") {
+            Some(_) if hidden(&text).is_some() => continue,
+            // a file that was cut short has no such part, and a person gets all of it
+            Some(_) => text.split_once('\0').map_or(text.as_str(), |(_, t)| t),
+            None => &text,
         };
         let n = f.rest.split(['-', '.']).next().unwrap_or_default();
         if words.trim().is_empty() || crate::data::tmux_keep(words, n).is_ok() {

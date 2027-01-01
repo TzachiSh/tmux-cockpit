@@ -448,7 +448,7 @@ fn mib(bytes: u64) -> String {
 
 /// Each row that is only shown, a kind's together.
 #[rustfmt::skip]
-pub const SHOWN: [Shown; 38] = [
+pub const SHOWN: [Shown; 37] = [
     env("COCKPIT_CLAUDE", "claude on PATH", "The claude to run."),
     env("COCKPIT_LOG", "tui.log in the state folder", "The log file."),
     env("COCKPIT_READONLY", "off", "With any text, the board and the panel change nothing."),
@@ -481,7 +481,6 @@ pub const SHOWN: [Shown; 38] = [
     fixed("Code sent with a question", || format!("{} lines and {} KiB", ask::MAX_LINES, ask::MAX_BYTES >> 10), "Claude reads the rest itself."),
     fixed("Making a text reusable", || format!("{} s", app::REUSE_TIMEOUT.as_secs()), "How long the panel's call for \"Reuse it\" may take."),
     fixed("Panel text", || format!("{} characters", app::MAX_DRAFT), "The longest text you can type in the panel."),
-    fixed("Hidden panel", || format!("{} hours", crate::panel::action::HIDE_AGE / 3600), "How long a panel you hid keeps its text."),
     fixed("File viewer", || mib(crate::mdview::MAX_FILE), "The largest file it opens."),
     fixed("File in a review", || mib(crate::data::gitsafe::BIGCAP), "A larger file is named and not shown."),
     fixed("Basket", || format!("{} references", crate::basket::MAX_REFS), "The most it holds."),

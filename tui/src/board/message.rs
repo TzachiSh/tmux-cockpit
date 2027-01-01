@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// The columns that the border and the margins take. The words stand under the agent's name.
@@ -136,6 +136,14 @@ impl Kept {
             _ => return None,
         })
     }
+
+    /// The words that the agent does not have, when the file's sender said `said`: those it has are not a person's
+    /// to send again.
+    fn left(&self, said: &str) -> &str {
+        let has = self.at > 0 && matches!(self.verdict(said), Some(Went::Well(_)));
+        let rest = self.text.strip_prefix(self.sent.as_str()).filter(|_| has);
+        rest.map_or(self.text.as_str(), str::trim_start)
+    }
 }
 
 /// How the last send went.
@@ -151,6 +159,20 @@ enum Went {
     Well(&'static str),
     /// it is over, and the words are still here
     Not(String),
+}
+
+/// The file that a sender keeps beside the message file `of`, whose name ends in `end`.
+fn beside(of: &Path, end: &str) -> PathBuf {
+    let mut path = of.as_os_str().to_owned();
+    path.push(end);
+    path.into()
+}
+
+/// A message file goes, with what its sender said of the send at `at` and the text it kept for tmux.
+fn drop_file(path: &Path, at: u64) {
+    for f in [path.to_path_buf(), beside(path, ".said"), beside(path, &format!(".{at}.job"))] {
+        let _ = std::fs::remove_file(f); // none there is as good
+    }
 }
 
 /// What a key did to the box.
@@ -273,9 +295,11 @@ impl Message {
         self.note.is_some() || was != (self.went.clone(), self.name.clone(), self.kept.clone(), self.gone)
     }
 
-    /// The words that were typed for the conversation of `p` under a server that is gone come back into its box, not
-    /// sent (#3428). Once for each conversation the pane has, and only into a box with no words. The agent behind
-    /// them stays the one they were typed for, so the send asks once more, as for any box whose agent changed.
+    /// The words that were typed for the conversation of `p` under a server that is gone come back into its box
+    /// (#3428). Once for each conversation the pane has, and only into a box with no words. A file whose words the
+    /// agent has, as its sender said, goes and is none of them. A send that was under way comes back as one, with
+    /// what its sender said, so the box says how it went and keeps only the words the agent does not have. The agent
+    /// behind the words stays the one they were typed for, so a send asks once more, as for any box whose agent changed.
     fn back(&mut self, p: &Pane) {
         if self.sought.as_deref() == Some(p.sess.as_str()) || !super::is_session_id(&p.sess) {
             return;
@@ -284,30 +308,39 @@ impl Message {
         let (Some((dir, server)), Some(to)) = (self.files.clone(), self.both.path.clone()) else {
             return;
         };
-        if self.both.there() || !self.kept.text.is_empty() {
+        if !self.kept.text.is_empty() {
             return;
         }
         let Some(_lock) = lock(&dir, LOCK_WAIT) else {
             self.sought = None;
             return;
         };
-        let of = |text: &str| {
+        // another board may have written the first letter while this one waited
+        if to.exists() {
+            return;
+        }
+        let of = |path: &Path, text: &str| {
             let k = Kept::of(text)?;
-            Some((crate::kept::conversation(&k.who.claude)?.to_string(), k))
+            let id = crate::kept::conversation(&k.who.claude)?.to_string();
+            let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
+            if k.left(&said).is_empty() {
+                drop_file(path, k.at);
+                return None;
+            }
+            Some((id, k))
         };
         let Some((from, k)) = crate::kept::one_of(crate::kept::left_over(&dir, &server), "message", &p.sess, of) else {
             return;
         };
         let k = Kept {
             pane: self.kept.pane.clone(),
-            at: 0,
-            sent: String::new(),
             ..k
         };
         let Some(line) = k.line() else { return };
         match super::write_own(&to, line.as_bytes()) {
             Ok(()) => {
-                let _ = std::fs::remove_file(from); // one that stays is seen as another's words, and waits
+                let _ = std::fs::rename(beside(&from, ".said"), beside(&to, ".said")); // none: the sender said nothing
+                drop_file(&from, k.at); // a file that stays is seen as another's words, and waits
                 self.read();
             }
             Err(e) => super::log(&format!("cockpit-tui: board: words from before a restart did not come back: {e}")),
@@ -315,9 +348,7 @@ impl Message {
     }
 
     fn beside(&self, end: &str) -> Option<PathBuf> {
-        let mut path = self.both.path.clone()?.into_os_string();
-        path.push(end);
-        Some(path.into())
+        Some(beside(self.both.path.as_ref()?, end))
     }
 
     fn load(&mut self, id: &str) {
@@ -428,12 +459,13 @@ impl Message {
                 let Ok(text) = std::fs::read_to_string(path) else {
                     continue;
                 };
-                let (name, words) = match Kept::of(&text) {
+                let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
+                let (name, words, at) = match Kept::of(&text) {
                     Some(kept) if before && crate::kept::conversation(&kept.who.claude).is_some() => continue,
                     // its sender still says how it went
                     Some(kept) if kept.at > 0 && now_ms().saturating_sub(kept.at) <= LATE_MS => return,
-                    Some(kept) => (kept.name, kept.text),
-                    None => Popup::kept(&text).unwrap_or_default(),
+                    Some(kept) => (kept.name.clone(), kept.left(&said).to_string(), kept.at),
+                    None => Popup::kept(&text).map(|(name, words)| (name, words, 0)).unwrap_or_default(),
                 };
                 let took = words.trim().is_empty() || {
                     let took = crate::data::tmux_keep(&words, id);
@@ -445,7 +477,7 @@ impl Message {
                     took.is_ok()
                 };
                 if took {
-                    let _ = std::fs::remove_file(path); // else the next look hands over a second copy
+                    drop_file(path, at); // else the next look hands over a second copy
                 }
             }
         }
