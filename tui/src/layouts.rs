@@ -454,7 +454,7 @@ pub fn main(args: &[String]) -> i32 {
                 v.pick.wheel(m, area);
                 Step::Continue
             }
-            Input::Nothing | Input::Answer(_) => Step::Continue,
+            Input::Nothing | Input::Answer(_) | Input::Paste(_) => Step::Continue,
         };
         match s {
             Step::Continue => {}

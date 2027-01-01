@@ -584,7 +584,7 @@ pub fn main(args: &[String]) -> i32 {
                 ui.wheel(m, area);
                 Outcome::Continue
             }
-            Input::Nothing | Input::Answer(_) => Outcome::Continue,
+            Input::Nothing | Input::Answer(_) | Input::Paste(_) => Outcome::Continue,
         };
         match does {
             Outcome::Continue => {}
