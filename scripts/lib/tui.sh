@@ -91,7 +91,8 @@ tui_state() {
 # holds the same number, and no test compares the two: change both together. A binary with no
 # `hook`, or with another
 # number, refuses every hook verb the scripts move to it. 29 since session
-# reads @cockpit_numbers, what its claude named, and its reminder has words on them (#3439), 28 is #3463's, 27 before it since statusline
+# reads @cockpit_numbers, what its claude named, and its reminder has words on them (#3439), 28 before it since session writes @cockpit_rl_from
+# for a new session, so its limits count from the first answer (#3238), 27 before it since statusline
 # writes @cockpit_pr, the branch's pull request (#3439), 26 before it since hook_run hands needs-input's
 # stdout on too, the board's answer to an ask (#1507), 25 before it since the state verbs mark a claude
 # with a key or token of its own (#3408), 24 before it since session keeps where its claude takes messages,
