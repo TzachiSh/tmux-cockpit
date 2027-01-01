@@ -283,6 +283,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `a body of 16384 bytes arrives whole, and one byte more stores nothing` | tests/run.sh |
 | messages between claudes | `message: a send hands the board its text on stdin and wakes the agent at its address` | mods/cockpit-events/tests/message.test.ts |
 | messages between claudes | `three wakes pass and the fourth is taken, with the limit in its words` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a wake that does not get there says that the message is stored` | mods/cockpit-events/tests/message.test.ts |
+| messages between claudes | `message: the third wake in a row tells the board that the agent takes no more` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: two wakes for one message wake the agent once and count once` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent that comes back gets one line for all that waited, and it counts as one wake` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: a line dropped after Esc comes after the next prompt the person sends` | mods/cockpit-events/tests/wakes.test.ts |

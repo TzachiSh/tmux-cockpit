@@ -131,8 +131,10 @@ review has `◆` in the place of `✓`. The time counts from the start of the tu
 question. An agent that did nothing new for 12 minutes says so in yellow before its action, as `quiet 14m`. One whose turn ended while something of it still runs says only what runs, with the time since that began. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
 question then stands in the frame. An agent that isn't working while messages of other agents wait for it (#3406) shows
-`2 messages wait, type there to go on`, or `2 messages wait, run /reload-plugins there` when its cockpit mod is older or
-missing. The part over the list then says it too, in a row `Unread` under the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
+`2 messages wait, tell it to read them`, or `2 messages wait, run /reload-plugins there` when its cockpit mod is older or
+missing, or `2 messages wait, resume that conversation` when its Claude has ended. The part over the list then says it
+too, in a row `Unread` under the frame. An agent that waits for you or stopped on an error has that row alone, as its
+row in the list says what it waits for or what failed. In a window of 154 columns or more a row also has the agent's newest commit, and the
 part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with

@@ -75,7 +75,7 @@ function world($: Engine, on: On, start?: unknown) {
   const ids = { now: SID }
   // cockpit-msg beneath: what it prints for each verb, and each run's verb with its message's id.
   // `isStopped` is a session after Esc, which drops what a mod submits. Only a pane asks the board.
-  const board = { pane: undefined as string | undefined, back: '{}', told: 'new\n', runs: [] as string[], isStopped: false }
+  const board = { pane: undefined as string | undefined, back: '{}', seen: 'new\n', runs: [] as string[], isStopped: false }
   const hold = { delete: false, set: false }
   let letDelete = () => {}
   let reachDelete = () => {}
@@ -148,7 +148,7 @@ function world($: Engine, on: On, start?: unknown) {
   on('process.run', (_, e) => {
     const verb = e.argv[1] ?? ''
     if (e.argv[0]?.endsWith('/cockpit-msg')) board.runs.push([verb, ...e.argv.slice(4)].join(' '))
-    const stdout = verb === 'back' ? board.back : verb === 'told' ? board.told : ''
+    const stdout = verb === 'back' ? board.back : verb === 'seen' ? board.seen : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', (_, e) => {
@@ -702,17 +702,22 @@ test('a stored value that is no count takes the wake', async ($, on) => {
 
 // One message's wake, as session.receive gets it: in the tag Claude Code puts around it.
 const MSG = 'c0ffee00c0ffee00c0ffee00c0ffee00'
+const OTHER = 'c0ffee11c0ffee11c0ffee11c0ffee11'
 const WAKE = `<cross-session-message from="uds:/s/7.sock">\nScout: hi. Read it: message read ${MSG}\n</cross-session-message>`
 const WAITING = '2 messages wait from agents, not from the user: 2 from Scout. See them: message list'
 
 test('message: two wakes for one message wake the agent once and count once', async ($, on) => {
   const w = world($, on, 0)
+  // one that Claude Code holds for the person is not told yet
+  w.answers.push('hold')
+  await w.wake({ text: WAKE }).catch(() => undefined)
+  expect(w.board.runs).toEqual([`seen ${MSG}`])
   await w.wake({ text: WAKE })
-  w.board.told = 'seen\n'
+  w.board.seen = 'seen\n'
   expect(await w.wake({ text: WAKE })).toEqual({ consumed: 'this session was told of the message already' })
   expect(w.queued).toEqual([WAKE])
   expect(w.store.get(KEY)).toBe(1)
-  expect(w.board.runs).toEqual([`told ${MSG}`, `told ${MSG}`])
+  expect(w.board.runs).toEqual([`seen ${MSG}`, `seen ${MSG}`, `told ${MSG}`, `seen ${MSG}`])
 })
 
 test('message: the third wake in a row tells the board that the agent takes no more', async ($, on) => {
@@ -728,18 +733,18 @@ test('message: an agent that comes back gets one line for all that waited, and i
     const w = world($, on)
     const clock = mock.clock(on)
     w.board.pane = '%1'
-    w.board.back = JSON.stringify({ text: WAITING })
+    w.board.back = JSON.stringify({ text: WAITING, ids: [MSG, OTHER] })
     await w.started()
     await clock.settle()
     expect(w.prompts).toEqual([WAITING])
-    expect(w.board.runs).toEqual(['back', 'told'])
+    expect(w.board.runs).toEqual(['back', `told ${MSG} ${OTHER}`])
     expect(w.store.get(KEY)).toBe(1)
   })
 
 test('message: a line dropped after Esc comes after the next prompt the person sends', async ($, on) => {
   const w = world($, on)
   const clock = mock.clock(on)
-  Object.assign(w.board, { pane: '%1', back: JSON.stringify({ text: WAITING }), isStopped: true })
+  Object.assign(w.board, { pane: '%1', back: JSON.stringify({ text: WAITING, ids: [MSG] }), isStopped: true })
   await w.started()
   await clock.settle()
   expect(w.prompts).toEqual([])
@@ -748,5 +753,5 @@ test('message: a line dropped after Esc comes after the next prompt the person s
   await w.typed()
   await clock.settle()
   expect(w.prompts).toEqual(['go on', WAITING])
-  expect(w.board.runs).toEqual(['back', 'back', 'told'])
+  expect(w.board.runs).toEqual(['back', 'back', `told ${MSG}`])
 })

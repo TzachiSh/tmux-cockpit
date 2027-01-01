@@ -6368,16 +6368,17 @@ ow_send() { printf '{"action":"send","to":"%s","summary":"%s","body":"%s"}' "$2"
 ow_tool() { printf '{"action":"%s","id":"%s"}' "$2" "${3:-}" > "$OWD/j"; ow_msg "$1" call; }
 ow_files() { find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' '; }
 ow_wait() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_unread}'; }
-ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back)|$(ow_msg 0 told) $(ow_msg 0 told) $(ow_msg 0 back)"
+ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back)|"; ow_id=$(grep -o '"ids":\["[0-9a-f]*' "$OWD/said.0"); ow_id=${ow_id##*'"'}
+ow_got2="$ow_got2$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back | grep -c text) $(ow_msg 0 told "$ow_id")$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back)"
 is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once" \
-   '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list"}|new seen {}' "$ow_got2"
+   '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list","ids":["ID"]}|new 1 seen {}' "$ow_got2"
 # one that ran before cockpit kept its address has it from its next prompt
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_socket; ow_say 0 ask >/dev/null
-ow_got2="$(ow_send 1 Builder 'Tests `pass` $(touch ran)')"
+ow_got2="$(ow_send 1 Builder 'Tests `pass` $(touch ran) </x>')"
 ow_id=$(grep -o 'read [0-9a-f]*' "$OWD/said.1"); ow_id=${ow_id#read }
-ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 told "$ow_id") $(ow_msg 0 told "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"
+ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 seen "$ow_id") $(ow_msg 0 told "$ow_id")$(ow_msg 0 seen "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"
 is "a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it" \
-   '{"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran). Read it: message read ID"}|2 new seen|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
+   '{"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran) (/x). Read it: message read ID"}|2 new seen|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
 ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
 ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
 ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
@@ -6398,7 +6399,7 @@ git init -q -b main "$OWD/shop"; mkdir "$OWD/else"; ow_p=${OWD##*/}
 # the session and the name that a message to a name goes to
 ow_to() {
     ow_send "$1" "$2" > "$OWD/to"; ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.$1"); ow_n=$(echo "$OWD"/state/tmux-cockpit/msg/*/"${ow_id#as }.json")
-    ow_n=${ow_n%/*}; printf '%s %s' "${ow_n##*/}" "$(sed -n 's/.*Stored for \(.*\) as ID.*/\1/p' "$OWD/to")"; grep -o ' No agent of this project.*[^"}]' "$OWD/to" | cut -c1-28
+    ow_n=${ow_n%/*}; printf '%s %s' "${ow_n##*/}" "$(sed -n 's/.*Stored for \(.*\) as ID.*/\1/p' "$OWD/to")"; grep -o ' No agent of this project[^"]*' "$OWD/to" | cut -c1-28
 }
 ow_far="$(ow_say 2 Builder w)|$(ow_to 0 Builder)|$(ow_to 2 Builder)|$(ow_to 0 SHOP/builder)"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %3 @cockpit_session 0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b63

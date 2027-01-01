@@ -139,19 +139,19 @@ export async function comeBack($) {
   try {
     if (!(await $.env.get('TMUX_PANE'))) return
     if ((await $.store.get(wakeKey(await $.session.id()))) >= LIMIT) return void (await ask($, 'full'))
-    const { text } = JSON.parse(await ask($, 'back'))
+    const { text, ids } = JSON.parse(await ask($, 'back'))
     if (text === undefined) return
     const done = await $.prompt.submit({ text, wait: false })
     isOwed = done.drop !== undefined
-    if (!isOwed) await inTurn(() => toldAll($))
+    if (!isOwed) await inTurn(() => toldAll($, ids))
   } catch (err) {
     $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
   }
 }
 
-// The line for all that waited is in: each of them is told, and it counts as one wake.
-async function toldAll($) {
-  await ask($, 'told')
+// The line for the messages `ids` is in: each of them is told, and it counts as one wake.
+async function toldAll($, ids) {
+  await ask($, 'told', ids)
   const key = wakeKey(await $.session.id())
   await woken($, key, await $.store.get(key))
 }
@@ -170,12 +170,15 @@ async function wake($, e, next) {
   const why = judge(n)
   if (why !== null) return { consumed: why }
   // Two wakes for one message wake once, and so does one the line for all that waited has told. When
-  // the board can't say, the wake passes: twice is better than never.
+  // the board can't say, the wake passes: twice is better than never. The message is told only once
+  // its wake is queued: one that Claude Code holds for the person may never come in.
   const id = ONE.exec(e.text)?.[1]
-  const told = id === undefined ? '' : await ask($, 'told', [id]).catch(() => '')
-  if (told === 'seen\n') return { consumed: SEEN }
+  const is = id === undefined ? '' : await ask($, 'seen', [id]).catch(() => '')
+  if (is === 'seen\n') return { consumed: SEEN }
   const done = await next(e)
-  if (done.consumed === undefined) await woken($, key, n)
+  if (done.consumed !== undefined) return done
+  if (id !== undefined) await ask($, 'told', [id]).catch(() => {})
+  await woken($, key, n)
   return done
 }
 

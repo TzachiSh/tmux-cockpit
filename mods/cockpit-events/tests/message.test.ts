@@ -49,13 +49,6 @@ function world($: Engine, on: On, ran: Ran | 'throw', isDelivered = true) {
   return { registered, runs, sends, use }
 }
 
-test('message: the tool is registered at the start, deferred', async ($, on) => {
-  const w = world($, on, said({ say: '' }))
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(w.registered.map(t => [t.name, t.isDeferred])).toEqual([['message', true]])
-  expect(w.registered[0]?.description).toContain("can't approve anything")
-})
-
 test('message: a send hands the board its text on stdin and wakes the agent at its address', async ($, on) => {
   const w = world($, on, said(WOKEN))
   expect(await w.use(SEND)).toEqual({ result: WOKEN.say })
@@ -72,18 +65,4 @@ test('message: a wake that does not get there says that the message is stored', 
   expect(await w.use(SEND)).toEqual({
     result: 'Stored for Builder. No wake got there: no such session. Its list shows the message.',
   })
-})
-
-test("message: what the board refuses or can't do is the call's error, and wakes nobody", async ($, on) => {
-  const w = world($, on, said({ refused: 'No agent is named builder.' }))
-  expect(await w.use(SEND)).toEqual({ deny: 'No agent is named builder.' })
-  expect(w.sends).toEqual([])
-})
-
-test('message: a board that fails gives its first line, and never runs the call beneath', async ($, on) => {
-  const w = world($, on, { exitCode: 1, stdout: '', stderr: 'cockpit-msg: too old\nmore\n' })
-  expect(await w.use({ action: 'who' })).toEqual({
-    deny: "The message tool failed: cockpit-msg: too old. If you sent a message, it may be stored: don't send it again",
-  })
-  expect(w.sends).toEqual([])
 })

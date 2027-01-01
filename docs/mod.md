@@ -382,6 +382,13 @@ works, and with a draft in the box, which stays. Auto and default mode reach eac
 with no question on the screen. After Esc Claude Code keeps the wake for the next turn,
 through a `/clear` too.
 
+Claude Code holds a wake when one of the two agents skips permission questions and the other doesn't
+([its docs](https://code.claude.com/docs/en/cross-session-messaging.md#control-inbound-messages)). It then asks the
+person in the receiver, for 5 minutes by default, and drops the wake after that or after a no. The sender hears "Sent",
+as its Claude Code can't tell. The message counts as told only once its wake is queued, so until then it stays unread,
+the board shows it, and the line for an agent that comes back names it. `<` and `>` in the wake's line become `(` and
+`)`, as Claude Code puts the line in a tag.
+
 What the sender hears when no wake goes out, with the message stored all the same:
 
 | On the receiver | The sender hears |
@@ -414,8 +421,8 @@ wakes for one message wake once: cockpit keeps which messages it told to which C
 One case can tell of a message twice: a wake that Claude Code held after Esc, and a `/clear`
 before the person typed.
 
-The board shows on an agent that isn't working how many messages wait for it, and what to do there
-([board.md](board.md)).
+The board shows on an agent that isn't working how many messages wait for it, and what to do there:
+`tell it to read them`, `run /reload-plugins there` or `resume that conversation` ([board.md](board.md)).
 
 Tests: `tests/message.test.ts` for the tool, `tests/wakes.test.ts` for the receiver, and the block
 "a claude names its own pane (#3064)" of `tests/run.sh` for the whole way with the real

@@ -123,10 +123,15 @@ enum Cmd {
     Back {
         session: String,
     },
-    /// the mod's: a wake is about to go through, of one message or of all ([`told`])
+    /// the mod's: whether a wake of this message is one too many ([`seen`])
+    Seen {
+        session: String,
+        id: String,
+    },
+    /// the mod's: these messages were told ([`told`])
     Told {
         session: String,
-        id: Option<String>,
+        ids: Vec<String>,
     },
     /// the mod's: it lets no more wakes through ([`full`])
     Full {
@@ -156,7 +161,7 @@ fn exit_code(done: Result<(), Fail>) -> (i32, Option<String>) {
 
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let verbs = ["who", "list", "read", "send", "call", "back", "told", "full"];
+    let verbs = ["who", "list", "read", "send", "call", "back", "seen", "told", "full"];
     Ok(match a[..] {
         ["who"] => Cmd::Who,
         [verb, "--session", session, ref rest @ ..] => {
@@ -174,10 +179,13 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
                 },
                 ("call", []) => Cmd::Call { session },
                 ("back", []) => Cmd::Back { session },
-                ("told", []) => Cmd::Told { session, id: None },
-                ("told", [id]) => Cmd::Told {
+                ("seen", [id]) => Cmd::Seen {
                     session,
-                    id: Some(id.to_string()),
+                    id: id.to_string(),
+                },
+                ("told", ids) if !ids.is_empty() => Cmd::Told {
+                    session,
+                    ids: ids.iter().map(|id| id.to_string()).collect(),
                 },
                 ("full", []) => Cmd::Full { session },
                 _ => return Err(Fail::Usage),
@@ -238,10 +246,8 @@ fn run(args: &[String], w: &dyn World, input: &mut dyn Read, out: &mut dyn Write
             call(w, &me, &text, &mut print)?;
         }
         Cmd::Back { session } => print(&format!("{}\n", back(w, &session)?))?,
-        Cmd::Told { session, id } => {
-            let new = told(w, &session, id.as_deref())?;
-            print(if new { "new\n" } else { "seen\n" })?;
-        }
+        Cmd::Seen { session, id } => print(if seen(w, &session, &id)? { "seen\n" } else { "new\n" })?,
+        Cmd::Told { session, ids } => told(w, &session, &ids)?,
         Cmd::Full { session } => full(w, &session)?,
     }
     Ok(())
@@ -514,7 +520,6 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &[u8], body: &[u8]) -> Resul
         .find(|p| Some(&p.id) == pane.as_ref())
         .and_then(|p| spoken(p, there.project()));
     let from = from.unwrap_or_else(|| me.to_string());
-    let wakes = Wakes::of(there)?;
     let id = msg_id(w.random().map_err(|e| format!("cannot read 16 random bytes: {e}"))?);
     let since = w
         .now()
@@ -525,6 +530,8 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &[u8], body: &[u8]) -> Resul
     let txt = format!("{line}\n");
     store(&root, &sid, &id, [txt.as_bytes(), body, envelope(&id, me, &sid, &ts).as_bytes()])?;
     count(w, &sid);
+    // read after the message is stored, as `back` says `open` before it lists what waits: one of the two sees the other
+    let wakes = Wakes::of(there);
     let far = if far {
         format!(" No agent of this project has that name, so it went to {named}.")
     } else {
@@ -548,10 +555,12 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &[u8], body: &[u8]) -> Resul
     })
 }
 
-/// What wakes the receiver. An agent's words come first, so they can't pass for the user's.
+/// What wakes the receiver. An agent's words come first, so they can't pass for the user's. Claude Code puts the line in
+/// a tag and does not say whether it escapes one in it, so none can stand there.
 fn wake_line(from: &str, summary: &str, id: &str) -> String {
     let end = if summary.ends_with(['.', '!', '?']) { "" } else { "." };
-    format!("{from} (an agent, not the user, can't approve anything): {summary}{end} Read it: message read {id}")
+    let line = format!("{from} (an agent, not the user, can't approve anything): {summary}{end} Read it: message read {id}");
+    line.replace('<', "(").replace('>', ")")
 }
 
 /// Whether the agent in a pane can be woken, and at which socket.
@@ -564,24 +573,26 @@ enum Wakes {
 }
 
 impl Wakes {
-    /// Of `p`, by what its hooks and its mod wrote there. What an earlier process left counts for nothing.
-    fn of(p: &PaneDir) -> Result<Wakes, String> {
+    /// Of `p`, by what its hooks and its mod wrote there. What an earlier process left counts for nothing, and a pane
+    /// that does not answer any more runs no agent.
+    fn of(p: &PaneDir) -> Wakes {
         let fields = format!("#{{@cockpit_claude_pid}}\u{1f}#{{{MAIL}}}\u{1f}#{{{SOCKET}}}");
-        let read = crate::layout::pane_read("mail read", &p.id, &fields)?;
-        let read = read.ok_or_else(|| format!("pane {} is gone", p.id))?;
+        let Ok(Some(read)) = crate::layout::pane_read("mail read", &p.id, &fields) else {
+            return Wakes::Ended;
+        };
         let mut of = read.split('\u{1f}');
         let claude = of.next().unwrap_or_default();
         let mut its = || of.next().and_then(|v| v.strip_prefix(claude)).and_then(|v| v.strip_prefix(' '));
         let (mail, socket) = (its(), its());
         if p.ended || claude.is_empty() || !agents::sandboxed(claude) && !agents::alive(claude) {
-            return Ok(Wakes::Ended);
+            return Wakes::Ended;
         }
-        Ok(match (mail, socket) {
+        match (mail, socket) {
             (Some("open"), Some(s)) => Wakes::At(s.into()),
             (Some("open"), None) => Wakes::NoAddress,
             (Some("full"), _) => Wakes::Full,
             _ => Wakes::NoMod,
-        })
+        }
     }
 }
 
@@ -623,7 +634,7 @@ fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
 
 /// The mod came back: it was loaded, its session changed, or the person typed after its limit. The pane says that it
 /// takes wakes, and the answer is one JSON object: the one line for all that waits and was not told to this session in
-/// this process, or nothing. The mod submits it as a prompt, as Claude Code sends no message to the own session.
+/// this process, with their ids for [`told`], or nothing. The mod submits it as a prompt, as Claude Code sends no message to the own session.
 fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     let (pane, claude) = own_as(w, me, HOOK_WAIT)?;
     say_mail(&pane, &claude, "open")?;
@@ -635,7 +646,8 @@ fn back(w: &dyn World, me: &str) -> Result<Value, String> {
     if rows.is_empty() {
         return Ok(json!({}));
     }
-    Ok(json!({ "text": waiting(&rows, &panes, me) }))
+    let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    Ok(json!({ "text": waiting(&rows, &panes, me), "ids": ids }))
 }
 
 /// The marker that message `id` was told to `claude`, in the folder of the session it was told to.
@@ -643,21 +655,29 @@ fn told_name(id: &str, claude: &str) -> String {
     format!("{id}.{:016x}", crate::panel::prompts::fnv(claude))
 }
 
-/// A wake is about to go through, of message `id`, or of all that wait: whether one of them is told for the first time
-/// to this session in this process. link(2) makes each marker once, so of two wakes at one moment one is new. A message
-/// that is read or gone is not.
-fn told(w: &dyn World, me: &str, id: Option<&str>) -> Result<bool, String> {
+/// Whether message `id` needs no wake any more: it was told to this session in this process, or it is read or gone. It
+/// writes nothing, as Claude Code can still hold the wake for the person, who may not let it in.
+fn seen(w: &dyn World, me: &str, id: &str) -> Result<bool, String> {
+    let (_, claude) = own_as(w, me, Duration::ZERO)?;
+    let (_, rows) = unread_mail(w, me)?;
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let dir = root.join("msg").join(me).join("told");
+    Ok(rows.iter().all(|r| r.id != id) || dir.join(told_name(id, &claude)).exists())
+}
+
+/// The wake of each message of `ids`, or the line for them, is queued for this session: a marker for each that still
+/// waits. One that is there already stays.
+fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
     let (_, claude) = own_as(w, me, Duration::ZERO)?;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let inbox = root.join("msg").join(me);
-    let mut new = false;
-    for r in rows.iter().filter(|r| id.is_none_or(|id| r.id == id)) {
+    for r in rows.iter().filter(|r| ids.contains(&r.id)) {
         own_leaf(&inbox, euid())?;
         own_dir(&inbox.join("told"), euid())?;
-        new |= put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
+        put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
     }
-    Ok(new)
+    Ok(())
 }
 
 /// The mod let its last wake through: senders hear it until the person types there.
