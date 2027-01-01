@@ -432,6 +432,91 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
     t
 }
 
+/// The part over the list, and each row with room for it, names the account that pays for the agent (#3408): its folder's, or the one that it is billed to.
+/// One with a key of its own in main's folder, and one in a folder that is no account, never have a name that is wrong.
+#[test]
+fn the_list_names_each_agents_account() {
+    use cockpit_tui::board::{self, Nav, View};
+    let r = Rig::new("accounts");
+    let home = r.dir.display().to_string();
+    for d in [".claude", ".claude-2", "other"] {
+        std::fs::create_dir_all(r.dir.join(d).join("projects")).unwrap();
+        std::fs::write(r.dir.join(d).join("settings.json"), "{}").unwrap();
+    }
+    let second = format!("{home}/.claude-2");
+    let other = format!("{home}/other");
+    // two claudes that the hooks named, in front of their terminal and stopped behind what is
+    for (pid, front) in [("4242", "4242"), ("4243", "9")] {
+        std::fs::create_dir_all(r.dir.join("proc").join(pid)).unwrap();
+        let stat = format!("{pid} (claude) S 1 {pid} {pid} 34816 {front} {}777 0", "0 ".repeat(13));
+        std::fs::write(r.dir.join("proc").join(pid).join("stat"), stat).unwrap();
+    }
+    let (dir, mark, bill) = (Field::Cfg.i(), Field::CfgUnseen.i(), Field::Bill.i());
+    let (named, state, started) = (Field::ClaudePid.i(), Field::State.i(), Field::Restarting.i());
+    // the last four run where a claude on account 2 was: one started after it ended, one after it crashed, one while it is
+    // stopped, and one that cockpit itself started there, whose folder has no hooks
+    let agents = [
+        ("first", vec![(dir, "")], "main"),
+        ("second", vec![(dir, second.as_str())], "account 2"),
+        ("moved", vec![(bill, "2")], "account 2"),
+        ("ownkey", vec![(mark, "key")], "account ?"),
+        ("elsewhere", vec![(dir, other.as_str())], "account ?"),
+        ("after", vec![(dir, second.as_str()), (named, ""), (state, "-")], "account ?"),
+        ("crash", vec![(dir, second.as_str()), (named, "0:7")], "account ?"),
+        ("stopped", vec![(dir, second.as_str()), (named, "4243:777")], "account ?"),
+        ("nohooks", vec![(dir, second.as_str()), (named, ""), (started, "1")], "account 2"),
+    ];
+    let rows = agents.iter().zip(1..).map(|((name, fields, _), n)| {
+        let row = hooked(&format!("%{n}"), "running", &format!("3b0c5a52-0000-4000-8000-00000000000{n}"));
+        let row = set_fields(&row, &[(Field::Name.i(), *name), (named, "4242:777")]);
+        set_fields(&row, fields)
+    });
+    r.rows(&rows.collect::<Vec<_>>());
+    let mut read = list_panes().unwrap();
+    // the one with no state yet rests, and the list hides it until `d`
+    read.iter_mut().for_each(|p| p.state = cockpit_tui::data::State::Running);
+    let ps = board::arrange(&[], read, &mut None);
+    let th = cockpit_tui::theme::Theme::fixed();
+    for w in [150, 97, 44] {
+        for (name, _, account) in &agents {
+            let sel = ps.iter().position(|p| p.name == *name).unwrap();
+            let mut nav = Nav::new(ps[sel].id.clone());
+            nav.settle(&ps, ratatui::layout::Rect::new(0, 0, w, 30));
+            let v = View {
+                panes: &ps,
+                pvs: &[],
+                th: &th,
+                sel,
+                top: 0,
+                clock: 0,
+                note: None,
+                help: None,
+                go: None,
+                stale: None,
+                lost: false,
+                never: false,
+                cause: None,
+                list: Some(&nav),
+                confirm: None,
+                poll_err: "",
+            };
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
+            t.draw(|f| {
+                board::render(f, f.area(), &v);
+            })
+            .unwrap();
+            let screen = t.backend().to_string();
+            let named: Vec<&str> = screen.lines().filter(|l| l.contains(name)).collect();
+            // the part over the list first, and its row of the list last. A narrow row has no room for the account
+            let (Some(over), Some(row)) = (named.first(), named.last()) else {
+                panic!("{name} at {w}:\n{screen}")
+            };
+            let says = |l: &str| l.trim_matches('"').split("  ").any(|cell| cell.trim() == *account);
+            assert!(says(over) && (w < 72 || says(row)), "{name}, {account}:\n{screen}");
+        }
+    }
+}
+
 /// [`drawn`]'s bottom border row.
 fn foot_of(r: &Rig, row: String, w: u16) -> String {
     let t = drawn(r, row, w);

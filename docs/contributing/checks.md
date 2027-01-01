@@ -20,10 +20,11 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | An idle pane gets the review typed, not submitted | `tmux-review --deliver: the composed review lands typed-but-unsent` | tests/run.sh |
 | 1 | Review text reaches only an agent pane (the early guards) | `tmux-review --deliver: guards refuse before anything is pasted` | tests/run.sh |
 | 1 | Review text reaches only its own pane: two deliveries at once do not cross | `tmux-review --deliver: concurrent deliveries do not cross-wire panes` | tests/run.sh |
-| 1 | A review reaches only its own server's pane, though another server has a pane of that number | `tmux-review: two servers with a pane of one number keep their reviews apart (#3357)` | tests/run.sh |
+| 1 | A review reaches only its own server's pane, though another server has a pane of that number, at the same time or after a restart | `tmux-review: two servers with a pane of one number keep their reviews apart (#3357)` | tests/run.sh |
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
 | 1 | Panel text reaches only its own pane, and Put in pane submits nothing when Enter is pressed again or held | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | Send now submits no words that somebody else typed in Claude's box | `Send now sends nothing while words are typed in Claude's box, until a yes, and a suggestion there is no such words` | tests/run.sh, the cockpit-panel block |
+| 1 | An answer from the board reaches its own ask, and one for an older ask is not sent | `a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not` | tui/tests/ask.rs |
 | 1 | A message from the board goes once and only to the agent it names, and its words are kept when that agent's pane closes | `a message goes once, to the agent the box names, also when the board closes right after the Enter, and its keys are text` | tests/run.sh |
 | 1 | Words put in a pane run nothing, also with a line end after them | `#3215: words with a line end after them go into a shell that brackets no paste, and are not run` | tests/run.sh, the cockpit-panel block |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
@@ -42,6 +43,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | A menu that opens between the panel's paste and its Enter gets no Enter | `#3198: a menu that opens between the paste and the Enter gets no Enter, and a buffer keeps the text` | tests/run.sh, the cockpit-panel block |
 | 1 | A panel send to a pane with a shell in front of its claude asks twice, and the first yes sends nothing | `#2875: a shell in front asks twice: the first yes sends nothing, the second sends` | tests/run.sh, the cockpit-panel block |
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
+| 2 | A question that ends while you type an answer, also after an Enter sent it, keeps the keys, so no letter opens the kill question or says yes to it | `a_question_that_ends_under_the_typing_keeps_the_keys_until_enter_or_esc` | tui/tests/ask.rs |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A kill's question, the board's, the sessions popup's and the menu's, names or counts every agent it ends, and a yes to an old question asks again; the menu's kill goes to the pane it was asked about, and a click on a floating pane's `[x]` to that pane, at once for an idle shell; a tap on `[u]` leaves the same pane active | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | Where a popup is a pane of a window (tmux 3.9), a client that leaves ends only its own popup, checked at the kill | `the popup of a client that left ends, and no other pane` | tests/run.sh, the x asks first block. Skipped on tmux 3.8, where a popup ends with its client |
@@ -121,6 +123,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Add account's window clears a kept setup-token from its screen, history and buffers | `Add account's window clears a kept setup-token from its screen, history and buffers (#1817)` | tests/run.sh |
 | 5 | `--tools ""` and the deny list really stop an edit or a command | none yet: the argv checks above only, a real Claude Code proves it |  |
 | 6 | A pane shows the account it bills | `accounts switch, cut on its bill file's name, holds what it says (#2774)` | tests/run.sh |
+| 6 | The board names the account that pays, and never a wrong one | `the_list_names_each_agents_account` | tui/tests/data.rs |
 | 6 | A billed pane's request goes out on the billed token | `a model request goes out on the billed token` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A bill that cannot be set up sends nothing on the login | `a hook that fails before the send refuses the request, and nothing goes on the login` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |

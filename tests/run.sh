@@ -3137,6 +3137,15 @@ ts_send() { ts "$1" "$DIR/scripts/tmux-review" --deliver '' "$TSP" "$TSD/store" 
 ts_send "$TSA"; tsf=$(ls "$TSD/rt"); ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"
 is "long reviews on one server delete none of the other's review files, and only the oldest of their own" \
     "there|4" "$([ -n "$tsf" ] && [ -f "$TSD/rt/$tsf" ] && echo there)|$(ls "$TSD/rt" | wc -l | tr -d ' ')"
+# #3428: a pane id starts again at %0 with each server. A new server on the socket has a pane of
+# the old number, and that pane gets none of the old pane's comments, which stay on disk.
+tsbefore=$TSP
+fresh_server -L "$TSA" -f /dev/null -- -d -s t -x 100 -y 30 -c "$TSR" 'exec -a claude cat'
+TSP=$("$TMUX_REAL" -L "$TSA" display -p -t t '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$TSA" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$TSA" display -p '#{pane_current_command}' >/dev/null 2>&1
+is "after a restart of the server a pane of the old number gets none of the old pane's comments, and they stay on disk" \
+    "$tsbefore|none|there" "$TSP|$(ts_unsent "$TSA")|$([ -s "$tsdir/comments.md" ] && echo there)"
 unset -f ts ts_unsent ts_send
 "$TMUX_REAL" -L "$TSA" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$TSB" kill-server >/dev/null 2>&1
 fi
@@ -4882,7 +4891,7 @@ $aswp changed meanwhile, so nothing was done. Look, then try again" \
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
 # SessionEnd ran. 0:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first|$aswp wasn't restarted, cockpit doesn't know it yet. Send it a prompt first" \
+    "kept|rc=1|cockpit-tui: accounts: the board names no account for $aswp, so the switch cannot tell which one it leaves|account not changed, the account of $aswp isn't known. Send it a prompt first" \
     "$(asw_hand '0 0:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
