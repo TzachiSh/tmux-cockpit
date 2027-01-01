@@ -361,7 +361,7 @@ fn spoken(p: &PaneDir, mine: Option<&str>) -> Option<String> {
         Some(far) if p.project() != mine => far,
         _ => p.name.clone(),
     };
-    Some(name).filter(|n| !n.is_empty() && n.len() <= SUMMARY_MAX && unfit(n).is_none())
+    Some(name).filter(|n| !n.is_empty() && n.len() <= SUMMARY_MAX && plain(n))
 }
 
 /// The project of the pane `id` of `panes`.
@@ -379,7 +379,7 @@ fn receiver(panes: &[PaneDir], from: Option<&str>, to: &str) -> Result<(String, 
     }
     let mine = project_of(panes, from);
     let held = crate::name::holders(panes, mine, to);
-    let each = |(s, p): (String, &PaneDir)| p.far().filter(|f| unfit(f).is_none()).map_or(s.clone(), |f| format!("{f} ({s})"));
+    let each = |(s, p): (String, &PaneDir)| p.far().filter(|f| plain(f)).map_or(s.clone(), |f| format!("{f} ({s})"));
     let ids = || receivers(panes).filter(|(_, p)| held.iter().any(|h| h.id == p.id)).map(each);
     let why = match held[..] {
         [] => "no pane of this tmux server has the name or publishes the session given as <to>".to_string(),
@@ -701,8 +701,7 @@ fn count(w: &dyn World, me: &str) {
 }
 
 /// The summary: one line of UTF-8, a final newline allowed, not empty, at most
-/// [`SUMMARY_MAX`] bytes, and nothing [`unfit`] refuses: no tab, no control, bidi, line separator
-/// or paragraph separator character, and no backtick.
+/// [`SUMMARY_MAX`] bytes, and [`plain`].
 fn summary_line(b: &[u8]) -> Result<String, String> {
     let b = b.strip_suffix(b"\n").unwrap_or(b);
     if b.is_empty() {
@@ -712,24 +711,16 @@ fn summary_line(b: &[u8]) -> Result<String, String> {
         return Err(format!("the summary is over {SUMMARY_MAX} bytes"));
     }
     let s = std::str::from_utf8(b).map_err(|_| "the summary is not UTF-8".to_string())?;
-    if let Some(why) = unfit(s) {
-        return Err(format!("the summary {why}"));
+    if !plain(s) {
+        return Err("the summary is not one line of plain text".into());
     }
     Ok(s.to_string())
 }
 
-/// Why `s` cannot stand in the notice line a receiver is woken with (#1583), or `None`. A
-/// character [`crate::pick::clean`] would change makes it no one line of plain text: a tab, or a
-/// control, bidi, line separator or paragraph separator character. Text tools split at the
-/// separators (#1677). The notice keeps backticks for the command it names.
-fn unfit(s: &str) -> Option<&'static str> {
-    if crate::pick::clean(s) != s {
-        Some("is not one line of plain text")
-    } else if s.contains('`') {
-        Some("holds a backtick")
-    } else {
-        None
-    }
+/// Whether `s` is one line of plain text, as the line that wakes a receiver needs it: no tab, control, bidi, line
+/// separator or paragraph separator character (#1583, #1677).
+fn plain(s: &str) -> bool {
+    crate::pick::clean(s) == s
 }
 
 /// `s` as one word for a shell, by the rule of `shq` in scripts/lib/fmt.sh (#1189): in single
@@ -752,15 +743,18 @@ pub(crate) fn sh_quote(s: &str) -> String {
     word
 }
 
-/// The path of cockpit-msg as one shell word, for a command a claude is told to run: it must be absolute, pass
-/// [`unfit`] and be a file that can be looked at now.
+/// The path of cockpit-msg as one shell word, for a command a claude is told to run: it must be absolute, [`plain`]
+/// with no backtick, as the line that names it puts the command in backticks, and be a file that can be looked at now.
 fn launcher_word(launcher: &str) -> Result<String, String> {
     let path = Path::new(launcher);
     if !path.is_absolute() {
         return Err(format!("the launcher {} is not an absolute path", shown(path)));
     }
-    if let Some(why) = unfit(launcher) {
-        return Err(format!("the launcher {} {why}", shown(path)));
+    if !plain(launcher) || launcher.contains('`') {
+        return Err(format!(
+            "the launcher {} is not one line of plain text without a backtick",
+            shown(path)
+        ));
     }
     match std::fs::metadata(path) {
         Ok(m) if m.is_file() => Ok(sh_quote(launcher)),

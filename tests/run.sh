@@ -6375,10 +6375,10 @@ ow_got2="$(ow_send 1 Builder 'Tests `pass` $(touch ran)')"
 ow_id=$(grep -o 'read [0-9a-f]*' "$OWD/said.1"); ow_id=${ow_id#read }
 ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 told "$ow_id") $(ow_msg 0 told "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"
 is "a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it" \
-   '{"failed":"Stored for Builder as ID.","say":"Sent to Builder as ID.","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran). Read it: message read ID","to":"uds:D/s.0"}|2 new seen|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
+   '{"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran). Read it: message read ID"}|2 new seen|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
 ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
 ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
-ow_id=$(grep -o 'as [0-9a-f]*' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
+ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
 is "a body of 16384 bytes arrives whole, and one byte more stores nothing" \
    '{"refused":"Not sent: the body is 17 KB, and 16 KB is the limit. Write the text to a file and send its path, with what it is about"}|0|1|16395' \
    "$ow_got2|$(($(ow_files) - ow_n))|$(wc -c < "$OWD/said.0" | tr -d ' ')"
@@ -6395,10 +6395,11 @@ git init -q -b main "$OWD/shop"; mkdir "$OWD/else"; ow_p=${OWD##*/}
 "$TMUX_REAL" -L "$OWN" new-session -d -s else -x 120 -y 40 -c "$OWD/else" 'exec sleep 300' >/dev/null 2>&1
 # the session and the name that a message to a name goes to
 ow_to() {
-    ow_send "$1" "$2" > "$OWD/to"; ow_id=$(grep -o 'as [0-9a-f]*' "$OWD/said.$1"); ow_n=$(echo "$OWD"/state/tmux-cockpit/msg/*/"${ow_id#as }.json")
+    ow_send "$1" "$2" > "$OWD/to"; ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.$1"); ow_n=$(echo "$OWD"/state/tmux-cockpit/msg/*/"${ow_id#as }.json")
     ow_n=${ow_n%/*}; printf '%s %s' "${ow_n##*/}" "$(sed -n 's/.*Stored for \(.*\) as ID.*/\1/p' "$OWD/to")"; grep -o ' No agent of this project.*[^"}]' "$OWD/to" | cut -c1-28
 }
 ow_far="$(ow_say 2 Builder w)|$(ow_to 0 Builder)|$(ow_to 2 Builder)|$(ow_to 0 SHOP/builder)"
+"$TMUX_REAL" -L "$OWN" set-option -p -t %3 @cockpit_session 0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b63
 ow_far="$ow_far|$(TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') TMUX_PANE=%3 XDG_STATE_HOME="$OWD/state" "$COCKPIT_TUI_BIN" msg send --session ${OWI}3 Builder x </dev/null 2>&1 |
     grep -c "2 panes have that name.*: shop/Builder (${OWI}2), $ow_p/Builder (${OWI}0)")"
 ow_far="$ow_far|$(ow_say 2 Seller w)|$(ow_to 0 Seller)"

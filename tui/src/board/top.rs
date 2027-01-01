@@ -193,10 +193,10 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &
     let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
     let room = w.saturating_sub(NAMES);
     let mut out = vec![];
-    if let Some(text) = super::mail(p) {
+    if let Some((n, by)) = super::mail(p) {
         out.push(Line::from(vec![
             name("Unread"),
-            Span::styled(th.g.trunc(&text, room), Style::new().fg(th.behind)),
+            Span::styled(th.g.trunc(&format!("{n}, {by}"), room), Style::new().fg(th.behind)),
         ]));
     }
     let dir = if p.root.is_empty() { &p.dir } else { &p.root };

@@ -2762,23 +2762,18 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     Line::from(spans)
 }
 
-/// What a row says of an agent that rests while messages of other agents wait for it, and what brings it to them.
-fn mail(p: &Pane) -> Option<String> {
+/// How many messages of other agents wait for an agent that rests, and what brings it to them.
+fn mail(p: &Pane) -> Option<(usize, &'static str)> {
     let rests = !p.ended && !p.other && p.state >= State::Behind;
-    let waits = if p.unread == 1 { "message waits" } else { "messages wait" };
-    let by = if p.wakes {
-        "type there to go on"
-    } else {
-        "run /reload-plugins there"
-    };
-    (rests && p.unread > 0).then(|| format!("{} {waits}, {by}", p.unread))
+    let by = if p.wakes { "type there to go on" } else { "run /reload-plugins there" };
+    (rests && p.unread > 0).then_some((p.unread, by))
 }
 
 /// What a row says of its agent: the question it waits with, what failed or the messages that wait, else its task. The row you are on names the
 /// task of an agent that waits too, as the question stands in the frame over the list.
 fn task(p: &Pane, sel: bool) -> String {
-    if let Some(waits) = mail(p) {
-        return waits;
+    if let Some((n, by)) = mail(p) {
+        return format!("{n} {}, {by}", if n == 1 { "message waits" } else { "messages wait" });
     }
     match p.state {
         _ if needs(p) && !sel => p.question.as_ref().map_or_else(|| p.msg.clone(), |q| q.text.clone()),

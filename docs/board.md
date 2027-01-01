@@ -132,7 +132,7 @@ question. An agent that did nothing new for 12 minutes says so in yellow before 
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
 question then stands in the frame. An agent that isn't working while messages of other agents wait for it (#3406) shows
 `2 messages wait, type there to go on`, or `2 messages wait, run /reload-plugins there` when its cockpit mod is older or
-missing. The part over the list then says the same as its first row, `Unread`. In a window of 154 columns or more a row also has the agent's newest commit, and the
+missing. The part over the list then says it too, in a row `Unread` under the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
 part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
