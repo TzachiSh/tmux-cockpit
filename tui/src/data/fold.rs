@@ -122,6 +122,8 @@ impl Fold {
                     let Some(id) = b["tool_use_id"].as_str() else { continue };
                     if let Some(task) = v["toolUseResult"]["backgroundTaskId"].as_str()
                         && let Some(o) = self.open.iter().find(|o| o.id == id)
+                        // a quick command's end can stand before this row
+                        && !matches!(self.tasks.get(task), Some(Task::Ended(_)))
                     {
                         self.tasks.insert(task.into(), Task::Runs(o.call.clone(), o.at));
                     }

@@ -161,17 +161,16 @@ fn look_back(path: &str, left: &mut Vec<Wanted>, calls: &mut Vec<(String, String
 
 /// One row of [`look_back`].
 fn row(raw: &str, left: &mut Vec<Wanted>, calls: &mut Vec<(String, String)>, out: &mut Landed) {
-    let names = left
-        .iter()
-        .map(|(i, _)| i)
-        .chain(calls.iter().map(|(c, _)| c))
-        .any(|i| raw.contains(i.as_str()));
+    let has = |i: &String| raw.contains(i.as_str());
+    let names = left.iter().any(|(id, _)| has(id)) || calls.iter().any(|(call, id)| has(call) || has(id));
     let Some(v) = names.then(|| serde_json::from_str::<Value>(raw).ok()).flatten() else {
         return;
     };
     let mut take = |id: &str| left.iter().position(|(i, _)| i == id).map(|i| left.remove(i).0);
     if let Some((id, at)) = task_end(&v) {
-        out.extend(take(&id).map(|id| (id, Some(Found::Ended(at)))));
+        // a quick command's end can stand before the result of its call
+        let called = calls.extract_if(.., |(_, i)| *i == id).next().map(|(_, i)| i);
+        out.extend(take(&id).or(called).map(|id| (id, Some(Found::Ended(at)))));
         return;
     }
     let blocks = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
