@@ -55,8 +55,9 @@ when tmux cut its read of the pane.
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
   state folder (`XDG_STATE_HOME`, else `~/.local/state`), from the status line of any pane on
-  that account, and from the accounts picker, which asks for it (below). A pane whose last answer came before another's, and whose reading gives a window
-  a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
+  that account, and from the accounts picker, which asks for it (below). A status line counts only when it shows a new answer: one that is
+  drawn again has the last answer's figures, which can be hours old. One that gives a window a lower share under the same reset
+  does not replace a reading younger than 61 minutes, as a slow answer can end after a newer one. `cockpit-tui accounts` lists each
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
   window 99.01% used reads 100%. A line says `no reading` when no pane on the account has
@@ -96,9 +97,10 @@ The picker reads them as it opens and with `r`.
 The question is `claude -p /usage`, which makes no model request and uses nothing of the limits. It needs Claude Code 2.1.273.
 It runs in safe mode, so it starts no hook, plugin or MCP server, in the empty folder `tmux-cockpit/anthropic-none`, with
 the environment of the login check below. Cockpit never reads the login's token. The 5-hour and the weekly limit go
-into the account's reading, the file the status line writes too, and the newer one wins. A share never falls before its reset. So one
+into the account's reading, the file the status line writes too, and the newer one wins. Only a change of the plan lowers a share before its reset. So one
 that is 1 lower under the same reset is the kept share rounded otherwise: that one stays, and the row is as new as the answer. One that is
-lower still, or a model's share under its kept one, shows that the answer is old: nothing of it is kept, and the row goes on saying how old its reading is. The limit of one model goes into
+lower still, or a model's share under its kept one, shows that the answer is old: nothing of it is kept, and the row goes on saying how old its reading is.
+Once the kept figure is 61 minutes old, no answer is older, so a lower share is kept, as after a change of the plan. The limit of one model goes into
 `tmux-cockpit/accounts/<name>.model`, and the status line doesn't know it, so it can be older and then says so. Nothing else
 of the answer is kept. Claude Code first adds up the old conversations of the account's folder, so an account with
 gigabytes of them takes 10 s or more. The question runs at the lowest priority, has 60 s, and ends with the picker. The version is checked
