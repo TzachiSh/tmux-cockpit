@@ -441,8 +441,10 @@ What this deliberately does **not** do, and why:
   After tmux restarts no pane loads a review of the server before, as its pane is gone. The
   directory stays where it is, with its `comments.md` as plain text: `ls -t` in
   `~/.local/state/tmux-cockpit/review` lists the newest first, and `cat` reads one. A review
-  begun before the name had the server in it (#3428) has no `<server>` in its name. The server that wrote it still loads
-  it, and after a restart it stays on disk in the same way.
+  begun before the name had the server in it (#3428) has no `<server>` in its name. The server
+  that wrote it still loads it, when that server started before 2027-01-15 and the pane has no
+  directory under the new name. In every other case, and after a restart, it stays on disk in
+  the same way and no pane loads it.
   There is no garbage collector; `rm -rf ~/.local/state/tmux-cockpit/review`
   is the purge.
   The spillover file an oversized review lands in is the delivery vehicle,

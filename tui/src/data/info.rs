@@ -203,24 +203,30 @@ fn review_root() -> Option<PathBuf> {
 }
 
 /// The folder in `review/` that holds the review of pane `id`, by its [`pane_key`] and the repo root.
-/// tmux-review asks for it with `cockpit-tui review-name`. A review that this server began before
-/// #3428 is read where it is ([`before_mark`]).
+/// tmux-review asks for it with `cockpit-tui review-name`. The folder under that name comes first
+/// when it is there, as it holds what the pane wrote last. Else a review that this server began
+/// before #3428 is read where it is ([`before_mark`]). When both are there the old one is not
+/// loaded and stays on disk, and docs/review.md says where.
 fn session_dir(review: &std::path::Path, id: &str, root: &str) -> Result<PathBuf, String> {
     let (s, sum) = (server()?, cksum(root.as_bytes()));
     let old = review.join(format!("{}-{sum}", crate::hook::review::socket_pane(&s.socket, id)));
-    Ok(match before_mark(&old, s.start) {
+    let new = review.join(format!("{}-{sum}", pane_key(&s, id)));
+    Ok(match !new.is_dir() && before_mark(&old, s.start) {
         true => old,
-        false => review.join(format!("{}-{sum}", pane_key(&s, id))),
+        false => new,
     })
 }
 
-/// A server that started at or after this, 2027-01-15 UTC, runs a cockpit whose reviews have the
-/// server in their name, so it has no folder under the name of before #3428.
+/// 2027-01-15 UTC. A server that started at or after this is taken to run a cockpit whose reviews
+/// have the server in their name, so a folder under the name of before #3428 is never its own.
+/// Someone who updates only after this date keeps the old drafts on disk, and no pane loads them.
 const OLD_NAME_UNTIL: u64 = 1_799_971_200;
 
 /// #3428: whether `old`, a review folder named with no server in it, is this server's own. The
 /// server started before [`OLD_NAME_UNTIL`] at `start`, and the folder or a file in it was written
-/// since. Any other is an earlier server's, for a pane that is gone, and no pane gets it.
+/// since. Any other is an earlier server's, for a pane that is gone, and no pane gets it. One case
+/// is still taken wrongly before that date: a review of the old version that is open when its
+/// server is killed, with a new server within seconds, saves late under the old name.
 ///
 /// This is the one name of before #3428 that is read. The owner's rule that saved drafts survive
 /// an update allows it, and the issue records that. The reader goes on 2027-02-01.
