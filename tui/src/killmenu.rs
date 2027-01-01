@@ -28,6 +28,8 @@ const NAME_MIN: usize = 8;
 const ASKS: &str = "a=$(\"$ASK_BIN\" choose \"$ASK_TITLE\" name \"$ASK_FACT\" \"$ASK_SAY\" \"$ASK_LOST\" back n \"No, go back\" \"\" y \"$ASK_YES\" \"\") || exit 11; [ \"$a\" = y ] && exit 10; exit 0";
 const YES: i32 = 10;
 const BROKE: i32 = 11;
+/// scripts/popup-ask's status when no popup opened.
+const REFUSED: i32 = 12;
 /// The cells of a popup's border, both sides.
 const BORDER: u16 = 2;
 
@@ -57,8 +59,9 @@ fn room(say: &str, lost: &str, c: &Client) -> Result<Option<(u16, u16)>, String>
 }
 
 /// Whether the person says yes in a popup of `size` on `client`. scripts/popup-ask opens it, by the opener of every
-/// cockpit popup (`popup_open`), found by the plugin's folder that cockpit.tmux puts in TMUX_COCKPIT_DIR. Any word on
-/// its stderr is a refusal.
+/// cockpit popup (`popup_open`), found by the plugin's folder that cockpit.tmux puts in TMUX_COCKPIT_DIR.
+/// The script's status alone says what came of it: [`REFUSED`] has why as the last line on its stderr, where bash
+/// may write lines of its own.
 fn asked(a: &Ask, say: &str, id: &str, client: &str, (w, h): (u16, u16)) -> Result<bool, String> {
     let plugin = std::env::var_os("TMUX_COCKPIT_DIR")
         .filter(|v| !v.is_empty())
@@ -86,11 +89,16 @@ fn asked(a: &Ask, say: &str, id: &str, client: &str, (w, h): (u16, u16)) -> Resu
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("scripts/popup-ask did not start: {e}"))?;
-    let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
-    if !said.is_empty() {
-        return Err(said);
-    }
     match ran.status.code() {
+        Some(REFUSED) => {
+            let said = String::from_utf8_lossy(&ran.stderr);
+            Err(said
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .unwrap_or("scripts/popup-ask did not say why")
+                .trim()
+                .into())
+        }
         Some(BROKE) => Err("cockpit-tui choose failed in the popup".into()),
         code => Ok(code == Some(YES)),
     }

@@ -425,7 +425,8 @@ client_look() {               # <client> <option>
 # so the \; that fesc makes of a ; at the end of its text goes back to ;.
 # tmux reads a ; at the end of an argument as the end of its command, so each option word goes as it is, and is
 # escaped here unless fesc did it.
-# 0 for silence, with the status of the popup's command in POPUP_STATUS. 1 for a refusal, with the line that says so in REPLY.
+# 0 for silence, with the status of the popup's command in POPUP_STATUS. 1 for a refusal, with the line that says so in REPLY
+# and tmux's own words in POPUP_WHY.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
   local name=${5/%'\;'/;} fact=${6/%'\;'/;} said
   local -a frame=()
@@ -445,6 +446,8 @@ popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popu
   POPUP_STATUS=$?
   [ -z "$said" ] && return 0
   err_line "$said"
+  # shellcheck disable=SC2034  # popup-ask reads it
+  POPUP_WHY=$REPLY
   REPLY="the window didn't open: $REPLY. Try again"
   return 1
 }
