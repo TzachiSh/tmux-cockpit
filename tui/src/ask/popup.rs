@@ -52,6 +52,8 @@ pub struct Popup {
     pub(super) ended: Option<String>,
     /// the answers as they were sent
     pub(super) sent: Option<Map<String, Value>>,
+    /// the options picked for each question as they were sent, as another board can still change `given`
+    pub(super) sent_picks: Vec<Vec<usize>>,
     /// the question on screen
     pub step: usize,
     /// the cursor in each question
@@ -232,6 +234,7 @@ impl Popup {
             went: Went::None,
             ended: None,
             sent: None,
+            sent_picks: vec![],
             step: 0,
             cur: vec![0; n],
             risks: None,
@@ -463,6 +466,10 @@ impl Popup {
         let bars = tags::bars(&qtys);
         // the largest bar's width, so every option's bar starts at one column
         let full = th.g.eighths[8].width() * usize::from(tags::BAR_MAX / 8);
+        let picked = match self.takes() {
+            true => Some(&self.given.picked[s]),
+            false => self.sent_picks.get(s).filter(|_| self.ended.is_none()),
+        };
         let rows: Vec<chrome::Row> = q
             .options
             .iter()
@@ -475,10 +482,10 @@ impl Popup {
                 chrome::Row {
                     label: clean(&o.label),
                     note: clean_lines(&note),
-                    mark: match self.given.picked[s].binary_search(&i) {
-                        _ if !q.multi || !(self.takes() || self.sent() && self.ended.is_none()) => String::new(),
-                        Ok(_) => "[x]".into(),
-                        Err(_) => "[ ]".into(),
+                    mark: match picked.filter(|_| q.multi).map(|p| p.contains(&i)) {
+                        None => String::new(),
+                        Some(true) => "[x]".into(),
+                        Some(false) => "[ ]".into(),
                     },
                     fact: recommended(t, text).then_some("Recommended"),
                     warning: warning(th, &[t]),
