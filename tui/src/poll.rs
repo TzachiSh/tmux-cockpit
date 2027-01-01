@@ -724,6 +724,9 @@ fn start(dir: Option<&str>) -> Result<(), String> {
             if Own::from_env(Some(std::ffi::OsStr::new(d)), None).config == Config::Bad {
                 return Ok(());
             }
+            if let Some(why) = crate::data::accounts::renamed(Path::new(d)) {
+                return Err(format!("no poller for {d}: {why}"));
+            }
             let key = key_of(d);
             let opt = dir_opt_of(&key);
             let have = global_option(&opt).map_err(|e| format!("cannot read {opt}: {e}"))?;

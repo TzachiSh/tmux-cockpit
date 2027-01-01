@@ -1,6 +1,7 @@
 //! Who runs on an account's folder, also outside tmux. Two ways: a claude's own environment, and the `sessions/` files that
 //! Claude Code keeps in the folder, each only while its pid is still the process that wrote it. A claude in a container, or
 //! on another computer that shares the home folder, is seen by neither.
+use crate::data::agents::stat_field;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -25,8 +26,6 @@ pub(crate) struct Found {
     pub(crate) shells: Vec<Runs>,
 }
 
-const SHELLS: [&str; 8] = ["bash", "zsh", "fish", "sh", "dash", "ksh", "tcsh", "nu"];
-
 fn name(p: &[u8]) -> &str {
     Path::new(OsStr::from_bytes(p))
         .file_name()
@@ -41,15 +40,15 @@ fn is_claude(exe: &[u8], cmd: &[&[u8]]) -> bool {
     name(exe) == "claude" || has(exe, b"/claude/versions/") || cmd.iter().take(2).any(word)
 }
 
-/// Field `n` of process `pid`'s stat: 4 is its parent, 22 its start in clock ticks. The name before them can hold spaces and brackets.
+/// Word `n` of process `pid`'s stat, as [`stat_field`] counts them.
 fn stat(pid: u32, n: usize) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?.1.split_whitespace().nth(n - 3).map(String::from)
+    stat_field(&stat, n).map(String::from)
 }
 
 /// Whether cockpit's own poller started `pid`, a `claude agents` that ends with it.
 fn polls(pid: u32) -> bool {
-    stat(pid, 4).is_some_and(|parent| crate::poll::alive(&parent))
+    stat(pid, 1).is_some_and(|parent| crate::poll::alive(&parent))
 }
 
 /// Every claude and every shell of this user on `folder`. Err when `/proc` or the folder's `sessions/` cannot be listed, as
@@ -95,7 +94,7 @@ pub(crate) fn on(folder: &Path) -> Result<Found, String> {
         }
         if is_claude(exe, &cmd) {
             claudes.insert(pid, one);
-        } else if SHELLS.contains(&name(exe)) {
+        } else if crate::panel::capture::is_shell(name(exe)) {
             shells.push(one);
         }
     }
@@ -116,7 +115,7 @@ pub(crate) fn on(folder: &Path) -> Result<Found, String> {
                     .map(String::from)
                     .or_else(|| s["procStart"].as_u64().map(|n| n.to_string()));
                 // a file with no start cannot be told from one of a process before, so its pid counts while it is there
-                if stat(pid, 22).is_some_and(|now| wrote.is_none_or(|w| w == now)) {
+                if stat(pid, 19).is_some_and(|now| wrote.is_none_or(|w| w == now)) {
                     let cwd = s["cwd"].as_str().map(PathBuf::from);
                     claudes.entry(pid).or_insert(Runs { pid, pane: None, cwd });
                 }

@@ -596,9 +596,7 @@ fn order(name: &str) -> (bool, usize, &str) {
 /// the folder, and would land in the empty one.
 pub(crate) fn run_under(dir: Option<&str>, claude: &str, profiles: Option<&Path>) -> Result<String, String> {
     use crate::msg::sh_quote;
-    let var = |k| std::env::var(k).ok();
-    let root = crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref());
-    if let Some(why) = root.zip(dir).and_then(|(root, d)| rename::under_way(&root, d)) {
+    if let Some(why) = dir.and_then(|d| renamed(Path::new(d))) {
         return Err(why);
     }
     if claude.contains('=') {
@@ -618,6 +616,13 @@ pub(crate) fn run_under(dir: Option<&str>, claude: &str, profiles: Option<&Path>
         .map(|p| format!(" {}", sh_quote(&format!("ANTHROPIC_CONFIG_DIR={}", p.display()))))
         .unwrap_or_default();
     Ok(format!("env {strip} {cfg}{none} {}", sh_quote(claude)))
+}
+
+/// Why nothing of cockpit's starts on the folder `dir` now, as a rename is at work on it ([`rename::under_way`]).
+pub(crate) fn renamed(dir: &Path) -> Option<String> {
+    let var = |k| std::env::var(k).ok();
+    let root = crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?;
+    rename::under_way(&root, dir)
 }
 
 /// The name of the account in `listed` whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an

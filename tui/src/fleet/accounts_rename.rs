@@ -1,7 +1,7 @@
 //! The rename of an account: its folder moves from `~/.claude-<old>` to `~/.claude-<new>`, and with it every place that
 //! keeps its name or its path. Only while no claude runs on the folder, whoever pays for it. All of it or nothing
 //! ([`Note::run`]). One that was cut off is ended by the next start of cockpit or of the Accounts window ([`settle`]).
-use crate::data::accounts::rename::{Note, Place, Step, Tmux, moved_guard, moved_paths};
+use crate::data::accounts::rename::{End, Kind, LOCK, Note, Place, Step, Tmux, id};
 use crate::data::accounts::runs::{self, Found};
 use crate::data::accounts::{self, shown};
 use crate::data::{TmuxError, global_option, slot_listing, tmux_said, tmux_write_said};
@@ -62,56 +62,6 @@ impl Tmux for Live {
     fn server(&self) -> String {
         tmux_said(&["display-message", "-p", "#{pid} #{start_time}"]).map_or(String::new(), |s| s.trim_end().into())
     }
-}
-
-/// Where the account is and was, in each way its path can be spelled.
-struct Folders {
-    old: PathBuf,
-    new: PathBuf,
-    spelled: Vec<(String, String)>,
-}
-
-impl Folders {
-    fn of(home: &str, old: &str, new: &str) -> Result<Folders, String> {
-        let real = std::fs::canonicalize(home).map_err(|e| format!("the home folder cannot be read: {e}"))?;
-        let real = real.to_str().ok_or("the home folder's name is not UTF-8")?;
-        let at = |home: &str, n: &str| accounts::folder_of(home, n);
-        let mut spelled = vec![];
-        for home in [home, real] {
-            let pair = (at(home, old).display().to_string(), at(home, new).display().to_string());
-            if !spelled.contains(&pair) {
-                spelled.push(pair);
-            }
-        }
-        Ok(Folders {
-            old: at(home, old),
-            new: at(home, new),
-            spelled,
-        })
-    }
-
-    /// `value` at the new folder, when it is the old one.
-    fn moved(&self, value: &str) -> Option<String> {
-        let value = value.trim_end_matches('/');
-        self.spelled.iter().find(|(old, _)| old == value).map(|(_, new)| new.clone())
-    }
-
-    /// `text` with what `by` makes of each spelling, when that changes it.
-    fn rewritten(&self, text: &str, by: fn(&str, &str, &str) -> Option<String>) -> Option<String> {
-        let all = self.spelled.iter().fold(None, |t: Option<String>, (old, new)| {
-            by(t.as_deref().unwrap_or(text), old, new).or(t)
-        });
-        all.filter(|t| t != text)
-    }
-}
-
-/// `pool` with the account's new name in place of the old one.
-fn pool_with(pool: &str, old: &str, new: &str) -> String {
-    if !pool.split_whitespace().any(|n| n == old) {
-        return pool.into();
-    }
-    let names: Vec<&str> = pool.split_whitespace().map(|n| if n == old { new } else { n }).collect();
-    names.join(" ")
 }
 
 fn var(k: &str) -> Option<String> {
@@ -214,12 +164,26 @@ fn pays(name: &str) -> Result<(), String> {
 /// Held for a whole rename, so that no other window takes a running one for one that was cut off.
 fn alone(root: &Path) -> Result<Held, String> {
     crate::store::own_leaf(root, crate::store::euid())?;
-    let open = std::fs::File::options().create(true).append(true).open(root.join("rename.lock"));
-    open.and_then(|f| hold(f, libc::LOCK_EX, Duration::ZERO))
+    let open = std::fs::File::options().create(true).append(true).open(root.join(LOCK));
+    open.and_then(|f| hold(f, libc::LOCK_EX, Duration::from_millis(200)))
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::WouldBlock => "another window renames an account right now. Try again in a moment".into(),
             _ => format!("cannot lock the rename: {e}"),
         })
+}
+
+/// [`rename`] for the picker: one that could not end is told under the list, as no other name helps it.
+pub(super) fn picked(old: &str, new: &str) -> Result<Vec<String>, String> {
+    rename(old, new).or_else(|why| match root().and_then(|r| Note::read(&r)) {
+        Ok(None) => Err(why),
+        _ => Ok(sentences(&why)),
+    })
+}
+
+/// `text` by its sentences, each whole in the picker however low it is.
+pub(super) fn sentences(text: &str) -> Vec<String> {
+    let text = format!("{text}.");
+    text.split_inclusive(". ").map(|s| s.trim_end().to_string()).collect()
 }
 
 /// Ends a rename that was cut off, when there is one: what came of it. Err when it has to wait, and why.
@@ -236,13 +200,26 @@ fn settled(root: &Path) -> Result<Option<String>, String> {
     let Some(note) = Note::read(root)? else { return Ok(None) };
     let (old, new) = (shown(&note.old), shown(&note.new));
     let home = accounts::home()?;
-    for n in [&note.old, &note.new] {
-        free(n, &accounts::folder_of(&home, n)).map_err(|why| format!("a rename of {old} to {new} was cut off and waits. {why}"))?;
+    let at = |n: &str| accounts::folder_of(&home, n);
+    // another folder with the old name stays as it is, whoever runs there
+    let names = if note.taken() {
+        vec![&note.new]
+    } else {
+        vec![&note.old, &note.new]
+    };
+    for n in names {
+        free(n, &at(n)).map_err(|why| format!("a rename of {old} to {new} was cut off and waits. {why}"))?;
     }
     let _saves = crate::layout::held_saves()?;
+    let _settings = crate::settings::saved::held()?;
     Ok(Some(match note.settle(root, &Live)? {
-        true => format!("{old} is now {new}"),
-        false => format!("a rename of {old} was cut off. It was put back"),
+        End::Done => format!("{old} is now {new}"),
+        End::Forward => format!(
+            "{old} is now {new}, with its login and conversations. {} is there again: something made it since. Look into it, \
+             and delete it when you don't need it",
+            short(&at(&note.old))
+        ),
+        End::Back => format!("a rename of {old} was cut off. It was put back"),
     }))
 }
 
@@ -256,122 +233,265 @@ fn text(file: &Path) -> Result<Option<String>, String> {
         .map_err(|e| format!("{} cannot be read: {e}", short(file)))
 }
 
-/// The steps, in their order, with what the result has to name beside them. What holds the files still is given back too.
+/// Every place that keeps the account's name or path, as the steps of `note`, with what the result has to name beside them.
 struct Plan {
-    steps: Vec<Step>,
-    leftovers: Vec<PathBuf>,
+    note: Note,
     says: Vec<String>,
 }
 
 impl Plan {
+    fn there(p: &Path) -> bool {
+        p.symlink_metadata().is_ok()
+    }
+
     /// A file of cockpit's own that is named after the account. One that an account of the new name left goes out of the way.
     fn file(&mut self, from: PathBuf, to: PathBuf) {
-        let there = |p: &Path| p.symlink_metadata().is_ok();
-        if there(&to) {
+        if Plan::there(&to) {
             let aside = to.with_file_name(format!(".{}.old", to.file_name().unwrap_or_default().to_string_lossy()));
             let _ = std::fs::remove_file(&aside);
-            self.leftovers.push(aside.clone());
-            self.steps.push(Step::Move {
+            self.note.leftovers.push(aside.clone());
+            let id = None;
+            self.note.steps.push(Step::Move {
                 from: to.clone(),
                 to: aside,
+                id,
             });
         }
-        if there(&from) {
-            self.steps.push(Step::Move { from, to });
+        if Plan::there(&from) {
+            self.note.steps.push(Step::Move { from, to, id: None });
         }
     }
 
-    fn text(&mut self, file: PathBuf, was: String, now: Option<String>) {
-        if let Some(now) = now {
-            self.steps.push(Step::Text { file, was, now });
+    /// Whether `text`, of what `what` names, changes. Err when the new name is in it already: it could not be told from the
+    /// one that the rename writes, so the rename could not go back.
+    fn changes(&self, kind: Kind, text: &str, what: &str) -> Result<bool, String> {
+        let now = self.note.turned(kind, text, false);
+        match now.is_some() && self.note.turned(kind, text, true).is_some() {
+            true => Err(format!("{what} names {} already. Take that out first", shown(&self.note.new))),
+            false => Ok(now.is_some()),
         }
     }
 
-    fn tmux(&mut self, place: Place, was: String, now: Option<String>) {
-        if let Some(now) = now.filter(|n| *n != was) {
-            self.steps.push(Step::Tmux { place, was, now });
+    /// The file `now`, which will be at `then`.
+    fn text(&mut self, now: &Path, then: PathBuf, kind: Kind) -> Result<(), String> {
+        if let Some(t) = text(now)?
+            && self.changes(kind, &t, &short(now))?
+        {
+            self.note.steps.push(Step::Text { file: then, kind });
         }
+        Ok(())
+    }
+
+    fn tmux(&mut self, place: Place, kind: Kind, was: &str, what: &str) -> Result<(), String> {
+        if self.changes(kind, was, what)? {
+            self.note.steps.push(Step::Tmux { place, kind });
+        }
+        Ok(())
+    }
+
+    /// Whether `text` has the old folder in it.
+    fn names(&self, text: &str) -> bool {
+        self.note.turned(Kind::Paths, text, false).is_some()
     }
 }
 
-/// Every place that keeps the account's name or path. `tokens` is where the setup-tokens are.
-fn plan(root: &Path, at: &Folders, old: &str, new: &str, saves: &[PathBuf]) -> Result<Plan, String> {
-    let mut p = Plan {
-        steps: vec![Step::Move {
-            from: at.old.clone(),
-            to: at.new.clone(),
-        }],
-        leftovers: vec![],
-        says: vec![],
-    };
-    for f in ["plugins/installed_plugins.json", "plugins/known_marketplaces.json"] {
-        if let Some(was) = text(&at.old.join(f))? {
-            let now = at.rewritten(&was, moved_paths);
-            p.text(at.new.join(f), was, now);
+/// The most of a file that is read only to see whether it names the folder.
+const READ_MAX: u64 = 1 << 20;
+
+/// The folders of an account that hold what the user wrote, beside the files at its top.
+const WRITTEN: [&str; 8] = [
+    "agents",
+    "commands",
+    "hooks",
+    "output-styles",
+    "rules",
+    "skills",
+    "themes",
+    "workflows",
+];
+
+/// Each link in `dir`, and each file at its top or in [`WRITTEN`]. Conversations are not looked at, nor is a link followed.
+fn inside(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut links, mut files) = (vec![], vec![]);
+    let mut todo = vec![(dir.to_path_buf(), true)];
+    while let Some((d, written)) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let (Ok(kind), name) = (e.file_type(), e.file_name()) else {
+                continue;
+            };
+            let top = d == dir;
+            if kind.is_symlink() {
+                links.push(e.path());
+            } else if kind.is_dir() && !(top && name == "projects") {
+                let ours = if top { WRITTEN.iter().any(|w| name == *w) } else { written };
+                todo.push((e.path(), ours));
+            } else if kind.is_file() && written {
+                files.push(e.path());
+            }
         }
     }
-    for d in std::fs::read_dir(at.old.join("rm-guard")).into_iter().flatten().flatten() {
-        let Some(was) = text(&d.path().join("rm"))? else { continue };
-        let now = at.rewritten(&was, moved_guard);
-        let file = at.new.join("rm-guard").join(d.file_name()).join("rm");
-        if now.is_none() && at.spelled.iter().any(|(o, _)| was.contains(o.as_str())) {
+    (links, files)
+}
+
+/// What is in the account's folder `at` and has its path: the files that Claude Code reads are corrected, and the user's own
+/// named.
+fn plan_inside(p: &mut Plan, at: &Path, to: &Path) -> Result<(), String> {
+    let corrected = [
+        ".claude.json",
+        "settings.json",
+        "settings.local.json",
+        "plugins/installed_plugins.json",
+        "plugins/known_marketplaces.json",
+    ];
+    for f in corrected {
+        p.text(&at.join(f), to.join(f), Kind::Paths)?;
+    }
+    for d in std::fs::read_dir(at.join("rm-guard")).into_iter().flatten().flatten() {
+        let (now, then) = (d.path().join("rm"), to.join("rm-guard").join(d.file_name()).join("rm"));
+        let steps = p.note.steps.len();
+        p.text(&now, then.clone(), Kind::Guard)?;
+        if steps == p.note.steps.len() && text(&now)?.is_some_and(|t| p.names(&t)) {
             p.says.push(format!(
                 "{} still has the old folder, as cockpit doesn't know its form",
-                short(&file)
+                short(&then)
             ));
         }
-        p.text(file, was, now);
     }
+    let (links, files) = inside(at);
+    let moved = |f: &Path| to.join(f.strip_prefix(at).unwrap_or(f));
+    for l in &links {
+        let target = std::fs::read_link(l).unwrap_or_default();
+        if target.to_str().is_some_and(|t| p.names(t)) {
+            p.note.steps.push(Step::Link { at: moved(l) });
+        }
+    }
+    let skip = |f: &Path| {
+        let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        corrected.iter().any(|c| at.join(c) == f && !f.is_symlink()) || name.ends_with(".jsonl") || name.contains("backup")
+    };
+    // a file that a link leads to belongs to the user, as one in a folder of dotfiles does
+    let linked = links.iter().filter(|l| l.parent() == Some(at) && l.is_file());
+    let holds = |f: &&PathBuf| {
+        let small = std::fs::metadata(f).is_ok_and(|m| m.len() <= READ_MAX);
+        !skip(f) && small && std::fs::read_to_string(f).is_ok_and(|t| p.names(&t))
+    };
+    let mut still: Vec<String> = files.iter().chain(linked).filter(holds).map(|f| short(&moved(f))).collect();
+    still.sort();
+    if !still.is_empty() {
+        let (names, have) = (listed(&still), if still.len() == 1 { "has" } else { "have" });
+        p.says
+            .push(format!("{names} still {have} the old folder. Write {} there", short(to)));
+    }
+    Ok(())
+}
+
+/// Links in the other accounts' folders that lead into the folder `old`. Cockpit makes none, so they are the user's.
+fn links_to(old: &str, new: &str) -> Vec<String> {
+    let folder = format!(".claude-{old}");
+    let others = accounts::read().map(|f| f.accounts).unwrap_or_default();
+    let others = others.into_iter().filter(|(n, _)| n != old && n != new);
+    let links = others.flat_map(|(_, dir)| inside(&dir).0);
+    let into = links.filter_map(|l| {
+        let to = std::fs::read_link(&l).ok()?;
+        to.components().any(|c| c.as_os_str() == folder.as_str()).then(|| {
+            let now: PathBuf = to
+                .components()
+                .map(|c| {
+                    if c.as_os_str() == folder.as_str() {
+                        format!(".claude-{new}").into()
+                    } else {
+                        c.as_os_str().to_owned()
+                    }
+                })
+                .collect();
+            format!(
+                "The link {} leads to {}, which has moved. Point it at {}",
+                short(&l),
+                short(&to),
+                short(&now)
+            )
+        })
+    });
+    into.collect()
+}
+
+/// The whole plan. `settings` is cockpit's settings file, and `saves` the saved layouts.
+fn plan(root: &Path, home: &str, old: &str, new: &str, settings: Option<&Path>, saves: &[PathBuf]) -> Result<Plan, String> {
+    let real = std::fs::canonicalize(home).map_err(|e| format!("the home folder cannot be read: {e}"))?;
+    let real = real.to_str().ok_or("the home folder's name is not UTF-8")?;
+    let (from, to) = (accounts::folder_of(home, old), accounts::folder_of(home, new));
+    let spell = |h: &str| {
+        (
+            accounts::folder_of(h, old).display().to_string(),
+            accounts::folder_of(h, new).display().to_string(),
+        )
+    };
+    let mut spelled = vec![spell(home)];
+    spelled.extend(Some(spell(real)).filter(|s| *s != spelled[0]));
+    let mut p = Plan {
+        note: Note {
+            old: old.into(),
+            new: new.into(),
+            spelled,
+            server: Live.server(),
+            steps: vec![Step::Move {
+                from: from.clone(),
+                to: to.clone(),
+                id: id(&from),
+            }],
+            leftovers: vec![],
+        },
+        says: vec![],
+    };
+    plan_inside(&mut p, &from, &to)?;
     let kept = root.join(accounts::DIR);
     for end in ["", ".closed", ".model"] {
         p.file(kept.join(format!("{old}{end}")), kept.join(format!("{new}{end}")));
     }
     for (n, end) in [(old, "due"), (old, "ask"), (new, "due"), (new, "ask")] {
-        p.leftovers.push(kept.join(format!("{n}.{end}")));
+        p.note.leftovers.push(kept.join(format!("{n}.{end}")));
     }
     p.file(super::accounts_token::path_for(old)?, super::accounts_token::path_for(new)?);
     for f in saves {
-        if let Some(was) = text(f)? {
-            let now = at.rewritten(&was, moved_paths);
-            p.text(f.clone(), was, now);
-        }
+        p.text(f, f.clone(), Kind::Paths)?;
     }
-    let pool = global_option(POOL)?;
-    p.tmux(Place::Global(POOL.into()), pool.clone(), Some(pool_with(&pool, old, new)));
-    let mark = crate::settings::saved::MARK;
-    let was = global_option(mark)?;
-    let now = crate::settings::saved::mark_with_pool(&was, &|v| pool_with(v, old, new));
-    p.tmux(Place::Global(mark.into()), was, now);
+    if let Some(f) = settings {
+        p.text(f, f.into(), Kind::Settings)?;
+    }
+    for (option, kind) in [(POOL, Kind::Pool), (crate::settings::saved::MARK, Kind::Mark)] {
+        p.tmux(Place::Global(option.into()), kind, &global_option(option)?, option)?;
+    }
     let rows = slot_listing("rename panes", &format!("#{{pane_id}}\u{1f}#{{{CFG}}}"), '\u{1f}').map_err(crate::data::listing_why)?;
     for (pane, cfg) in rows.iter().filter_map(|r| r.split_once('\u{1f}')) {
-        p.tmux(Place::Pane(pane.into(), CFG.into()), cfg.into(), at.moved(cfg));
+        p.tmux(Place::Pane(pane.into(), CFG.into()), Kind::Paths, cfg, CFG)?;
     }
     let sessions = tmux_said(&["list-sessions", "-F", "#{session_id}"]).map_err(|e| format!("tmux gave no sessions: {e}"))?;
     for s in std::iter::once(None).chain(sessions.lines().map(|s| Some(s.to_string()))) {
         let place = Place::Env(s);
         let was = Live.get(&place)?;
-        let now = at.moved(&was);
-        p.tmux(place, was, now);
+        p.tmux(place, Kind::Paths, &was, ENV)?;
     }
     Ok(p)
 }
 
 /// Each line of the user's tmux.conf that still names the account, which cockpit never edits.
-fn conf_lines(at: &Folders, old: &str, new: &str) -> Vec<String> {
+fn conf_lines(note: &Note) -> Vec<String> {
     let files = tmux_said(&["display-message", "-p", "#{config_files}"]).unwrap_or_default();
     let mut says = vec![];
     for file in files.trim_end().split(',').filter(|f| !f.is_empty()) {
         let text = std::fs::read(file).unwrap_or_default();
         for (i, line) in String::from_utf8_lossy(&text).lines().enumerate() {
             let line = line.trim();
-            let word = |w: &str| w.trim_matches(|c| c == '"' || c == '\'') == old;
+            let word = |w: &str| w.trim_matches(|c| c == '"' || c == '\'') == note.old;
             let pool = line.split_once(POOL).is_some_and(|(_, v)| v.split_whitespace().any(word));
-            let folder = at.spelled.iter().any(|(o, _)| line.contains(o.as_str())) || line.contains(&format!("~/.claude-{old}"));
-            if !line.starts_with('#') && (pool || line.contains(ENV) && folder) {
+            let folder = line.contains(ENV) && note.turned(Kind::Paths, line, false).is_some();
+            if !line.starts_with('#') && (pool || folder) {
                 says.push(format!(
-                    "{} line {} still says {old}. Write {new} there",
+                    "{} line {} still says {}. Write {} there",
                     short(Path::new(file)),
-                    i + 1
+                    i + 1,
+                    note.old,
+                    note.new
                 ));
             }
         }
@@ -393,33 +513,27 @@ pub(super) fn rename(old: &str, new: &str) -> Result<Vec<String>, String> {
     if let Some(why) = accounts::name_refused(&home, new) {
         return Err(why);
     }
-    let at = Folders::of(&home, old, new)?;
-    if !at.old.is_dir() {
-        return Err(format!("{} is gone", short(&at.old)));
+    let known = accounts::read()?;
+    if !known.accounts.iter().any(|(n, _)| n == old) {
+        return Err(known.with_pool_note(format!("there is no account {old}")));
     }
-    let found = free(old, &at.old)?;
+    let at = accounts::folder_of(&home, old);
+    let found = free(old, &at)?;
     pays(old)?;
     let _asks = accounts::usage::hold_asks(&root, old)?;
     let saves = crate::layout::held_saves()?;
-    let (_settings, pool) = crate::settings::saved::with_pool(&|v| pool_with(v, old, new))?;
-    let mut p = plan(&root, &at, old, new, saves.as_ref().map_or(&[], |(files, _)| files))?;
-    if let Some((file, was, now)) = pool {
-        p.text(file, was, Some(now));
-    }
-    let note = Note {
-        old: old.into(),
-        new: new.into(),
-        server: Live.server(),
-        steps: p.steps,
-        leftovers: p.leftovers,
-    };
-    note.run(&root, &Live, || {
-        crate::poll::end_dirs(|d| at.moved(d).is_some())?;
-        free(old, &at.old).map(drop)
+    let (_settings, settings) = crate::settings::saved::held()?;
+    let files = saves.as_ref().map_or(&[][..], |(files, _)| files);
+    let p = plan(&root, &home, old, new, settings.as_deref(), files)?;
+    let ours = |d: &str| p.note.spelled.iter().any(|(o, _)| o == d.trim_end_matches('/'));
+    p.note.run(&root, &Live, || {
+        crate::poll::end_dirs(ours)?;
+        pays(old)?;
+        free(old, &at).map(drop)
     })?;
     let mut says = vec![format!("{} is now {}.", shown(old), shown(new))];
-    says.extend(p.says.into_iter().map(|s| s + "."));
-    says.extend(conf_lines(&at, old, new).into_iter().map(|s| s + "."));
+    let left = p.says.iter().cloned().chain(links_to(old, new)).chain(conf_lines(&p.note));
+    says.extend(left.map(|s| s + "."));
     let server = server_pid();
     let shells = found
         .shells
@@ -430,7 +544,7 @@ pub(super) fn rename(old: &str, new: &str) -> Result<Vec<String>, String> {
     for w in windows {
         says.push(format!(
             "The shell in window {w} still points at {}. A Claude started there makes that folder again, empty.",
-            short(&at.old)
+            short(&at)
         ));
     }
     Ok(says)

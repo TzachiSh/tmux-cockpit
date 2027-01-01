@@ -642,7 +642,9 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// running when the picker exits dies with it ([`bounded`](crate::panel::capture::bounded)'s
 /// parent-death signal).
 fn picker(managed: &Path) -> i32 {
-    let mut told = accounts_rename::settle().map_or_else(|why| Some(vec![why + "."]), |said| said.map(|s| vec![s + "."]));
+    let mut told = accounts_rename::settle()
+        .unwrap_or_else(Some)
+        .map(|s| accounts_rename::sentences(&s));
     let mut told = told.take().map(|says| (String::new(), says));
     loop {
         match picked(managed, told.take()) {
@@ -743,7 +745,7 @@ fn picked(managed: &Path, told: Option<(String, Vec<String>)>) -> accounts_pick:
     let new = accounts_pick::New {
         next: accounts::next_number(&home),
         refused: &|name| accounts::name_refused(&home, name),
-        rename: &accounts_rename::rename,
+        rename: &accounts_rename::picked,
     };
     accounts_pick::run(
         rows,
@@ -1849,6 +1851,10 @@ enum Way {
 /// refuse it, by the one rule on its metadata that the mod asks too ([`kept`](accounts_token::kept),
 /// #2334). No token is read. Err when no config folder names the path.
 fn token_of(next: &str) -> Result<(String, Option<String>), String> {
+    use crate::data::accounts;
+    if let Some(why) = accounts::renamed(&accounts::folder_of(&accounts::home()?, next)) {
+        return Err(why);
+    }
     let file = accounts_token::path_for(next)?;
     let why = accounts_token::kept(&file)
         .err()

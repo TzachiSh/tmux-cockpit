@@ -261,6 +261,10 @@ pub(crate) fn ask(root: &Path, name: &str, dir: Option<&Path>, claude: &str, go:
     if asked(root, name) != before {
         return Ok(());
     }
+    // a rename holds the lock too: by now the folder can be gone, and a claude would make it again
+    if let Some(why) = dir.and_then(|d| super::renamed(d).or_else(|| (!d.is_dir()).then(|| "its folder is gone".into()))) {
+        return failed(&why);
+    }
     has_report(dir, claude, &none, &go)?;
     let all = limits(&run(command(dir, claude, &none), WAIT, &go)?)?;
     keep(root, name, &all, crate::data::sessions::now()).or_else(|e| failed(&e))

@@ -159,14 +159,23 @@ on another one: the picker names them, and what you typed stays. Cockpit finds t
 folder's `sessions/` files. It can't see a Claude in a container or on another computer that shares your home.
 
 With the folder go the account's reading, its token, `@cockpit_pool` in tmux and in cockpit's saved settings, the folder in each
-saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder the paths of its plugins are corrected, and
-Claude Code's own guard for `rm`. Your login comes along as the file it is, and old conversations aren't touched: they open with
-`--resume` as before. Your tmux.conf is never changed: the picker names each line that still says the old name, and each open shell that still
-points at the old folder. A Claude started there makes that folder again, empty.
+saved layout, and `CLAUDE_CONFIG_DIR` in tmux's environment. In the folder each whole path that lies under it is corrected in
+`settings.json`, `settings.local.json`, `.claude.json`, the lists of plugins, Claude Code's own guard for `rm` and the links, and no
+other byte of them. Your login comes along as the file it is, and old conversations aren't touched: they open with
+`--resume` as before.
+
+The picker names what it leaves to you: files of your own in the folder that still have the old path, such as `CLAUDE.md` or a hook's script, links in
+another account's folder that lead to the old one, each line of your tmux.conf that still says the old name, and each open shell that still
+points at the old folder. A Claude started there makes that folder again, empty. Only the tmux server you are in is changed. In another one the
+options and the environment keep the old name, and the picker can't see them.
 
 All of it happens or nothing. A step that fails takes the others back, and the picker says why. The steps are first written to
-`tmux-cockpit/rename.json` under the state folder. So a rename that was cut off, as by a stop of the computer, is ended by the next start of cockpit
-or of the picker: put back, or finished when only its last step was missing. While a Claude runs on either folder it waits and says so.
+`tmux-cockpit/rename.json` under the state folder: the names, the folders and which files change, none of their text. So a rename that
+was cut off, as by a stop of the computer, is ended by the next start of cockpit or of the picker. It is put back, or finished when every
+step was done. It is finished too when there is another folder with the old name by then. That one stays as it is, and the picker
+names it. When it can go neither way, the picker says what is in the way and which folder has your login and conversations, and the
+account still starts. While a Claude runs on the folder, it waits and says so. A file that has the new name's path before the rename is named, and nothing
+is changed, as the way back could not tell the two apart.
 
 Add account, the picker's `a`, asks for the new account's name under the list. Enter makes
 `~/.claude-<name>` with it at once, and Enter with no name makes the next free `~/.claude-<N>`, from

@@ -369,26 +369,33 @@ fn open(make: bool) -> Result<(Place, Values), String> {
 
 const POOL: &str = "@cockpit_pool";
 
-/// A file, its text, and the text that it is to have.
-pub(crate) type Changed = (PathBuf, String, String);
-
-/// The settings file, held, and its change when `to` makes another pool of the saved one.
-pub(crate) fn with_pool(to: &dyn Fn(&str) -> String) -> Result<(Place, Option<Changed>), String> {
-    let (at, mut saved) = open(false)?;
-    let new = saved.get(POOL).map(|was| (was.clone(), to(was))).filter(|(was, now)| was != now);
-    let Some((_, now)) = new else { return Ok((at, None)) };
-    saved.insert(POOL.into(), now);
-    let was = std::fs::read_to_string(&at.path).map_err(|e| format!("cannot read {}: {e}", at.name))?;
-    let file = at.path.clone();
-    Ok((at, Some((file, was, text(saved)?))))
+/// The settings file, held against a change, once its values are known to count. None when nothing is saved.
+pub(crate) fn held() -> Result<(Place, Option<PathBuf>), String> {
+    let (at, _) = open(false)?;
+    let file = at.path.is_file().then(|| at.path.clone());
+    Ok((at, file))
 }
 
-/// [`MARK`]'s value `mark` after the same change of the pool, when that changes it.
-pub(crate) fn mark_with_pool(mark: &str, to: &dyn Fn(&str) -> String) -> Option<String> {
+/// The settings file's `text` with the account `to` in place of `from` in its pool, and no other byte changed.
+pub(crate) fn moved_pool(text: &str, from: &str, to: &str) -> Option<String> {
+    let mut want: Saved = serde_json::from_str(text).ok()?;
+    let pool = want.set.get_mut(POOL)?;
+    *pool = crate::data::accounts::rename::moved_name(pool, from, to)?;
+    let value = text.find(&format!("\"{POOL}\""))? + POOL.len() + 2;
+    let open = value + text[value..].find('"')? + 1;
+    let close = open + text[open..].find('"')?;
+    let names = crate::data::accounts::rename::moved_name(&text[open..close], from, to);
+    let now = names.map(|n| format!("{}{n}{}", &text[..open], &text[close..]));
+    // a file that is not written as cockpit writes it is written again
+    let same = |t: &String| serde_json::from_str::<Saved>(t).is_ok_and(|s| s.set == want.set);
+    now.filter(same).or_else(|| self::text(want.set).ok())
+}
+
+/// [`MARK`]'s value `mark` after the same change.
+pub(crate) fn moved_mark(mark: &str, from: &str, to: &str) -> Option<String> {
     let mut all = marks(mark);
     let pool = all.get_mut(POOL)?;
-    let now = to(&pool.set);
-    (now != pool.set).then(|| pool.set = now)?;
+    pool.set = crate::data::accounts::rename::moved_name(&pool.set, from, to)?;
     serde_json::to_string(&all).ok()
 }
 
