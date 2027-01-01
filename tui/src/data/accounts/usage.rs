@@ -248,9 +248,13 @@ pub(crate) fn ask(root: &Path, name: &str, dir: Option<&Path>, claude: &str, go:
     keep(root, name, &all, crate::data::sessions::now()).or_else(|e| failed(&e))
 }
 
-/// Writes `all` as read at `now`, the reading by the status line's own rule ([`plan::note`]). No share falls before its
-/// reset. So one that is 1 under the kept one can be the status line's rounded otherwise: the kept one stays and counts as
-/// read now. One further under it, or a model's under its kept one, which came from here too, shows an old answer: nothing
+/// How old a kept figure is once no answer can be older: Claude Code's own are at most 60 minutes old, and the kept
+/// time is cut to its minute.
+const OUTLIVED: u64 = 61 * 60;
+
+/// Writes `all` as read at `now`, the reading by the status line's own rule ([`plan::note`]). A share falls before its
+/// reset only as the account's plan changes. So while the kept figures are not [`OUTLIVED`], one that is 1 under the kept
+/// one can be the status line's rounded otherwise: the kept one stays and counts as read now. One further under it, or a model's under its kept one, which came from here too, shows an old answer: nothing
 /// of it is kept, and the row goes on saying how old its reading is. A reading that closes the account leaves the mark by
 /// which the next status line starts auto mode. The model's file is written last and each time, as its time says that the
 /// ask is done.
@@ -260,11 +264,14 @@ fn keep(root: &Path, name: &str, all: &Limits, now: u64) -> Result<(), String> {
     let model_file = format!("{name}.model");
     let held = std::fs::read_to_string(model_path(root, name)).unwrap_or_default();
     let mut old = match (model_fields(&held), &all.model) {
-        (Some((_, used, r, was)), Some(new)) => was == new.0 && plan::lower_window(Some((used, r)), Some((new.1, new.2))),
+        (Some((at, used, r, was)), Some(new)) => {
+            now < at + OUTLIVED && was == new.0 && plan::lower_window(Some((used, r)), Some((new.1, new.2)))
+        }
         _ => false,
     };
     let mut windows = all.windows;
-    if let Some((_, was)) = kept(name).ok().flatten().and_then(|k| crate::data::reading_fields(&k)) {
+    let reading = kept(name).ok().flatten().and_then(|k| crate::data::reading_fields(&k));
+    if let Some((_, was)) = reading.filter(|(at, _)| now < at + OUTLIVED) {
         for (new, was) in windows.iter_mut().zip(was).filter(|(new, was)| plan::lower_window(*was, **new)) {
             old |= was.zip(*new).is_some_and(|(was, new)| was.0 - new.0 > 1);
             *new = was;
@@ -275,7 +282,7 @@ fn keep(root: &Path, name: &str, all: &Limits, now: u64) -> Result<(), String> {
     }
     let [five, week] = windows.map(|w| w.map_or("-_-".into(), |(used, r)| format!("{used}_{}", reset(r))));
     let reading = format!("{}_{five}_{week}", now / 60 * 60);
-    if let Some(n) = plan::note("", &reading, now, &|_| Some(name.into()), &kept, &|n| due::read(root, n)) {
+    if let Some(n) = plan::note("", &reading, now, true, &|_| Some(name.into()), &kept, &|n| due::read(root, n)) {
         match n.edge {
             Edge::None => {}
             Edge::Drop => {

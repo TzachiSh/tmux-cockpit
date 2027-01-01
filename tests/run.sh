@@ -4915,7 +4915,8 @@ is "#2955: a turn's end whose first start of auto mode tmux loses still restarts
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 # The accounts window asks account 3's claude for its limits. A share 1 under the kept one is that one rounded
-# otherwise and counts as read now. One 12 under it is of an old answer: the reading keeps its age. One it finds used
+# otherwise and counts as read now. One 12 under it is of an old answer: the reading keeps its age. It is the new one once the kept one is older than any answer,
+# as after a change of the plan. One it finds used
 # up before a status line does still lets the next status line start auto mode.
 asw_mark '0 own'
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -p -t "$aswp" @panestate done \; \
@@ -4937,13 +4938,15 @@ for aswi in 71 60; do
     asw_pick "$aswi" 5 '*account 3*72%*5%*'
     case $(cat "$aswk/3") in "${aswt}_72_${aswr}_5_-") aswsee="$aswsee old" ;; *"_72_${aswr}_5_-") aswsee="$aswsee new" ;; *) aswsee="$aswsee other" ;; esac
 done
+rm -f "$aswk/"*; echo "$((aswt - 3600))_72_${aswr}_5_-" > "$aswk/3"
+asw_pick 60 5 '*account 3*60%*5%*'
 rm -f "$aswd/starts" "$aswd/log" "$aswk/"*
 asw_pick 100 0 '*account 3*100%*0%*'
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
 asw_line 4 2; asw_line 5 2   # the limits count from the new claude's next answer on
 until_file "$aswd/log" '*moved from 3 to main*'
 is "the accounts window shows an account's limits by itself, and one it finds used up is still left by auto mode" \
-    "|shown new|shown old|shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
+    "|shown new|shown old|shown|shown|restarted|1 start" "$aswsee|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line asw_pick
 fi

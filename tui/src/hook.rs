@@ -446,7 +446,8 @@ fn keep(env: &env::Env, pane: &str, rl: &str, time: Option<Duration>) -> Result<
     files(env, time, |root, now| {
         let kept = |n: &str| crate::data::accounts::reading(root, n);
         let waits = |n: &str| due::read(root, n);
-        let Some(n) = plan::note(pane, rl, now, &crate::data::note_account_at, &kept, &waits) else {
+        // no share may fall: a status line does not say how old its figure is
+        let Some(n) = plan::note(pane, rl, now, false, &crate::data::note_account_at, &kept, &waits) else {
             return Ok(Vec::new());
         };
         match n.edge {

@@ -125,7 +125,8 @@ pub fn sweep(dir: Dir, now: u64) -> Op {
 /// reading the board would not draw at `now`, or a pane with no listed account, the scrub's
 /// unseen one included. `kept` reads the account's file as it is: a reading that gives a window a
 /// lower share than the kept one under the same reset is older, from a pane whose last answer
-/// came before the one that wrote the file, and is not kept either. Nor is any while that file
+/// came before the one that wrote the file, and is not kept either, unless it `may_fall`: its caller
+/// knows that it is newer. Nor is any while that file
 /// cannot be read: `cockpit-tui accounts` says so on that account's line. A kept reading names the
 /// closing edge (#1604) when it closes the account and the one it replaces did not, both as
 /// [`said`](crate::data::accounts::said) reads them at `now`
@@ -138,6 +139,7 @@ pub fn note(
     pane: &str,
     reading: &str,
     now: u64,
+    may_fall: bool,
     account: &dyn Fn(&str) -> Option<String>,
     kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
     due: &dyn Fn(&str) -> Option<Due>,
@@ -147,7 +149,7 @@ pub fn note(
     let was = kept(&name);
     match &was {
         Err(_) => return None,
-        Ok(Some(k)) if lower(k, reading) => return None,
+        Ok(Some(k)) if !may_fall && lower(k, reading) => return None,
         Ok(_) => {}
     }
     let closed = |k: crate::data::accounts::Kept| {
