@@ -7,7 +7,8 @@
 //! when an answer comes. A row with nothing to show says why, and the line under the list says what to do for
 //! the chosen account. With two accounts or more each row ends with the number of its agents, and a line of
 //! its own names those of the chosen one. The screen is pick.rs's with no filter, since its keys are commands. Like the saves
-//! picker it writes one action line and the caller (`scripts/tm`) acts on it: `start <name>` or `add`.
+//! picker it writes one action line and the caller (`scripts/tm`) acts on it: `start <name>`, or `add <name>`, or `add` for
+//! the next number.
 use crate::backend::WideCellBackend;
 use crate::board::AGED;
 use crate::chrome::{self, Input, Taps};
@@ -52,6 +53,22 @@ pub struct Account {
 /// account that pays for it, none where the board can't tell.
 pub type Agents = Result<Vec<(String, Option<String>)>, String>;
 
+/// What the picker needs for a new account's name.
+pub struct New<'a> {
+    /// The number it gets with no name typed, none when each is taken.
+    pub next: Option<u32>,
+    /// Why no account can be made with this name.
+    pub refused: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// The name that is typed for a new account.
+#[derive(Default)]
+struct Naming {
+    text: String,
+    /// Why the name was refused, until the next key.
+    why: Option<String>,
+}
+
 /// How often the picker looks for an answer while one is due (#1846).
 const ANSWER_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -75,8 +92,8 @@ pub enum Step {
     Continue,
     /// Start claude as the account named, in a new window.
     Start(String),
-    /// Add an account.
-    Add,
+    /// Add an account with the name typed, or with the next number for none.
+    Add(String),
     /// Read every account's limits now.
     Ask,
     Cancel,
@@ -304,6 +321,7 @@ pub struct View {
     lines: Lines,
     g: Glyphs,
     agents: Agents,
+    naming: Option<Naming>,
 }
 
 impl View {
@@ -345,6 +363,7 @@ impl View {
             lines,
             g,
             agents,
+            naming: None,
         };
         // the header's row decides where the list starts
         v.pick.header = v.header(0);
@@ -466,13 +485,29 @@ impl View {
             };
         }
         let plain = k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        let ctrl = |c| k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char(c);
+        if let Some(n) = self.naming.as_mut().filter(|_| !ctrl('c')) {
+            n.why = None;
+            match k.code {
+                KeyCode::Enter => return Step::Add(n.text.clone()),
+                KeyCode::Esc => self.naming = None,
+                KeyCode::Backspace => drop(n.text.pop()),
+                _ if ctrl('u') => n.text.clear(),
+                KeyCode::Char(c) if plain => n.text.push(c),
+                _ => {}
+            }
+            return Step::Continue;
+        }
         let k = match k.code {
             KeyCode::Enter => return self.selected().map_or(Step::Continue, Self::start),
             KeyCode::Char(c @ '1'..='9') if plain => {
                 let i = usize::from(c as u8 - b'1');
                 return self.accounts.get(i).map_or(Step::Continue, Self::start);
             }
-            KeyCode::Char('a') if plain => return Step::Add,
+            KeyCode::Char('a') if plain => {
+                self.naming = Some(Naming::default());
+                return Step::Continue;
+            }
             KeyCode::Char('r') if plain => return Step::Ask,
             KeyCode::Char('q') if plain => return Step::Cancel,
             KeyCode::Char('?') if plain => KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
@@ -488,7 +523,7 @@ impl View {
 
     /// A tap on a row ([`Pick::tap`]).
     pub fn tap(&mut self, row: usize) -> Step {
-        match self.pick.tap(row) {
+        match self.naming.is_none() && self.pick.tap(row) {
             true => self.selected().map_or(Step::Continue, Self::start),
             false => Step::Continue,
         }
@@ -673,6 +708,25 @@ impl View {
         line
     }
 
+    /// The lines under the list in `w` cells while a name is typed: the name, then why it was refused or what Enter does.
+    fn naming(&self, n: &Naming, next: Option<u32>, w: usize, th: &Theme) -> Vec<Line<'static>> {
+        // the longest name and the cursor stay whole in the narrowest window
+        let asks = if w < 38 { "Name: " } else { "Name of the new account: " };
+        let meta = Style::new().fg(th.meta);
+        let name = self.g.trunc_left(&pick::clean(&n.text), w.saturating_sub(asks.len() + 1));
+        let typed = Line::from(vec![
+            Span::styled(asks, meta),
+            Span::styled(name, Style::new().fg(th.value)),
+            Span::styled(self.g.cursor, Style::new().fg(th.accent)),
+        ]);
+        let said = match (&n.why, next) {
+            (Some(why), _) => format!("{} {why}", self.g.error),
+            (None, Some(next)) if n.text.is_empty() => format!("Enter alone takes the next number, {next}."),
+            _ => String::new(),
+        };
+        vec![typed, self.cut(said.clone(), chrome::said(th, &said, th.meta), w)]
+    }
+
     /// The lines on agents under [`note`](View::note), in `w` cells: the names of the chosen account's, with their
     /// number where no column has it, then those of no known account.
     fn agents_said(&self, w: usize, th: &Theme) -> Vec<Line<'static>> {
@@ -792,7 +846,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
         r("", "act"),
         r("Enter", "start Claude as this account, in a new window"),
         r("1-9", "start Claude as the account with that number"),
-        r("a", "add an account: log in to Claude with it"),
+        r("a", "add an account: type its name, then log in to Claude with it"),
         r("r", "read every account's limits and agents again"),
         r("", "leave"),
         r("esc  q  ^C", "close"),
@@ -801,17 +855,23 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
 }
 
 /// Sets the header and the title for the width drawn, then draws.
-pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, next: Option<u32>, th: &Theme) -> chrome::Drawn {
     let w = row_width(area, &v.pick);
     (v.pick.header, v.pick.fact) = (v.header(w), v.fact(w));
     // in a low window the accounts come before the lines on agents, so the chosen row stays in sight
     let rows = usize::from(v.pick.frame(area).body.height).saturating_sub(v.pick.header.lines().count() + 1);
     let free = rows.saturating_sub(v.accounts.len()) as u16;
     v.pick.below = 1 + agent_lines(v.accounts.len(), &v.agents).min(free);
+    if v.naming.is_some() {
+        v.pick.below = v.pick.below.max(2);
+    }
     let v: &View = v;
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
-        hints: Some(hints(w)),
+        hints: Some(match v.naming {
+            Some(_) => chrome::pairs(&[("Enter", "add"), ("esc", "back")]),
+            None => hints(w),
+        }),
         row: Some(&row),
         empty: None,
         ..Default::default()
@@ -822,7 +882,11 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         let g = pick::geo(area, &v.pick);
         let y = (g.list.y + v.pick.shown.len() as u16 + 1).min(g.part.y);
         let w = usize::from(g.part.width);
-        for (line, y) in std::iter::once(v.note(w, th)).chain(v.agents_said(w, th)).zip(y..g.part.bottom()) {
+        let lines = match &v.naming {
+            Some(n) => v.naming(n, next, w, th),
+            None => std::iter::once(v.note(w, th)).chain(v.agents_said(w, th)).collect(),
+        };
+        for (line, y) in lines.into_iter().zip(y..g.part.bottom()) {
             f.render_widget(line, Rect { y, height: 1, ..g.part });
         }
     }
@@ -842,6 +906,7 @@ pub fn run(
     ask: impl Fn(Vec<bool>, Arc<AtomicBool>) -> Round,
     read: impl Fn(&mut Account),
     agents: impl Fn() -> Agents,
+    new: &New,
 ) -> i32 {
     let first = agents();
     let mut term = match open() {
@@ -860,7 +925,7 @@ pub fn run(
         v.take_answers(&round.answers, &read);
         let area = pick::screen(&term);
         v.pick.clamp(area);
-        if taps.draw(&mut term, |f| draw(f, f.area(), &mut v, &th)).is_err() {
+        if taps.draw(&mut term, |f| draw(f, f.area(), &mut v, new.next, &th)).is_err() {
             break Step::Cancel;
         }
         // while an answer is due, wake to draw it; else wait for a key as before
@@ -882,6 +947,15 @@ pub fn run(
                 v.agents = agents();
                 round = ask(due(&v), ended.clone());
             }
+            Step::Add(name) => match (new.refused)(&name).filter(|_| !name.is_empty()) {
+                Some(why) => {
+                    v.naming = Some(Naming {
+                        text: name,
+                        why: Some(why),
+                    })
+                }
+                None => break Step::Add(name),
+            },
             s => break s,
         }
     };
@@ -893,7 +967,7 @@ pub fn run(
     }
     let line = match step {
         Step::Start(name) => format!("start {name}"),
-        Step::Add => "add".to_string(),
+        Step::Add(name) => format!("add {name}").trim_end().to_string(),
         Step::Continue | Step::Ask | Step::Cancel => return 1,
     };
     match emit(
