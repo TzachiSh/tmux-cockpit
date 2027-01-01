@@ -261,7 +261,8 @@ it), `@cockpit_desc_branch` (a sum of the branch's name then, #3064) and `@cockp
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
-could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
+could not record it: `1` when the env scrub hid it, `bad` when it holds a control character, or `key`, that the claude
+has a key or token of its own and the dir is not the account that pays),
 `@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
 `@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`),
 `@cockpit_agent_cmd` (the command tmux named the pane by then, or at the last prompt, #3009),

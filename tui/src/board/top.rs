@@ -19,9 +19,9 @@ use ratatui::widgets::{Block, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 /// The rows under the frame: the facts, and the rows of text past the first.
-const FACTS: u16 = 3;
+const FACTS: u16 = 4;
 /// The most rows of text in the frame.
-const TEXT: u16 = 1 + FACTS;
+const TEXT: u16 = 4;
 /// The rows it always has: the first line, the frame with one row of text, and the line over the list.
 const FIXED: u16 = 5;
 /// The most rows of all of it.
@@ -213,6 +213,33 @@ fn short(path: &str) -> String {
     crate::pick::clean(&path)
 }
 
+/// The number of agent `p`'s session, as the go keys have it, and its name, in `w` columns.
+fn session(p: &Pane, w: usize, th: &Theme) -> Vec<Span<'static>> {
+    let num = p.session_num.map(|n| format!("{n}  ")).unwrap_or_default();
+    let name = th.g.trunc(super::session(p), w.saturating_sub(num.width()));
+    vec![
+        Span::styled(num, Style::new().fg(th.accent)),
+        Span::styled(name, Style::new().fg(th.value)),
+    ]
+}
+
+/// The folder agent `p` works in: its repo's, else its own. Empty when it has none.
+fn dir(p: &Pane) -> String {
+    short(if p.root.is_empty() { &p.dir } else { &p.root })
+}
+
+/// Where agent `p` works, in `w` columns: its folder's path. In a worktree its project, and `  wk/` with the folder's name,
+/// which stays whole as long as it fits.
+fn folder(p: &Pane, w: usize, th: &Theme) -> Vec<Span<'static>> {
+    let value = Style::new().fg(th.value);
+    let tree = match fleet::worktree(&p.loc) {
+        "" => return vec![Span::styled(th.g.trunc_left(&dir(p), w), value)],
+        tree => th.g.trunc(&crate::pick::clean(&format!("  wk/{tree}")), w),
+    };
+    let project = th.g.trunc(&crate::pick::clean(fleet::repo(&p.loc)), w - tree.width());
+    vec![Span::styled(project, value), Span::styled(tree, Style::new().fg(th.meta))]
+}
+
 /// `left` with `right` at the end of `w` columns.
 fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Line<'static> {
     let width = |s: &[Span]| s.iter().map(Span::width).sum::<usize>();
@@ -240,7 +267,7 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
     ends(left, vec![Span::styled(time, meta)], w).spans
 }
 
-/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: messages that wait, its folder, what runs in the
+/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: messages that wait, its session, its folder, what runs in the
 /// background of its turn, what it changed, its newest commit where `plan` has it, its task, and its last words where the frame doesn't `say` them.
 fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &Theme) -> Vec<Line<'static>> {
     let meta = Style::new().fg(th.meta);
@@ -253,15 +280,9 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &
             Span::styled(th.g.trunc(&format!("{n}, {by}"), room), Style::new().fg(th.behind)),
         ]));
     }
-    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
-    if !dir.is_empty() {
-        let tree = if fleet::worktree(&p.loc).is_empty() { "" } else { "  worktree" };
-        let dir = th.g.trunc_left(&short(dir), room.saturating_sub(tree.len()));
-        out.push(Line::from(vec![
-            name("Folder"),
-            Span::styled(dir, Style::new().fg(th.value)),
-            Span::styled(tree, meta),
-        ]));
+    out.push(Line::from([vec![name("Session")], session(p, room, th)].concat()));
+    if !dir(p).is_empty() {
+        out.push(Line::from([vec![name("Folder")], folder(p, room, th)].concat()));
     }
     if let Some(first) = p.behind.first().filter(|_| p.state != State::Behind && !p.ended) {
         let mut row = vec![name("Runs")];
@@ -388,7 +409,8 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
     f.render_widget(first(p, now, usize::from(at.width), None, th), row(who, 1));
 }
 
-/// The first line: the sign, the name, whether it waits for you, and at the right `word` or the branch, which is cut first.
+/// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch,
+/// which is cut first.
 pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let (sign, sign_c) = row_sign(th, p, now);
@@ -397,12 +419,19 @@ pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme
     } else {
         String::new()
     };
-    let name = g.trunc(&p.full_label().name(g), w.saturating_sub(sign.width() + 1 + waits.width()));
-    let left = w.saturating_sub(sign.width() + 1 + name.width() + waits.width() + 2);
+    let account = super::account(p).filter(|_| word.is_none()).unwrap_or_default();
+    let account = g.trunc(&account, crate::fleet::accounts_pick::NAME_MAX);
+    let used = sign.width() + 1 + waits.width() + account.width() + if account.is_empty() { 0 } else { 2 };
+    let name = g.trunc(&p.full_label().name(g), w.saturating_sub(used));
+    let left = w.saturating_sub(used + name.width() + 2);
     let branch = if left < super::BRANCH_MIN {
         String::new()
     } else {
         g.trunc_middle(word.unwrap_or(fleet::branch(&p.loc)), left)
+    };
+    let branch = match (account.as_str(), branch.as_str()) {
+        ("", _) | (_, "") => account + &branch,
+        _ => format!("{account}  {branch}"),
     };
     let name_c = if dimmed(p) { th.meta } else { th.value };
     ends(
@@ -466,6 +495,10 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             .map(|r| Line::from(Span::styled(r, style)))
             .collect::<Vec<_>>()
     };
+    if let Some(name) = super::account(p) {
+        let rows = text(&format!("{name}  {}", p.account_more), value);
+        part(&mut out, head("Account", meta), rows);
+    }
     if !p.desc.is_empty() {
         part(&mut out, head("Task", meta), text(&p.desc, value));
     }
@@ -539,22 +572,13 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     if !branch.is_empty() {
         part(&mut out, head("Branch", meta), text(&branch, value));
     }
-    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
-    if !dir.is_empty() {
-        let dir = short(dir);
-        let main = p.work.as_ref().map(|w| short(&w.main)).unwrap_or_default();
-        let of = format!("  worktree of {main}");
-        let tree = match fleet::worktree(&p.loc) {
-            "" => "",
-            _ if main.is_empty() || dir.width() + of.width() > room => "  worktree",
-            _ => of.as_str(),
-        };
-        let dir = Span::styled(g.trunc_left(&dir, room.saturating_sub(tree.width())), value);
-        part(
-            &mut out,
-            head("Folder", meta),
-            vec![Line::from(vec![dir, Span::styled(tree.to_string(), meta)])],
-        );
+    part(&mut out, head("Session", meta), vec![Line::from(session(p, room, th))]);
+    if !dir(p).is_empty() {
+        let mut rows = vec![Line::from(folder(p, room, th))];
+        if !fleet::worktree(&p.loc).is_empty() {
+            rows.extend(text(&dir(p), meta));
+        }
+        part(&mut out, head("Folder", meta), rows);
     }
     let work = p.work.as_ref().filter(|_| !shares(p, ps));
     if shares(p, ps) {

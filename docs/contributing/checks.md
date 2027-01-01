@@ -120,6 +120,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Add account's window clears a kept setup-token from its screen, history and buffers | `Add account's window clears a kept setup-token from its screen, history and buffers (#1817)` | tests/run.sh |
 | 5 | `--tools ""` and the deny list really stop an edit or a command | none yet: the argv checks above only, a real Claude Code proves it |  |
 | 6 | A pane shows the account it bills | `accounts switch, cut on its bill file's name, holds what it says (#2774)` | tests/run.sh |
+| 6 | The board names the account that pays, and never a wrong one | `the_list_names_each_agents_account` | tui/tests/data.rs |
 | 6 | A billed pane's request goes out on the billed token | `a model request goes out on the billed token` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A bill that cannot be set up sends nothing on the login | `a hook that fails before the send refuses the request, and nothing goes on the login` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
