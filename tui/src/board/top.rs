@@ -19,9 +19,9 @@ use ratatui::widgets::{Block, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 /// The rows under the frame: the facts, and the rows of text past the first.
-const FACTS: u16 = 3;
+const FACTS: u16 = 4;
 /// The most rows of text in the frame.
-const TEXT: u16 = 1 + FACTS;
+const TEXT: u16 = 4;
 /// The rows it always has: the first line, the frame with one row of text, and the line over the list.
 const FIXED: u16 = 5;
 /// The most rows of all of it.
@@ -213,6 +213,16 @@ fn short(path: &str) -> String {
     crate::pick::clean(&path)
 }
 
+/// The number of agent `p`'s session, as the go keys have it, and its name, in `w` columns.
+fn session(p: &Pane, w: usize, th: &Theme) -> Vec<Span<'static>> {
+    let num = p.session_num.map(|n| format!("{n}  ")).unwrap_or_default();
+    let name = th.g.trunc(super::session(p), w.saturating_sub(num.width()));
+    vec![
+        Span::styled(num, Style::new().fg(th.accent)),
+        Span::styled(name, Style::new().fg(th.value)),
+    ]
+}
+
 /// Where agent `p` works, in `w` columns: its project, and `  wk/` with the folder's name in a worktree, which stays whole
 /// as long as it fits. Outside a repo, the folder's path.
 fn folder(p: &Pane, w: usize, g: &crate::theme::Glyphs) -> Option<(String, String)> {
@@ -258,13 +268,14 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
     ends(left, vec![Span::styled(time, meta)], w).spans
 }
 
-/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: its folder, what runs in the
+/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: its session, its folder, what runs in the
 /// background of its turn, what it changed, its newest commit where `plan` has it, its task, and its last words where the frame doesn't `say` them.
 fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &Theme) -> Vec<Line<'static>> {
     let meta = Style::new().fg(th.meta);
     let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
     let room = w.saturating_sub(NAMES);
     let mut out = vec![];
+    out.push(Line::from([vec![name("Session")], session(p, room, th)].concat()));
     if let Some((dir, tree)) = folder(p, room, &th.g) {
         out.push(Line::from(vec![
             name("Folder"),
@@ -560,6 +571,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     if !branch.is_empty() {
         part(&mut out, head("Branch", meta), text(&branch, value));
     }
+    part(&mut out, head("Session", meta), vec![Line::from(session(p, room, th))]);
     let dir = if p.root.is_empty() { &p.dir } else { &p.root };
     if !dir.is_empty() {
         let dir = short(dir);

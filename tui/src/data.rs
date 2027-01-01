@@ -1470,6 +1470,8 @@ pub struct Pane {
     /// (#3408). `None` with one account or none, as there is no other to tell it from, and for an ended claude whose
     /// account is not known. Set by the fetch only
     pub account: Option<String>,
+    /// the number of its session, `@cockpit_num` (Field::SessionNum), none for a tenth session
+    pub session_num: Option<u8>,
     /// That account's email, or why nobody can tell it
     pub account_more: String,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
@@ -1841,6 +1843,7 @@ impl Hash for Pane {
             allow: _,
             account,
             account_more,
+            session_num,
             state_from_transcript,
             turn,
             behind,
@@ -1885,7 +1888,7 @@ impl Hash for Pane {
             account_more,
         ]
         .hash(h);
-        (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here).hash(h);
@@ -3077,6 +3080,8 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_behind")),
     concat!("\u{1f}", clean_option!("@cockpit_quiet")),
     concat!("\u{1f}", clean_option!("@cockpit_opened")),
+    // SessionNum the number that the go keys give the session (#3287). Last, so no reader before it moves.
+    concat!("\u{1f}", clean_option!("@cockpit_num")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3143,6 +3148,7 @@ pub enum Field {
     Behind,
     Quiet,
     Opened,
+    SessionNum,
 }
 
 impl Field {
@@ -3152,7 +3158,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Opened.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::SessionNum.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3461,6 +3467,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
         opened: f[Field::Opened.i()].parse().ok(),
+        session_num: f[Field::SessionNum.i()].parse().ok(),
         other,
         ..Default::default()
     };
