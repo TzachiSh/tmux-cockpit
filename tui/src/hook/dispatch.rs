@@ -25,7 +25,7 @@ use std::time::Instant;
 /// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
 /// dropped), and so the start note and the reminder each of them plans (#2672, #3064), the tmux calls the plugins made
 /// themselves ([`super::plugin::Effects::calls`]), whether the kept pane writes take an agent's
-/// name off ([`super::plugin::Effects::unnamed`]), and
+/// name off ([`super::plugin::Effects::unnamed`]), the wait a grant kept (#1507), and
 /// one record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
@@ -41,6 +41,7 @@ pub struct Run {
     pub unnamed: bool,
     pub fill: Option<crate::name::Fill>,
     pub retitle: Option<crate::name::Retitle>,
+    pub wait: Option<crate::ask::answer::Wait>,
     pub ran: Vec<Ran>,
 }
 
@@ -139,6 +140,9 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                     run.fill = run.fill.or(fx.fill);
                     run.retitle = run.retitle.or(fx.retitle);
                 }
+                if g.decides() {
+                    run.wait = fx.wait;
+                }
                 run.wake |= woke;
                 run.state.extend(stated);
                 (
@@ -218,7 +222,9 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// stdout is written to `out`, once the writes, the states and the poke are done, whatever they
 /// returned. A start note such a plugin planned is made then, after the heal, as its line
 /// ([`crate::msg::start_note`], #2672). A write
-/// that fails, or lines from two plugins, is the verb's error, and then nothing is printed. `start` is
+/// that fails, or lines from two plugins, is the verb's error, and then nothing is printed. Last of
+/// all, with no error so far, the wait a grant kept runs, and the decision it gives is printed
+/// ([`crate::ask::answer::Wait::run`], #1507): the pane's state and the trace line are in before it. `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. `faulted` is whether the walk to the claude above the hook faulted, which the plugins'
 /// [`Ctx`] carries (#1992, #2112). The one read also gives `@cockpit_rewake_cap`'s global value
@@ -397,9 +403,7 @@ pub fn sub(
     }
     let printed = match r.out.as_slice() {
         [] => Ok(()),
-        [(_, line)] => writeln!(out, "{line}")
-            .and_then(|()| out.flush())
-            .map_err(|e| format!("the hook's stdout took no write: {e}")),
+        [(_, line)] => print(out, line),
         many => Err(format!(
             "{} each planned the hook's stdout, so none is printed",
             many.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" and ")
@@ -439,12 +443,24 @@ pub fn sub(
     } else if let Err(why) = std::mem::replace(&mut noted, Ok(())) {
         crate::data::say_why("an agent may have missed a note from cockpit", &why);
     } else {
-        return done.map_err(crate::data::Fault::from);
+        // the ask's wait comes last, and only when nothing failed
+        let waited = done.and_then(|()| match r.wait.map(crate::ask::answer::Wait::run).transpose()?.flatten() {
+            Some(line) => print(out, &line),
+            None => Ok(()),
+        });
+        return waited.map_err(crate::data::Fault::from);
     }
     for why in [done, unstarted, noted].into_iter().filter_map(Result::err) {
         crate::data::log(&why);
     }
     Ok(())
+}
+
+/// One line of Claude Code's hook JSON on the hook's stdout.
+fn print(out: &mut dyn Write, line: &serde_json::Value) -> Result<(), String> {
+    writeln!(out, "{line}")
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("the hook's stdout took no write: {e}"))
 }
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the

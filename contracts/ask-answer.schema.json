@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tmux-cockpit:contracts:ask-answer",
+  "title": "ask-answer",
+  "description": "The store's ask.<session>: the board's answer to one AskUserQuestion, as option indices and the person's own words (#1507).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "use_id": {
+      "description": "The ask's tool_use id, as Claude Code wrote it.",
+      "type": "string",
+      "pattern": "^toolu_[A-Za-z0-9_]{1,128}$"
+    },
+    "replies": {
+      "description": "One per question, in order. None once the hook has ended, as the words stay no longer than they are needed.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "picks": {
+            "description": "The picked options' indices, ascending. One for a single-select question, or none beside own words.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "own": {
+            "description": "The person's own words, in the place of a label.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "picks"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "use_id",
+    "replies"
+  ],
+  "additionalProperties": false
+}
