@@ -322,6 +322,10 @@ none, but the reading is still kept under it, so the accounts picker shows it. A
 keeps nothing there. Nor does any pane while `accounts/` is a link, another user's folder or one
 open to others (`store::own_leaf`, #1921).
 
+The accounts picker writes the same file from `claude -p /usage`. A reset of `-` there is a window of which nothing is
+used yet. `accounts/<name>.model` beside it is the limit of one model: the second it was read, the share, the reset and the
+model's name. `accounts/<name>.ask` is the lock by which two pickers ask an account once.
+
 `accounts/<name>.closed` beside it is the account's plan limit, which the account mod saw answered on
 a billed pane (#3089): the unix second it opens again, then the organization and the email of the
 login the account's folder had then, a line each, 0600 and written whole. It closes nothing once the
