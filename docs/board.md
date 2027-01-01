@@ -314,7 +314,8 @@ part that fits the pane is drawn whole from the top, as the pane itself looks
 Claude Code's own box and the hints under it are left out while the box is empty or has only Claude's grey suggestion, as the
 board's box stands there. A box with typed words is always shown, by the rule of
 [Send now](panel.md#while-claudes-box-has-text-in-it), and so is a menu
-or a question of Claude's. The dialog of a question that you can answer on the board is left out, so that the question stands there once.
+or a question of Claude's. The dialog of a question that you can answer on the board is left out, so that the question
+stands there once.
 
 When the 64 KB cap takes rows off a view's top, they come back blank, so the
 newest row stays where it was.
