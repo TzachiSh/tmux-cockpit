@@ -98,7 +98,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | The redaction patterns: a _-joined, camelCase or quoted secret name has its value hidden | `a_quoted_or_camelcase_secret_name_has_its_value_hidden` | tui/tests/panel_core.rs |
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the panel's state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the template road: the call for "Reuse it" gets no secret, only words the text holds become places, and its changes and the places picked by hand come back after the panel ends | `a_text_is_made_reusable_with_its_secrets_hidden` | tui/tests/panel_request.rs |
-| 5 | Redaction on the board's and the info screen's road: what an agent does, said and was asked | `an_agents_words_hold_no_secret` | tui/src/data/words.rs (inline) |
+| 5 | Redaction on the board's and the info screen's road: what an agent does and runs in the background, said and was asked | `an_agents_words_hold_no_secret` | tui/src/data/words.rs (inline) |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the road of a repair's preview: a secret in the user's own hooks and status line, after a line break, in quotes, by its key and by the flag before it | `a_secret_in_a_shown_change_is_hidden` | tui/src/settings/claude.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
@@ -168,7 +168,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves the agent waiting for you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane reads running only while its own turn runs, `behind` while something still runs after it, and done with only a watched page left. A subagent's late call changes nothing, one that ended is never taken for an idle teammate at work, a teammate whose turn failed no longer counts, and after Esc a shell that lives on still counts | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
-| 7 | After Esc, a task whose end the transcript holds does not count as running | `the_tasks_that_ended_since_a_turn_began_are_read_back` | tui/src/data/transcript.rs |
+| 7 | A task of any kind whose end the transcript holds does not count as running, after Esc and on the board, and a subagent that got more work since does | `the_tasks_that_ended_since_a_turn_began_are_read_back` | tui/src/data/transcript.rs |
 | 7 | The circle in a drawn tab empties with the age of what still runs, by the oldest agent of the window | `a tab's circle empties after 30 minutes, 1, 3 and 5 hours` | tests/run.sh |
 | 7 | A job in front of a claude that ended is not judged quiet by that claude's transcript | `a job in front of an ended claude is not quiet by the old transcript` | tests/run.sh |
 | 7 | A turn with nothing new for 12 minutes reads quiet, also while Claude Code writes rows of its own to the transcript | `a_turn_stays_quiet_while_only_records_are_written` | tui/src/poll/tick.rs |

@@ -3,10 +3,11 @@
 //! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
 //! the agent's words change and while the selection moves.
 
-use super::{age_text, dimmed, left_running, needs, pane_word, row_sign, runs, time_of};
-use crate::behind::Kind;
+use super::{count, dimmed, left_running, needs, pane_word, row_sign, runs, task_time, time_of};
+use crate::behind::{Behind, Kind};
 use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
+use crate::data::words::Command;
 use crate::data::{Pane, State, fleet, fmt_age};
 use crate::panel::view::wrap;
 use crate::theme::Theme;
@@ -88,6 +89,10 @@ struct Says {
     /// the text and, dimmer, what adds to it
     text: String,
     more: String,
+    /// the command behind the text, on one row of its own
+    command: String,
+    /// how many more of its kind there are, which `i` lists
+    also: usize,
     /// how many choices `more` names, 0 where it names none
     choices: usize,
     /// the time at the right of its border
@@ -102,6 +107,8 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         color,
         text: text.into(),
         more: more.into(),
+        command: String::new(),
+        also: 0,
         choices: 0,
         time,
     };
@@ -115,19 +122,41 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
             None => of("Allow?", th.needs, &p.msg, "", age(p.since)),
         },
         State::Error if !p.ended => of("Failed", th.needs, &p.msg, "", age(p.since)),
+        _ if runs && !p.commands.is_empty() => {
+            let c = &p.commands[0];
+            Says {
+                command: c.line.clone(),
+                also: p.commands.len() - 1,
+                ..of("Run", th.running, &c.desc, "", now(since(c, at)))
+            }
+        }
         _ if runs && p.subs_running() > 0 && (!p.doing_runs || p.kind == "Agent") => {
             of("Agent", th.running, &helpers(p), "", now(p.doing_since))
         }
         _ if runs && p.doing_runs => of(p.kind, th.running, &p.doing, "", now(p.doing_since)),
         _ if runs => of("Thinks", th.running, "", "", now(p.idle_since)),
         State::Behind if !p.ended => {
-            let (what, more) = left_running(p).unwrap_or_default();
-            let more = if more > 0 { format!(", {more} more") } else { String::new() };
-            of("Still runs", th.behind, &format!("{what}{more}"), "", time_of(p, at))
+            let (what, also) = left_running(p).unwrap_or_default();
+            let c = p.behind.first().and_then(|b| p.command_of(b));
+            Says {
+                command: c.map(|c| c.line.clone()).unwrap_or_default(),
+                also,
+                ..of("Still runs", th.behind, c.map_or(&what, |c| &c.desc), "", time_of(p, at))
+            }
         }
         _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
         _ => of("Said", th.meta, &p.said_all, "", age(p.since)),
     }
+}
+
+/// The seconds since the agent's call for `c`, at `now`.
+fn since(c: &Command, now: u64) -> Option<u64> {
+    c.at.map(|at| now.saturating_sub(at))
+}
+
+/// A command as every row shows it.
+fn shell(line: &str) -> String {
+    format!("$ {line}")
 }
 
 /// How many subagents of `p` work, and on what.
@@ -147,9 +176,12 @@ fn helpers(p: &Pane) -> String {
     }
 }
 
-/// The rows of the frame, at most `most` of `w` columns: the text, then what adds to it in the rows that are left.
+/// The rows of the frame, at most `most` of `w` columns: the text, then what adds to it in the rows that are left. A command
+/// has the last one, but not the place of a text that has only one.
 fn rows_of(s: &Says, most: usize, w: usize, th: &Theme) -> Vec<Line<'static>> {
     let mut out: Vec<Line> = vec![];
+    let command = !s.command.is_empty() && (most > 1 || s.text.is_empty());
+    let most = most - usize::from(command);
     for (text, color) in [(&s.text, th.value), (&s.more, th.meta)] {
         let room = most - out.len();
         if text.is_empty() || room == 0 {
@@ -161,6 +193,9 @@ fn rows_of(s: &Says, most: usize, w: usize, th: &Theme) -> Vec<Line<'static>> {
             rows.push(th.g.trunc(&rest, w));
         }
         out.extend(rows.into_iter().map(|r| Line::styled(r, Style::new().fg(color))));
+    }
+    if command {
+        out.push(Line::styled(th.g.trunc(&shell(&s.command), w), Style::new().fg(th.meta)));
     }
     if out.is_empty() {
         out.push(Line::default());
@@ -186,8 +221,27 @@ fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Li
     Line::from(left)
 }
 
-/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: its folder, what it changed, its
-/// newest commit where `plan` has it, its task, and its last words where the frame doesn't `say` them.
+/// What the oldest of the work in the background of a turn is, how many more there are, and its time at the end of `w` columns.
+fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span<'static>> {
+    let meta = Style::new().fg(th.meta);
+    let time = task_time(first, now);
+    let more = match p.behind.iter().skip(1).map(count).sum::<usize>() {
+        0 => String::new(),
+        n => format!("  {n} more, "),
+    };
+    let key = if more.is_empty() { "" } else { "i" };
+    let what = p.command_of(first).map_or_else(|| runs(p, first), |c| shell(&c.line));
+    let what = th.g.trunc(&what, w.saturating_sub(more.width() + key.len() + time.width() + 2));
+    let left = vec![
+        Span::styled(what, Style::new().fg(th.value)),
+        Span::styled(more, meta),
+        Span::styled(key, Style::new().fg(th.accent)),
+    ];
+    ends(left, vec![Span::styled(time, meta)], w).spans
+}
+
+/// The facts of agent `p`, each a row of `w` columns, the ones that matter most first: its folder, what runs in the
+/// background of its turn, what it changed, its newest commit where `plan` has it, its task, and its last words where the frame doesn't `say` them.
 fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &Theme) -> Vec<Line<'static>> {
     let meta = Style::new().fg(th.meta);
     let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
@@ -202,6 +256,11 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, th: &
             Span::styled(dir, Style::new().fg(th.value)),
             Span::styled(tree, meta),
         ]));
+    }
+    if let Some(first) = p.behind.first().filter(|_| p.state != State::Behind && !p.ended) {
+        let mut row = vec![name("Runs")];
+        row.extend(in_turn(p, first, now, room, th));
+        out.push(Line::from(row));
     }
     // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
     if p.work.is_none() && !p.root.is_empty() {
@@ -299,8 +358,11 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
     if !s.time.is_empty() {
         block = block.title(Line::styled(format!(" {} ", s.time), Style::new().fg(time_c)).right_aligned());
     }
-    if counted {
-        let n = format!(" {} choice{}, ", s.choices, if s.choices == 1 { "" } else { "s" });
+    if counted || s.also > 0 {
+        let n = match s.choices {
+            0 => format!(" {} more, ", s.also),
+            n => format!(" {n} choice{}, ", if n == 1 { "" } else { "s" }),
+        };
         let said = vec![
             Span::styled(n, Style::new().fg(th.meta)),
             Span::styled("i ", Style::new().fg(th.accent)),
@@ -401,25 +463,33 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     if !p.desc.is_empty() {
         part(&mut out, head("Task", meta), text(&p.desc, value));
     }
+    // what runs: its words, or all of its command, with its time, then the command behind the words
+    let running = |c: Option<&Command>, words: String, time: String| {
+        let (first, behind) = match c {
+            Some(c) if c.desc.is_empty() => (shell(&c.whole), None),
+            Some(c) => (c.desc.clone(), Some(shell(&c.whole))),
+            None => (words, None),
+        };
+        let mut rows = wrap(&first, room.saturating_sub(time.width() + 2)).into_iter();
+        let first = vec![Span::styled(rows.next().unwrap_or_default(), value)];
+        let mut out = vec![ends(first, vec![Span::styled(time, meta)], room)];
+        out.extend(rows.map(|r| Line::from(Span::styled(r, value))));
+        out.extend(behind.iter().flat_map(|b| text(b, meta)));
+        out
+    };
     let s = says(p, now, th);
     let rests = p.state == State::Behind && !p.ended;
-    if rests {
-        let rows = p.behind.iter().map(|b| {
-            let words = if b.kind == Kind::More {
-                format!("{} more", b.words)
-            } else {
-                runs(b)
-            };
-            let age = b.start.map(|t| age_text(now.saturating_sub(t), b.seen)).unwrap_or_default();
-            let words = g.trunc(&words, room.saturating_sub(age.len() + 2));
-            ends(vec![Span::styled(words, value)], vec![Span::styled(age, meta)], room)
+    if !p.commands.is_empty() && p.state == State::Running && !p.ended {
+        let rows = p.commands.iter().flat_map(|c| {
+            let time = since(c, now).map(|s| format!("now, {}", fmt_age(s)));
+            running(Some(c), String::new(), time.unwrap_or_default())
         });
         part(
             &mut out,
-            head("Runs", Style::new().fg(th.behind).add_modifier(Modifier::BOLD)),
+            head(&s.word, Style::new().fg(s.color).add_modifier(Modifier::BOLD)),
             rows.collect(),
         );
-    } else if s.word != "Said" {
+    } else if !rests && s.word != "Said" {
         let time = Span::styled(s.time.clone(), if s.color == th.needs { Style::new().fg(s.color) } else { meta });
         let mut rows = wrap(&s.text, room.saturating_sub(time.width() + 2)).into_iter();
         let first = Span::styled(rows.next().unwrap_or_default(), value);
@@ -431,6 +501,21 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             rows.extend(text(more, meta));
         }
         part(&mut out, head(&s.word, Style::new().fg(s.color).add_modifier(Modifier::BOLD)), rows);
+    }
+    if !p.ended {
+        let rows = p.behind.iter().flat_map(|b| {
+            let words = if b.kind == Kind::More {
+                format!("{} more", b.words)
+            } else {
+                runs(p, b)
+            };
+            running(p.command_of(b), words, task_time(b, now))
+        });
+        part(
+            &mut out,
+            head("Runs", Style::new().fg(th.behind).add_modifier(Modifier::BOLD)),
+            rows.collect(),
+        );
     }
     let (old, subs): (Vec<&Sub>, Vec<&Sub>) = p
         .subs
