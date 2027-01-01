@@ -964,8 +964,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         View::Question { sel, .. } => {
             let Some(r) = run else { return b };
             let guess = match r.ahead.len() {
-                0 => "You decide, and say what you assumed".into(),
-                _ => format!("You decide {}, and say what you assumed", r.left()),
+                0 => "You decide".into(),
+                _ => format!("You decide {}", r.left()),
             };
             let fixed = ["Something else: type it", &guess];
             let all = r.options.iter().map(|o| (o.label.as_str(), o.recommended));
