@@ -463,7 +463,7 @@ rk=$(key @cockpit_review_key r)
 rlk=$(key @cockpit_reload_key R)
 mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
-ak=$(key @cockpit_start_key y)
+ak=$(key @cockpit_start_key q)
 brk=$(key @cockpit_branch_key b)
 gk=$(key @cockpit_go_key 0)
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
@@ -777,10 +777,8 @@ $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
 
 # The accounts picker (#1724) is the cockpit table's y: tm's popup, drawn when it opens, as each
-# row is an account's newest reading. prefix y and the menu's Accounts… row press that y (#1814).
-# So a plugin that binds prefix y after this load, as tpm does with tmux-yank listed after
-# cockpit, leaves the picker one tmux.conf line away: the one examples/full.tmux.conf has after
-# tpm's. tm runs the row's `accounts start` on the pane, and says so when the board is older
+# row is an account's newest reading. prefix q and the menu's Accounts… row press that y (#1814),
+# as q closes a tmux menu. tm runs the row's `accounts start` on the pane, and says so when the board is older
 # than the plugin. Add account's login window runs @cockpit_tui_cmd, after `exec` in its own
 # shell (#1815), so the value stays one shell word, as shq makes it.
 tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")"
