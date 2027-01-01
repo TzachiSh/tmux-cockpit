@@ -339,6 +339,8 @@ pub struct UserPromptSubmit<'a> {
     pub transcript_path: Option<&'a str>,
     #[serde(borrow)]
     pub prompt: Option<&'a RawValue>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub permission_mode: Option<&'a str>,
     #[serde(skip)]
     pub title: Title,
 }
@@ -347,6 +349,13 @@ impl UserPromptSubmit<'_> {
     /// Whether Claude Code sent it, as a task ended or spoke, and no person.
     pub fn woken(&self) -> bool {
         self.prompt.is_some_and(|p| p.get().starts_with("\"<task-notification>"))
+    }
+
+    /// Whether Claude Code runs a shell command of this prompt's turn without stopping to ask the user (#3404), by
+    /// <https://code.claude.com/docs/en/permission-modes>. default and acceptEdits ask, dontAsk refuses, and what plan
+    /// does hangs on settings the payload does not show. A mode not known here, or none, counts as one that asks.
+    pub fn runs_unasked(&self) -> bool {
+        matches!(self.permission_mode, Some("auto" | "bypassPermissions"))
     }
 }
 
