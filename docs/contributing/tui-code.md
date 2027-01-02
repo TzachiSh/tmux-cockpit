@@ -132,7 +132,7 @@ Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the thr
 and the whole allowance, which change every tick and would defeat the redraw gate. It takes
 `ask` by its `use_id` alone, as `msg` holds the text drawn.
 
-**`ask`:** the open main-thread AskUserQuestion, read whole by the transcript fold, the rule
+**`ask`:** the open main-thread AskUserQuestion or finished plan, read whole by the transcript fold, the rule
 `data::transcript::open_ask` names (#1506). The board's question window opens from it, so the board
 reads no transcript at the key.
 

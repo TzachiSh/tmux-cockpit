@@ -289,6 +289,7 @@ pub fn sub(
         faulted,
         claude_pid: env.claude_pid(),
         socket: env.socket(),
+        code_mode: env.code_mode(),
     };
     let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);

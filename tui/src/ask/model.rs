@@ -1,13 +1,15 @@
 //! The open ask's input as data (#1504): every question, header, option label,
-//! description, preview and multiSelect. The text stays as the agent wrote it:
+//! description, preview and multiSelect, or the finished plan that waits for a yes (#3467). The text stays as the agent wrote it:
 //! each view cleans what it draws.
 use serde_json::Value;
 
-/// One AskUserQuestion call: its `tool_use` id and its questions, in order.
+/// One AskUserQuestion call: its `tool_use` id and its questions, in order. Or an ExitPlanMode call: its plan is the text of
+/// one question, whose options are the answers that its window in the pane has ([`offered`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
     pub use_id: String,
     pub questions: Vec<Question>,
+    pub plan: bool,
 }
 
 /// One question: its text, its chip header, whether more than one option may be
@@ -36,7 +38,64 @@ pub fn parse(use_id: &str, input: &Value) -> Option<Ask> {
     Some(Ask {
         use_id: use_id.to_string(),
         questions,
+        plan: false,
     })
+}
+
+/// The tool whose call hands in a finished plan.
+pub const PLAN: &str = "ExitPlanMode";
+
+/// The ask `use_id` that the call of the tool `name` makes. `None` for another tool, and for an input it cannot read.
+pub fn read(name: &str, use_id: &str, input: &Value) -> Option<Ask> {
+    match name {
+        "AskUserQuestion" => parse(use_id, input),
+        PLAN => Some(Ask {
+            use_id: use_id.to_string(),
+            questions: vec![Question {
+                text: input["plan"].as_str().filter(|p| !p.trim().is_empty())?.to_string(),
+                header: String::new(),
+                multi: false,
+                options: vec![],
+            }],
+            plan: true,
+        }),
+        _ => None,
+    }
+}
+
+/// The yeses of Claude Code's window for a plan that the board gives, in its own words, and the mode that each one says.
+/// The others, as the one that turns on bypass permissions, stay in the pane.
+const YES: [(&str, &str); 3] = [
+    ("Yes, and use auto mode", "auto"),
+    ("Yes, auto-accept edits", "acceptEdits"),
+    ("Yes, manually approve edits", "default"),
+];
+
+/// The mode an agent goes on in after the yes `label`.
+pub fn mode(label: &str) -> Option<&'static str> {
+    YES.iter().find(|(l, _)| *l == label).map(|(_, m)| *m)
+}
+
+/// The yeses that stand in the plan's window on a pane's `screen`, in its order: the rows under its last question whose words
+/// are one of [`YES`]. None where no such window shows. Claude Code offers others where auto mode is not allowed.
+pub fn offered(screen: &str) -> Vec<Choice> {
+    let rows: Vec<&str> = screen.lines().map(str::trim).collect();
+    let Some(asks) = rows.iter().rposition(|r| *r == "Would you like to proceed?") else {
+        return vec![];
+    };
+    let label = |r: &str| {
+        let (n, label) = r.trim_start_matches(['❯', '>', ' ']).split_once(". ")?;
+        let yes = YES.iter().find(|(l, _)| *l == label)?;
+        n.bytes().all(|b| b.is_ascii_digit()).then(|| yes.0.to_string())
+    };
+    let labels = rows[asks + 1..].iter().filter_map(|r| label(r));
+    labels
+        .map(|label| Choice {
+            label,
+            description: String::new(),
+            preview: None,
+        })
+        .collect()
 }
 
 fn read_question(q: &Value) -> Option<Question> {
