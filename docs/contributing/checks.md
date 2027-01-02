@@ -288,7 +288,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | board shows the branch's pull request | `a_branch_has_the_open_pull_request_that_the_newest_status_line_names` | tui/src/data/pull.rs |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
 | messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |
-| messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once` | tests/run.sh |
+| messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once, and again when that line did not get in` | tests/run.sh |
 | messages between claudes | `the_sweep_takes_a_message_a_week_after_it_was_read_or_a_month_after_it_was_sent` | tui/src/msg.rs |
 | messages between claudes | `a body of 16384 bytes arrives whole, one byte more stores nothing, and messages sent right after each other are listed in that order` | tests/run.sh |
 | messages between claudes | `message: a send hands the board its text on stdin and wakes the agent at its address` | mods/cockpit-events/tests/message.test.ts |
@@ -297,8 +297,12 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `message: the third wake in a row tells the board that the agent takes no more` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: two wakes for one message wake the agent once and count once` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent that comes back gets one line for all that waited, and it counts as one wake` | mods/cockpit-events/tests/wakes.test.ts |
-| messages between claudes | `message: a line dropped after Esc comes after the next prompt the person sends` | mods/cockpit-events/tests/wakes.test.ts |
-| messages between claudes | `message: an agent that is closed wakes its writers, and notices that wait together wake their writer once` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a line dropped after Esc counts as not told and comes with the next prompt` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: what waits goes along with the prompt of its person, told once, and with nothing there no program runs` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: only the answer of the turn that began with its own prompt takes a line` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a prompt waits for the line one second at most, and the line then counts as not told` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a command and a prompt sent during a turn take no line, and the end of the turn tells` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: the end of a turn tells of a notice alone, below the limit, and never in a session with no person` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody` | tests/run.sh |
 | messages between claudes | `message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
