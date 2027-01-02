@@ -1482,8 +1482,8 @@ pub struct Pane {
     /// its claude pays with a key or token of its own (#3408)
     pub own_key: bool,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
-    pub turn: Option<(u64, Option<u64>)>,
-    /// What still runs behind a turn that ended, the oldest known start first. While a turn runs or waits for you, what it
+    pub turn: (Option<u64>, Option<u64>),
+    /// What still runs behind a turn that ended, the newest first ([`crate::behind::sort`]). While a turn runs or waits for you, what it
     /// runs in the background, without its agents. Empty in any other state
     pub behind: Vec<crate::behind::Behind>,
     /// When a running turn that is quiet did something last ([`crate::behind::QUIET`])
@@ -1996,15 +1996,17 @@ impl Pane {
         th.sign(self.state, self.began().map(|(t, _)| now.saturating_sub(t)))
     }
 
-    /// Since when what still runs behind the ended turn does, the oldest of it, and whether that is only when cockpit first
-    /// saw it. With nothing listed, as when it has ended and the next turn has not begun, it is the turn's end. None in any
-    /// state but [`State::Behind`].
+    /// The second from which an agent in [`State::Behind`] counts: the end of its turn, as it may work again and again beside a
+    /// task that is meant never to end. It is the start of the newest task where that is later, as for a teammate that you wake
+    /// yourself, or where the end isn't known, and whether cockpit only saw it then. None in any other state. `@cockpit_since_pane` in statusbar.conf has the same for the tabs and the borders.
     pub fn began(&self) -> Option<(u64, bool)> {
         if self.state != State::Behind {
             return None;
         }
-        let first = self.behind.first().and_then(|b| b.start.map(|t| (t, b.seen)));
-        first.or_else(|| self.turn?.1.map(|end| (end, true)))
+        let newest = self.behind.iter().find_map(|b| b.start.map(|t| (t, b.seen)));
+        newest
+            .filter(|(t, _)| Some(*t) > self.turn.1)
+            .or(self.turn.1.map(|end| (end, false)))
     }
 
     /// The command of its task `b`, when it is known.
@@ -2326,6 +2328,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     }
     if !p.behind.is_empty() {
         p.tasks = fold::commands(&path, &p.id, &mut p.behind, sessions::now());
+        // it may have found the start of one
+        crate::behind::sort(&mut p.behind);
     }
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
@@ -3421,7 +3425,7 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
 /// `named` is whether its hooks named its session.
 fn said_now(p: &Pane, named: bool, f: &[&str], roots: &[std::path::PathBuf]) -> Option<String> {
     match transcript::locate(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
-        Some(t) => fold::said_since(&t.to_string_lossy(), p.turn.map(|t| t.0), TAIL_MAX),
+        Some(t) => fold::said_since(&t.to_string_lossy(), p.turn.0, TAIL_MAX),
         // one that never got a prompt has no turn and no transcript yet
         None => (named && f[Field::Turn.i()].is_empty()).then(String::new),
     }
@@ -3529,12 +3533,14 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         desc: crate::pick::clean(f[Field::Desc.i()]).trim().to_string(),
         turn: crate::behind::turn(&own(f[Field::Turn.i()].into())),
         behind: match state {
-            State::Behind => crate::behind::parse(f[Field::Behind.i()]),
+            State::Behind => crate::behind::newest(f[Field::Behind.i()]),
             State::Running | State::NeedsInput => {
                 use crate::behind::Kind;
-                let mut all = crate::behind::parse(&own(f[Field::Behind.i()].into()));
-                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow));
-                all.sort_by_key(|b| b.start.unwrap_or(u64::MAX));
+                let mut all = crate::behind::newest(&own(f[Field::Behind.i()].into()));
+                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow | Kind::More));
+                if all.first().is_some_and(|b| b.kind == Kind::More) {
+                    all.clear();
+                }
                 all
             }
             _ => Vec::new(),

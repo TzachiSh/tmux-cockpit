@@ -71,7 +71,7 @@ fn pane_fmt(slot: &str) -> String {
 /// transcript to go by.
 fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64, steps: &mut Steps) -> Option<u64> {
     // a start that no hook saw leaves the transcript alone to go by
-    let start = crate::behind::turn(turn).map_or(0, |t| t.0);
+    let start = crate::behind::turn(turn).0.unwrap_or(0);
     let old = |t: u64| now.saturating_sub(t) >= crate::behind::QUIET_AFTER;
     // most turns end before this, so their transcripts are not read here
     if !old(start) {

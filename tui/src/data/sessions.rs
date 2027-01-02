@@ -49,7 +49,7 @@ pub struct Win {
     pub waiting: usize,
     /// Agent panes at work.
     pub running: usize,
-    /// The oldest known start of what still runs behind an agent's turn.
+    /// The earliest second from which one of its agents in `behind` counts, `@cockpit_since_pane` of statusbar.conf.
     pub began: Option<u64>,
     /// The worst agent state in the window; `Unknown` with `agents > 0` is idle.
     pub state: State,

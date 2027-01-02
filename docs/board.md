@@ -175,8 +175,12 @@ so it stays where it is when the words change. The board doesn't show the thinki
 **The commands an agent runs.** Under the description stands the command itself, in grey after a `$`, on one row that is cut at its
 end. What only leads up to it is left out, such as `cd` and `export`. With several commands at once the frame has the
 one that runs longest, and its bottom border says `1 more, i`. A command that runs in the background of a turn has a row
-of its own under the folder, `Runs`, which says `in the background`, or `>` where there is no room, with its time, or the oldest of them and `2 more, i`. When the turn has ended, what still runs stands in
-the frame, whose border says what the agent waits for: `Runs in the background` for a command, `Waits for a subagent`, `a teammate`, `a monitor` or `a workflow`. `i` lists them all in full, each with its time. Work of any kind that ended leaves the board at the next read, about a
+of its own under the folder, `Runs`, which says `in the background`, or `>` where there is no room, with its own time. Of several it is the newest, with `2 more, i`. When the turn has ended, what still runs stands in
+the frame the same way, the newest first, whose border says what the agent waits for: `Runs in the background` for a command, `Waits for a subagent`, `a teammate`, `a monitor` or `a workflow`. When the oldest of the others has run for 3 hours or more, its age stands there too, as `1 more, oldest 20h, i`, in
+plain text. In the `Runs` row it gives way where there is no room. `i` lists them all in full, the newest first, each with its
+own time. Cockpit keeps the 16 newest, or fewer with long descriptions, and `i` ends with how many more there are. Once some
+are left out, cockpit may not know when a job began. Such a job stands after the others with no time, and no `oldest` is shown. It can be an older
+command that comes back when others end, until the board finds its start in the transcript, or a new monitor or workflow, as no hook tells when one begins. Work of any kind that ended leaves the board at the next read, about a
 second later. Claude Code leaves out the end of about 1 in 100 commands of subagents, and such a row stays until the turn ends.
 
 The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
@@ -208,7 +212,7 @@ does not count it. A board opened from a pane with no agent has no `←`.
 
 **A row** has the agent's sign, its name, its account where there are two or more, its description, the sign of what it does now and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
-question. An agent that did nothing new for 12 minutes says so in yellow before that sign, as `quiet 14m`. One whose turn ended while something of it still runs has the time since that began. What runs stands in the part over the list. From 3 hours on that time is yellow. A `+` after it, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
+question. An agent that did nothing new for 12 minutes says so in yellow before that sign, as `quiet 14m`. One whose turn ended while something of it still runs has the time since the turn ended, so a watcher that never ends doesn't make it look stuck. What runs stands in the part over the list, with its own time. Each turn starts the count again, one that the background work woke too, and so does work that begins after it, such as a teammate that you wake yourself. From 3 hours on that time is yellow. A `+` after the time of something that runs, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
 gave of its work with its name, and it stands there in every state. With none it is the session's title, and with no title the
 folder. An agent that waits for you or failed has `Asks`, `Allow?` or `Failed` in red beside its time. `Allow?` is for a permission or a plan, `Asks` for the rest, also for a permission whose tool the hooks could not name. The question itself
 stands in the part over the list while you are on that agent, and `i` shows all of it. In a window of 154 columns or more a row also has the agent's newest commit, and the
@@ -226,7 +230,7 @@ list says in words what it is, and `?` lists them all.
 | `⌕⊛` | `/#` | searches the web |
 | `⊛` | `#` | opens a web page |
 | `>_` | `>_` | runs a command now |
-| `>` | `>` | its turn ended and a command still runs in the background, with that command's own time |
+| `>` | `>` | its turn ended and a command still runs in the background |
 | `★` | `s` | uses a skill |
 | `⇄` | `%` | uses a tool of an MCP server |
 | `✉→` | `m>` | writes to another agent |
@@ -234,7 +238,7 @@ list says in words what it is, and `?` lists them all.
 | `✻` | `t` | thinks, between two actions |
 
 Another tool has no sign, and neither has an agent that waits for you, failed, or waits for a monitor or a workflow. Of several things
-that still run the sign and the time are those of the oldest. A yellow `✉2` before them says that 2 messages of other agents wait for the
+that still run the sign is that of the newest. A yellow `✉2` before them says that 2 messages of other agents wait for the
 agent, and `Unread` in the part over the list says what brings them.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
@@ -249,11 +253,11 @@ with no room is cut at its end, with `…`.
 
 **What blinks.** A sign blinks between the bright and the dim shade of its color, and never goes away. A red `!` changes
 each second until you answer. A green circle works and a yellow one still runs something after its turn, both full at
-first. The yellow one is steady for 3 hours. From then on it is half, `◑`, and dims for a second every 6 seconds. From 5
-hours on it is empty, `○`, and blinks like the `!`, as the work may be stuck. That stops when the work ends, or when you open
+first. The yellow one is steady for 3 hours after that end. From then on it is half, `◑`, and dims for a second every 6 seconds. From 5
+hours on it is empty, `○`, and blinks like the `!`, as the work may be stuck. That stops when the agent takes a turn, when the work ends, or when you open
 the agent's pane in any terminal. If you opened it at 4 hours, it blinks again at 5. In the tabs and the pane borders the
 half circle is steady and the empty one blinks, where the terminal shows blinking text. Where cockpit does not know when the
-work began, the hours count from the end of the turn, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim
+turn ended, the hours count from the start of the newest work, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim
 shade is the terminal's own.
 
 **How a pane is named.** In a window of 120 columns or more a row has the agent's tmux session after its name, dim, as in

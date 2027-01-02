@@ -429,7 +429,8 @@ pub struct Held {
 const WATCHES: [&str; 2] = ["live updates for artifact", "presence on artifact"];
 
 /// What runs behind a Stop, by each entry's own `type`, with the starts that `was`, the pane's record of the turn,
-/// saw. A task whose start nobody saw counts from `now`, and later Stops keep that. Unlike [`set`] it reads every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must
+/// saw. A task whose start nobody saw counts from `now`, and later Stops keep that. Where `was` had no room for all, a task that
+/// it doesn't name can be an old one, so it has no start. Unlike [`set`] it reads every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must
 /// still hold its pane. An entry that is no object, or of a type [`TYPES`] does not hold, counts nothing. An array
 /// the walk did not keep whole, such as one cut by the read's wait (10 s), counts none, and the Stop is done, as a
 /// read that failed is (#320).
@@ -442,6 +443,8 @@ pub fn held(e: &Stop, was: &str, now: u64) -> Held {
         .and_then(|a| serde_json::from_str(a.get()).ok())
         .unwrap_or_default();
     let mut was = behind::parse(was);
+    let cut = was.iter().any(|b| b.kind == Kind::More);
+    was.retain(|b| b.kind != Kind::More);
     let (mut subs, mut mates, mut all) = (0, 0, Vec::new());
     for t in entries {
         let m = Members::of(t.get().as_bytes());
@@ -463,8 +466,9 @@ pub fn held(e: &Stop, was: &str, now: u64) -> Held {
         let id = m.id("id").unwrap_or("-").to_string();
         let was = was.iter().position(|b| b.id == id).map(|at| was.remove(at));
         let (start, seen) = match was {
-            Some(b) if b.start.is_some() => (b.start, b.seen),
-            _ => (Some(now), true),
+            Some(b) => (b.start, b.seen),
+            None if cut => (None, false),
+            None => (Some(now), true),
         };
         let words = match behind::words(&words) {
             w if w.is_empty() => program(m.get("command")).unwrap_or_default(),
@@ -555,5 +559,33 @@ mod tests {
             assert_eq!(members(&p).id("agent_id").is_some(), want, "{v}");
         }
         assert_eq!(members(r#"{"agent_id":7}"#).id("agent_id"), None);
+    }
+
+    /// Twenty shells, one begun each minute, as the board lists them. Then a new one, and a monitor, whose start no hook tells.
+    #[test]
+    fn a_full_record_keeps_the_newest_tasks_and_an_old_one_never_comes_back_as_new() {
+        let stop = |ids: std::ops::Range<u64>, was: &str, now: u64| {
+            let tasks = ids.map(|i| format!(r#"{{"id":"b{i}","type":"shell","description":"Job {i}"}}"#));
+            let new = (now > 9000).then(|| r#"{"id":"mon","type":"monitor","description":"New"}"#.to_string());
+            let tasks = tasks.chain(new);
+            let p = format!(r#"{{"background_tasks":[{}]}}"#, tasks.collect::<Vec<_>>().join(","));
+            held(&serde_json::from_str(&p).unwrap(), was, now).record
+        };
+        let listed = |record: &str| -> Vec<(String, Option<u64>)> {
+            let all = behind::newest(record).into_iter();
+            all.map(|b| (if b.kind == Kind::More { b.words } else { b.id }, b.start)).collect()
+        };
+        let jobs = |ids: std::ops::Range<u64>| ids.rev().map(|i| (format!("b{i}"), Some(1000 + 60 * i)));
+        let more = |n: u64| (n.to_string(), None);
+        let mon = || ("mon".to_string(), None);
+        let was: Vec<String> = (0..20).map(|i| format!("shell {} b{i} ", 1000 + 60 * i)).collect();
+        let first = stop(0..20, &was.join("|"), 9000);
+        assert_eq!(listed(&first), jobs(4..20).chain([more(4)]).collect::<Vec<_>>());
+        let second = stop(0..21, &format!("{first}|shell {} b20 ", 1000 + 60 * 20), 9900);
+        assert_eq!(listed(&second), jobs(6..21).chain([mon(), more(6)]).collect::<Vec<_>>());
+        // most of them end: the old ones have their place, and no start that nobody saw
+        let third = stop(3..7, &second, 9999);
+        let old = ["mon", "b5", "b4", "b3"].map(|i| (i.to_string(), None));
+        assert_eq!(listed(&third), jobs(6..7).chain(old).collect::<Vec<_>>());
     }
 }
