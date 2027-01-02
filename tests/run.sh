@@ -3818,7 +3818,7 @@ if need_tmux "the board's call to GitHub"; then :; else
 GB="cockpit-gb-$$"; SOCKS="$SOCKS $GB"; GBD=$(mktmpd); mkdir -p "$GBD/state" "$GBD/bin" "$GBD/shop"
 gb() { "$TMUX_REAL" -L "$GB" "$@"; }
 ( cd "$GBD/shop" && git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one &&
-    git branch -M pay && git remote add origin https://github.com/acme/shop.git && git update-ref refs/remotes/origin/pay HEAD &&
+    git branch -M pay && git remote add origin https://github.com/acme/shop.git && git update-ref refs/remotes/origin/pay HEAD && git branch -q -u origin/pay &&
     git worktree add -q -b secret-plan ../other ) >/dev/null 2>&1
 GBH=$(git -C "$GBD/shop" rev-parse HEAD)
 printf '#!/bin/sh\necho "$*" >> %s/calls\nsleep 300\n' "$(tq "$GBD")" > "$GBD/bin/gh"; chmod +x "$GBD/bin/gh"

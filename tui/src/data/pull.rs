@@ -1,6 +1,7 @@
 //! The open pull request of the branch an agent works on (#3439), as Claude Code's status line names it: a pane keeps what
 //! its own line said last, and the board shows an agent the newest of the panes in its folder and on its branch. No agent is
 //! told. [`super::github`] has its state, and the one of a branch that no line names.
+use crate::panel::changes::owner_repo;
 use serde_json::Value;
 
 /// The pane option with [`Said`]: `<kind> <number> <owner/repo> <folder> <branch> <second>`, `none - -` in place of the first
@@ -28,7 +29,7 @@ impl Pull {
         let number = pr["number"].as_u64().filter(|n| *n > 0)?;
         let repo = pr["url"].as_str().filter(|_| !merge).and_then(|url| {
             let (repo, _) = url.strip_prefix("https://github.com/")?.split_once("/pull/")?;
-            crate::panel::changes::owner_repo(repo)
+            owner_repo(repo)
         });
         Some(Pull {
             merge,
@@ -46,9 +47,9 @@ impl Pull {
         }
     }
 
-    /// Its repo and its number, for one on github.com.
+    /// Its repo and its number, for one on github.com. GitHub's numbers have 31 bits.
     pub fn github(&self) -> Option<(&str, u64)> {
-        (!self.merge && self.repo != "-").then_some((&self.repo, self.number))
+        (!self.merge && self.repo != "-" && self.number <= i32::MAX as u64).then_some((&self.repo, self.number))
     }
 
     /// Whether it is the one with `number` in `repo`, an `owner/repo` on github.com, which ignores the case of both names.
@@ -104,7 +105,7 @@ impl Said {
             "pr" | "mr" => Some(Pull {
                 merge: kind == "mr",
                 number: number.parse().ok()?,
-                repo: repo.into(),
+                repo: if repo == "-" { repo.into() } else { owner_repo(repo)? },
             }),
             _ => return None,
         };

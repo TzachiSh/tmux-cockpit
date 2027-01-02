@@ -133,33 +133,40 @@ struct Local {
 impl Local {
     /// The branch `branch` of the repo in `root`. Runs nothing that the repo configures.
     fn of(root: &str, branch: &str, at: u64) -> Local {
+        let refs = |args: &[&str]| {
+            let git = capture::spawn_git(root, &[], &[&["for-each-ref"], args].concat());
+            capture::wait(git, Instant::now() + Duration::from_secs(1)).ok().unwrap_or_default()
+        };
         let (here, far) = (format!("refs/heads/{branch}"), format!("refs/remotes/origin/{branch}"));
-        let args = [
-            "for-each-ref",
-            "--format=%(refname) %(objectname) %(upstream)",
-            here.as_str(),
-            far.as_str(),
-        ];
-        let git = capture::spawn_git(root, &[], &args);
-        let said = capture::wait(git, Instant::now() + Duration::from_secs(1)).ok().unwrap_or_default();
-        let (mut pushed, mut commits, mut there) = (false, vec![], branch.to_string());
-        for row in said.lines() {
-            let [name, commit, upstream] = row.splitn(3, ' ').collect::<Vec<_>>()[..] else {
-                continue;
-            };
-            // after the merge the remote's branch can be gone, and the branch here still names it
-            pushed |= name == far || (name == here && upstream == far);
-            if name == here || name == far {
-                commits.push(commit.to_string());
-            }
-            if let Some(b) = upstream.strip_prefix("refs/remotes/origin/").filter(|_| name == here) {
-                there = b.into();
+        let main = "refs/remotes/origin/HEAD";
+        let said = refs(&["--format=%(refname) %(objectname) %(upstream) %(symref)", &here, &far, main]);
+        let row = |of: &str| {
+            let row = said.lines().filter_map(|r| r.strip_prefix(of)?.strip_prefix(' ')).next()?;
+            <[&str; 3]>::try_from(row.split(' ').collect::<Vec<_>>()).ok()
+        };
+        let Some([now, upstream, _]) = row(&here) else {
+            return Local { at, ..Local::default() };
+        };
+        let there = upstream.strip_prefix("refs/remotes/origin/").unwrap_or(branch);
+        let mut commits = vec![now.to_string()];
+        let mut pushed = upstream == far;
+        if let Some([last, ..]) = row(&far) {
+            // a ref of this name can be left from an older branch, or be another person's. It is this branch's own work when
+            // the branch has its commit and the default branch hasn't. With no known default branch nobody can tell
+            let has = refs(&["--format=%(refname)", "--contains", last, &here, main]);
+            let has = |r: &str| has.lines().any(|l| l == r);
+            let default = row(main).map(|[_, _, at]| at);
+            let own = has(&here) && default.is_some() && !has(main);
+            pushed |= own && (upstream.is_empty() || default == Some(upstream));
+            // GitHub can be ahead. Else a branch that was set to another commit is used again
+            if pushed && (own || !refs(&["--format=%(refname)", "--merged", last, &here]).is_empty()) {
+                commits.push(last.to_string());
             }
         }
         Local {
             repo: pushed.then(|| origin(root)).flatten().and_then(|u| github_repo(&u)),
             commits,
-            there,
+            there: there.into(),
             at,
         }
     }
@@ -578,49 +585,101 @@ mod tests {
         (gh, dir)
     }
 
-    fn pr(n: u64, state: &str, fork: bool, commit: char) -> String {
-        let commit = commit.to_string().repeat(40);
+    fn pr(n: u64, state: &str, fork: bool, commit: &str) -> String {
         format!(
             r#"{{"number":{n},"state":"{state}","isCrossRepository":{fork},"headRefName":"pay","headRefOid":"{commit}",
                 "closingIssuesReferences":{{"nodes":[{{"number":3,"repository":{{"nameWithOwner":"Acme/Shop"}}}}]}}}}"#
         )
     }
 
-    /// What the board shows for the branch `pay`, at the commit `b`, by GitHub's open and ended pull requests of that name.
-    fn shows(tag: &str, open: &[String], ended: &[String]) -> Option<(String, State, Vec<String>)> {
+    /// A repo whose branch `pay` is made by `script`, after one commit on the default branch of `origin`.
+    fn repo(tag: &str, script: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cockpit-github-repo-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let start = "set -e; git init -q -b main; git remote add origin https://github.com/acme/shop.git
+            c() { git commit -q --allow-empty -m \"$1\"; }; far() { git update-ref refs/remotes/origin/$1 $2; }
+            c one; far main main; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main\n";
+        let mut sh = std::process::Command::new("sh");
+        for (k, _) in std::env::vars().filter(|(k, _)| k.starts_with("GIT_")) {
+            sh.env_remove(k);
+        }
+        sh.args(["-c", &format!("{start}{script}")]).current_dir(&dir).env("HOME", &dir);
+        for who in ["AUTHOR", "COMMITTER"] {
+            sh.env(format!("GIT_{who}_NAME"), "t").env(format!("GIT_{who}_EMAIL"), "t@t");
+        }
+        assert!(sh.status().unwrap().success());
+        dir
+    }
+
+    /// What the board shows for the branch `pay` of the repo that `script` makes, by GitHub's open and ended pull requests of
+    /// that name. In these, `OLD` is the commit of the tag `old`, and `NOW` that of the branch on GitHub.
+    fn shows(tag: &str, script: &str, open: &[String], ended: &[String]) -> Option<(String, State, Vec<String>)> {
+        let root = repo(tag, script);
+        let commit = |name: &str| {
+            let git = capture::spawn_git(root.to_str().unwrap(), &[], &["rev-parse", "--verify", "-q", name]);
+            let got = capture::wait(git, Instant::now() + Duration::from_secs(20))
+                .ok()
+                .unwrap_or_default();
+            got.trim().to_string()
+        };
+        let (old, now) = (commit("old"), commit("refs/remotes/origin/pay"));
         let list = |l: &[String]| format!(r#"{{"totalCount":{},"nodes":[{}]}}"#, l.len(), l.join(","));
         let reply = format!(r#"{{"data":{{"r0":{{"isFork":false,"o0":{},"e0":{}}}}}}}"#, list(open), list(ended));
-        let (gh, dir) = rig(tag, &reply);
-        let branches = BTreeSet::from([("acme/shop".to_string(), "pay".to_string())]);
+        let (gh, dir) = rig(tag, &reply.replace("OLD", &old).replace("NOW", &now));
+        let local = Local::of(root.to_str().unwrap(), "pay", 0);
+        let branches = local.repo.iter().map(|r| (r.clone(), "pay".to_string())).collect();
         ask(&gh, &dir.join("kept"), &BTreeSet::new(), &branches, 1000).unwrap();
-        let kept = Kept::read(&dir.join("kept/state.json")).unwrap();
-        let local = Local {
-            repo: Some("acme/shop".into()),
-            commits: vec!["b".repeat(40)],
-            there: "pay".into(),
-            at: 0,
-        };
+        let kept = Kept::read(&dir.join("kept/state.json")).unwrap_or_default();
         let got = kept
             .by_name(&local, "pay")
             .map(|(p, i)| (p.name(), i.known.state, i.known.closes.clone()));
         std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
         got
     }
 
     #[test]
-    fn a_branch_never_has_the_pull_request_of_a_fork_or_of_an_older_branch_with_its_name() {
-        let (open, old, now) = (pr(9, "OPEN", false, 'a'), pr(5, "MERGED", false, 'a'), pr(7, "MERGED", false, 'b'));
-        let fork = pr(8, "OPEN", true, 'b');
+    fn a_branch_never_has_the_pull_request_of_a_fork_or_of_another_branch_with_its_name() {
+        let (open, old, now) = (
+            pr(9, "OPEN", false, "NOW"),
+            pr(5, "MERGED", false, "OLD"),
+            pr(7, "MERGED", false, "NOW"),
+        );
+        let fork = pr(8, "OPEN", true, "NOW");
         let is = |n: &str, state, closes: &[&str]| Some((n.to_string(), state, closes.iter().map(|c| c.to_string()).collect::<Vec<_>>()));
+        // pushed without -u, and a commit on top
+        let pushed = "git switch -q -c pay; c two; git tag old; c three; far pay pay; c four";
         assert_eq!(
-            shows("open", &[open.clone(), fork.clone()], std::slice::from_ref(&now)),
+            shows("open", pushed, &[open.clone(), fork.clone()], std::slice::from_ref(&now)),
             is("#9", State::Open, &["#3"])
         );
-        assert_eq!(shows("fork", std::slice::from_ref(&fork), &[]), None);
-        assert_eq!(shows("again", &[], std::slice::from_ref(&old)), None);
-        assert_eq!(shows("ended", &[], &[old, now.clone()]), is("#7", State::Merged, &[]));
-        assert_eq!(shows("two", &[open, pr(10, "OPEN", false, 'b')], &[]), None);
-        assert_eq!(shows("twice", &[], &[now, pr(11, "CLOSED", false, 'b')]), None);
+        assert_eq!(shows("fork", pushed, std::slice::from_ref(&fork), &[]), None);
+        assert_eq!(shows("again", pushed, &[], std::slice::from_ref(&old)), None);
+        assert_eq!(shows("ended", pushed, &[], &[old, now.clone()]), is("#7", State::Merged, &[]));
+        assert_eq!(shows("two", pushed, &[open.clone(), pr(10, "OPEN", false, "NOW")], &[]), None);
+        assert_eq!(shows("twice", pushed, &[], &[now.clone(), pr(11, "CLOSED", false, "NOW")]), None);
+        // a ref of that name that is not this branch's: left from before, squashed or merged, or another person's
+        let left = "git switch -q -c pay; c two; far pay pay; git switch -q main;";
+        let (squashed, merged) = ("c squash; far main main;", "git merge -q --no-ff -m merge pay; far main main;");
+        for (tag, script) in [
+            ("squashed", format!("{left} {squashed} git switch -q -C pay; c new")),
+            ("merged", format!("{left} {merged} git switch -q -C pay; c new")),
+            (
+                "other-name",
+                format!("{left} far pay-2 main; git switch -q -C pay; c new; git branch -q -u origin/pay-2"),
+            ),
+        ] {
+            assert_eq!(
+                shows(tag, &script, std::slice::from_ref(&open), std::slice::from_ref(&now)),
+                None,
+                "{tag}"
+            );
+        }
+        // and one branch whose ref is its upstream: it ended there, and then it was set to the default branch for new work
+        let reset = format!("{left} {squashed} git switch -q pay; git branch -q -u origin/pay");
+        assert_eq!(shows("ends", &reset, &[], std::slice::from_ref(&now)), is("#7", State::Merged, &[]));
+        assert_eq!(shows("reset", &format!("{reset}; git reset -q --hard main"), &[], &[now]), None);
     }
 
     #[test]
