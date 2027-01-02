@@ -103,7 +103,7 @@ writes why to its log
 It is cut to fit beside `not updated for 12s`. A failed read keeps the message of the last good one, and
 only `not updated` then says that it may be old.
 
-**Accounts.** With two accounts or more, each row names the account that pays for the agent after its name, and the part over the list
+**Accounts.** With two accounts or more, each row names the account that pays for the agent, before its description, and the part over the list
 names it before the branch: `main`, or `account 2` for the folder `~/.claude-2`. In a list of less than 72 columns, as on a phone, only
 the part over the list names it. Where nobody can tell, it says `account ?`, never another name, and `i` says why. It also shows the
 account's email. [accounts.md](accounts.md) says what cockpit goes by.
@@ -260,15 +260,16 @@ half circle is steady and the empty one blinks, where the terminal shows blinkin
 turn ended, the hours count from the start of the newest work, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim
 shade is the terminal's own.
 
-**How a pane is named.** A row has the agent's name, and its tmux session in a dim column of its own. With all agents in one
-session there is no such column. The column is as wide as the longest session, up to 11 cells, and up to 24 in a window of 120
-columns or more. It gets its width when the board opens or sorts, so no column moves in between. A longer name is cut at its end. Only
-sessions that would look the same then keep their ends too, as `shop-fr…web` and `shop-fr…app`. In a window of less than 57 columns the rows
-have no description, `quiet 14m` is `quiet` there, and a word such as `Asks` stands in the place of the action's sign. Two
-agents of one name in one session have their project behind the name, as in `Builder · web`, or its first words where they are
-enough to tell the two apart. Where the room is short, the project is cut before the name. A message names an agent by its name alone, with the session
-behind it where two in different sessions have the same one. A pane with no name shows its description there, else its title,
-else its folder.
+**How a pane is named.** A row has the agent's name, and its tmux session in a dim column of its own. With all agents in one session there is no such
+column. The column is as wide as the longest session, up to 11 cells, and up to 24 where the list is 106 cells wide, as in a window of 120 columns.
+Beside an agent's live screen the list is narrower. The column gets its width when the board opens or sorts, so no column moves in between. A longer
+name is cut at its end. Only sessions that would look the same then keep their ends too, as `shop-fr…web` and `shop-fr…app`, or the start of each word
+that differs, as `cus…bac-api`. Where no such cut tells them apart, a number stands at the end, as in `cus…1`, and a session keeps its number while
+the board is open. In a window of less than 57 columns the rows of two sessions or more have no description, `quiet 14m` is `quiet` there, and a word
+such as `Asks` stands in the place of the action's sign. Two agents of one name in one session have their project behind the name, as in `Builder ·
+web`, or its first words where they are enough to tell the two apart. Where the room is short, the name is cut for it, and then the project in the way
+the sessions are, so the two rows never look the same. A message names an agent by its name alone, with the session behind it where two in different
+sessions have the same one. A pane with no name shows its description there, else its title, else its folder.
 
 **Order.** The list has four parts with an empty row between them: the ones that need you, the ones that work, the ones that finished but left something running, and the ones under the done line.
 On top of those that need you stand the agents that wait for you, then the ones that failed, then the ones whose empty circle blinks like the `!`. Such an agent goes back to the others with something

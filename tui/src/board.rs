@@ -13,14 +13,14 @@ use crate::data::{
 };
 use crate::push::Push;
 use crate::refused::Refused;
-use crate::theme::{Glyphs, SINCE, Theme};
+use crate::theme::{Glyphs, SINCE, Theme, head};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
@@ -169,14 +169,14 @@ fn sorted(mut ps: Vec<Pane>, stuck: impl Fn(&Pane) -> bool) -> Vec<Pane> {
     ps
 }
 
-/// The cells of the longest session of `ps`, 0 when all are in one: then no row names it.
-pub fn sessions_w(ps: &[Pane]) -> usize {
-    let one = ps.iter().all(|p| session(p) == session(&ps[0]));
-    if one {
-        0
-    } else {
-        ps.iter().map(|p| session(p).width()).max().unwrap_or(0)
-    }
+/// The sessions that the rows of the list name.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Sessions {
+    /// the cells of the longest one, 0 when all agents are in one: then no row names it. It is set with the order, so that no
+    /// column moves while the board is open
+    w: usize,
+    /// each that the board has seen, in the order it came, so that the number of one never changes ([`cut_apart`])
+    names: Vec<String>,
 }
 
 /// The agents that are done get their digits when the tiles first draw them: the ones after `last`, as a new agent does
@@ -2336,9 +2336,8 @@ pub struct Nav {
     held: Option<(String, usize)>,
     /// the clock of the read, in epoch seconds
     pub clock: u64,
-    /// the cells of the longest session, 0 with one session alone. It is set with the order ([`sessions_w`]), so that no column
-    /// moves while the board is open
-    pub sessions_w: usize,
+    /// the sessions that the rows name
+    sessions: Sessions,
     /// the board's part of the screen, as [`Nav::settle`] got it last
     area: Rect,
     /// the rows the list shows there. With `gaps` and `found` it is the one answer that the draw, the keys and the taps take:
@@ -2388,7 +2387,7 @@ impl Nav {
             page: None,
             held: None,
             clock: 0,
-            sessions_w: 0,
+            sessions: Sessions::default(),
             area: Rect::default(),
             room: 0,
             wants: None,
@@ -2422,6 +2421,23 @@ impl Nav {
             rows.retain(|r| *r != Row::Gap);
         }
         rows
+    }
+
+    /// Takes in the sessions of the panes read, which the board `sorts` now or not.
+    pub fn meet(&mut self, ps: &[Pane], sorts: bool) {
+        let mut new: Vec<&str> = ps
+            .iter()
+            .map(session)
+            .filter(|s| !self.sessions.names.iter().any(|n| n == s))
+            .collect();
+        new.sort_unstable();
+        new.dedup();
+        self.sessions.names.extend(new.into_iter().map(String::from));
+        if sorts {
+            let one = ps.iter().all(|p| session(p) == session(&ps[0]));
+            let longest = ps.iter().map(|p| session(p).width()).max().unwrap_or(0);
+            self.sessions.w = if one { 0 } else { longest };
+        }
     }
 
     /// Works out the room of the list and whether it has its gaps.
@@ -2802,26 +2818,62 @@ fn account(p: &Pane) -> Option<String> {
     p.account.as_deref().map(crate::data::accounts::shown)
 }
 
-/// The agent as a message and a row in `w` columns name it: its name, and behind it what tells it from the others of `ps`. That
-/// is its session where another has the same name, unless a `column` has it. With two of one name in one session it is the
-/// first words of its project that no other of them starts with, such as `tmux` for tmux-tools beside blueprint.
-fn row_label(p: &Pane, ps: &[Pane], g: &Glyphs, column: bool, w: usize) -> String {
-    let name = p.full_label().name(g);
+/// What tells agent `p` from the others of `ps` with its name `name`, `""` for nothing. That is its session where another has the same
+/// name, unless a `column` has it. With two of one name in one session it is the first words of its project that no other of
+/// them starts with, such as `tmux` for tmux-tools beside blueprint.
+fn told_by(p: &Pane, name: &str, ps: &[Pane], g: &Glyphs, column: bool) -> String {
     let twins: Vec<&Pane> = ps.iter().filter(|o| o.id != p.id && o.full_label().name(g) == name).collect();
     let near: Vec<String> = twins.iter().filter(|o| session(o) == session(p)).map(|o| place_of(o).0).collect();
     let whole = place_of(p).0;
     // a project that they all share tells nothing
-    let behind = if near.iter().any(|t| *t != whole) {
+    if near.iter().any(|t| *t != whole) {
         let ends = whole.match_indices(['-', '_', '.', ' ']).map(|(i, _)| i).filter(|i| *i > 0);
         let short = ends.map(|i| &whole[..i]).find(|s| !near.iter().any(|t| t.starts_with(s)));
-        short.unwrap_or(&whole)
+        short.unwrap_or(&whole).to_string()
     } else if !column && twins.iter().any(|o| session(o) != session(p)) {
-        session(p)
+        session(p).to_string()
     } else {
-        ""
-    };
-    beside(&name, behind, g, w)
+        String::new()
+    }
 }
+
+/// The agent as a message and a row in `w` columns name it: its name, and behind it what tells it from the others of `ps`
+/// ([`told_by`]), which never goes. The name gives way to it first, and then both are cut so that no two rows look the same.
+fn row_label(p: &Pane, ps: &[Pane], g: &Glyphs, column: bool, w: usize) -> String {
+    let name = p.full_label().name(g);
+    let behind = told_by(p, &name, ps, g, column);
+    if behind.is_empty() {
+        return g.trunc(&name, w);
+    }
+    let sep = format!(" {} ", g.dot);
+    let whole = format!("{name}{sep}{behind}");
+    if whole.width() <= w {
+        return whole;
+    }
+    let (mut names, mut behinds) = (BTreeSet::new(), BTreeSet::new());
+    for o in ps.iter().filter(|o| !column || session(o) == session(p)) {
+        let its = o.full_label().name(g);
+        let told = told_by(o, &its, ps, g, column);
+        if !told.is_empty() {
+            if its == name {
+                behinds.insert(told);
+            }
+            names.insert(its);
+        }
+    }
+    let room = w.saturating_sub(sep.width());
+    let longest = behinds.iter().map(|b| b.width()).max().unwrap_or(0);
+    let most = longest.min(room.saturating_sub(name.width().min(NAME_LEAST)));
+    let cut = |of: &BTreeSet<String>, text: &str, w: usize| {
+        let of: Vec<&str> = of.iter().map(String::as_str).collect();
+        cut_apart(&of, w, g).remove(text).unwrap_or_default()
+    };
+    let behind = cut(&behinds, &behind, most);
+    format!("{}{sep}{behind}", cut(&names, &name, room.saturating_sub(most)))
+}
+
+/// The least of its name that a row keeps before its project.
+const NAME_LEAST: usize = 4;
 
 /// `name` and `behind` in `w` columns. Of a label that is too long `behind` is cut first, and goes whole before the name is.
 fn beside(name: &str, behind: &str, g: &Glyphs, w: usize) -> String {
@@ -2869,17 +2921,14 @@ fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
     Some(Span::styled(format!("{}{call}", g.panel), Style::new().fg(c)))
 }
 
-/// The texts of the sessions `names`, each there once, in `w` cells. A name is cut at its end. Those that would look the same
-/// then keep what tells them apart too, as `shop-fr…web` and `shop-fr…app` do.
+/// The texts of `names`, each there once, in `w` cells. A name is cut at its end. Those that would look the same then keep
+/// what tells them apart too: the end, as in `shop-fr…web` and `shop-fr…app`, or the start of each word that differs, as in
+/// `cus…bac-api`. Where neither does, the name's number in the list stands there.
 fn cut_apart<'a>(names: &[&'a str], w: usize, g: &Glyphs) -> HashMap<&'a str, String> {
-    let apart = |cut: &[String]| cut.iter().collect::<HashSet<_>>().len() == cut.len();
+    const ENDS: [char; 3] = ['-', '_', ' '];
     let plain: Vec<String> = names.iter().map(|n| g.trunc(n, w)).collect();
-    let twins = |i: usize| {
-        (0..names.len())
-            .filter(move |&o| o != i)
-            .filter(|&o| plain[o] == plain[i])
-            .collect::<Vec<_>>()
-    };
+    let twins = |i: usize| (0..names.len()).filter(|&o| o != i && plain[o] == plain[i]).collect::<Vec<_>>();
+    let room = w.saturating_sub(g.ellipsis.width() + CUT_HEAD.min(w.saturating_sub(1) / 2));
     // the end of name `i`, from the word on in which it is no longer the same as its twins
     let end = |i: usize, last: bool| {
         let name = names[i];
@@ -2888,34 +2937,44 @@ fn cut_apart<'a>(names: &[&'a str], w: usize, g: &Glyphs) -> HashMap<&'a str, St
             differ.map_or(name.len().min(names[o].len()), |((at, _), _)| at)
         });
         let at = if last { same.max() } else { same.min() }.unwrap_or(0);
-        let room = w.saturating_sub(g.ellipsis.width() + SESSION_HEAD);
-        let word = name[..at].rfind(['-', '_', ' ']).map_or(0, |i| i + 1);
+        let word = name[..at].rfind(ENDS).map_or(0, |i| i + 1);
         g.trunc(&name[if name[word..at].width() < room { word } else { at }..], room)
+    };
+    // as much of each word in which it differs as all of them have room for
+    let words = |i: usize| {
+        let of = |i: usize| names[i].split(ENDS).collect::<Vec<_>>();
+        let others: Vec<Vec<&str>> = twins(i).into_iter().map(of).collect();
+        let differ = of(i)
+            .into_iter()
+            .enumerate()
+            .filter(|(k, word)| others.iter().any(|o| o.get(*k) != Some(word)));
+        let differ: Vec<&str> = differ.map(|(_, word)| word).collect();
+        let cut = |k: usize| differ.iter().map(|word| head(word, k)).collect::<Vec<_>>().join("-");
+        (1..=room).rev().map(cut).find(|c| c.width() <= room).unwrap_or_default()
     };
     let with = |end: &dyn Fn(usize) -> String| -> Vec<String> {
         let cut = |i: usize| {
             let end = end(i);
             format!("{}{end}", g.trunc(names[i], w.saturating_sub(end.width())))
         };
-        (0..names.len())
-            .map(|i| if twins(i).is_empty() { plain[i].clone() } else { cut(i) })
-            .collect()
+        let all = 0..names.len();
+        all.map(|i| if twins(i).is_empty() { plain[i].clone() } else { cut(i) }).collect()
     };
-    let cut = [with(&|i| end(i, true)), with(&|i| end(i, false))]
-        .into_iter()
-        .find(|cut| apart(cut));
-    // what tells them apart has no room
+    let ways: [&dyn Fn(usize) -> String; 3] = [&|i| end(i, true), &|i| end(i, false), &words];
+    let apart = |cut: &Vec<String>| cut.iter().collect::<HashSet<_>>().len() == cut.len();
+    let cut = ways.into_iter().map(with).find(apart);
     let cut = cut.unwrap_or_else(|| with(&|i| (i + 1).to_string()));
     names.iter().copied().zip(cut).collect()
 }
 
-/// The least of its start that a session keeps before its end.
-const SESSION_HEAD: usize = 3;
+/// The least of its start that a name keeps before its end, where there is room.
+const CUT_HEAD: usize = 3;
 
 /// The sign and a space, before the name.
 const SIGN_W: usize = 2;
-/// The name's column, a space behind it counted, in a list of at least the width before it.
-const NAME_W: [(usize, usize); 4] = [(FULL_FROM, 26), (WIDE_FROM, 20), (TEXT_FROM, 17), (0, 15)];
+/// The name's column, a space behind it counted, in a list of at least the width before it: with a column for the session,
+/// and with none.
+const NAME_W: [(usize, usize, usize); 4] = [(FULL_FROM, 26, 34), (WIDE_FROM, 20, 26), (TEXT_FROM, 17, 20), (0, 15, 16)];
 /// From this width, that of the list in a window of 120 columns, a session has more room, and a row its pull request.
 const FULL_FROM: usize = 106;
 /// The most of a session's name that a row has, from [`FULL_FROM`] on and under it.
@@ -2959,11 +3018,12 @@ struct Look<'a> {
 }
 
 impl<'a> Look<'a> {
-    /// `sessions_w` and `account_w`: the cells of the longest session and account of the list, 0 with none to tell.
-    fn new(ps: &'a [Pane], (lead, w): (usize, usize), sessions_w: usize, account_w: usize, now: u64, th: &'a Theme) -> Self {
+    /// `known`: the sessions, and `account_w`: the cells of the longest account of the list, 0 with none to tell.
+    fn new(ps: &'a [Pane], (lead, w): (usize, usize), known: &'a Sessions, account_w: usize, now: u64, th: &'a Theme) -> Self {
         // the name's column goes by the window alone, so that nothing moves when an agent comes or goes
-        let name_w = NAME_W.iter().find(|(from, _)| w >= *from).map_or(0, |n| n.1);
-        let session_w = match sessions_w {
+        let name_w = NAME_W.iter().find(|(from, ..)| w >= *from);
+        let name_w = name_w.map_or(0, |n| if known.w > 0 { n.1 } else { n.2 });
+        let session_w = match known.w {
             0 => 0,
             s if w < TEXT_FROM => (s + 1).min(w.saturating_sub(SIGN_W + name_w + WORD_AND_TIME_W)),
             s => s.min(if w >= FULL_FROM { SESSION_W.0 } else { SESSION_W.1 }) + 2,
@@ -2972,9 +3032,7 @@ impl<'a> Look<'a> {
         let account_w = if w >= WIDE_FROM && account_w > 0 { account_w + 2 } else { 0 };
         // the text gives way to the account, as long as it has room to do so
         let account_w = account_w.min(w.saturating_sub(SIGN_W + name_w + session_w + ACT_W + TIME_W + TEXT_MIN));
-        let names: HashSet<&str> = ps.iter().filter(|_| session_w > 0).map(session).collect();
-        let mut names: Vec<&str> = names.into_iter().collect();
-        names.sort_unstable();
+        let names: Vec<&str> = known.names.iter().filter(|_| session_w > 0).map(String::as_str).collect();
         let sessions = cut_apart(&names, session_w.saturating_sub(if w < TEXT_FROM { 1 } else { 2 }), &th.g);
         Self {
             ps,
@@ -3279,7 +3337,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             .map(|a| a.width().max(crate::data::accounts::shown(crate::data::accounts::UNSEEN).width()))
             .max()
             .unwrap_or(0);
-        let look = Look::new(v.panes, (lead, w - lead), nav.sessions_w, account_w, nav.clock, th);
+        let look = Look::new(v.panes, (lead, w - lead), &nav.sessions, account_w, nav.clock, th);
         let lines: Vec<Line> = rows[top..last]
             .iter()
             .enumerate()
@@ -5787,9 +5845,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         dirty = true;
                     }
                 }
-                if sorts && last_num.is_some() {
-                    nav.sessions_w = sessions_w(&panes);
-                }
+                nav.meet(&panes, sorts && last_num.is_some());
                 // #1506: a question closes when it goes or another takes its place
                 if ok && let Some(a) = &mut nav.ask {
                     let was = a.clone();

@@ -483,6 +483,68 @@ fn the_list_never_moves_by_itself() {
     assert_eq!(nav.list_room(&ps, under), 3);
 }
 
+/// Two agents of one name in one session have their project on the row, and it is never dropped: the name is cut for it, and
+/// then the project so that the rows differ. With one session alone, and with a column for the sessions.
+#[test]
+fn two_agents_of_one_name_never_look_the_same() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let pairs = [
+        ("Builder", ["infra", "store"]),
+        ("Orchestrator", ["blueprint", "webshop"]),
+        (
+            "Orchestrator-of-the-north",
+            ["customer-portal-backend-api", "customer-portal-backend-web"],
+        ),
+        (
+            "Orchestrator-of-the-south",
+            ["customer-portal-backend-api", "customer-portal-frontend-api"],
+        ),
+    ];
+    for (w, other) in [(44, None), (44, Some("notes:0")), (97, None), (97, Some("notes:0"))] {
+        let mut ps = vec![];
+        for (k, (name, project)) in pairs.iter().flat_map(|(n, ps)| ps.iter().map(move |p| (n, p))).enumerate() {
+            let mut p = pane(&format!("%{k}"), &format!("main:{k}"), name, "running");
+            p.dir = format!("/src/{project}");
+            ps.push(p);
+        }
+        ps.extend(other.map(|at| pane("%20", at, "release", "running")));
+        let ps = board::arrange(&[], ps, &mut None, NOW);
+        let mut nav = board::Nav::new("%0".into());
+        nav.meet(&ps, true);
+        nav.settle(&ps, Rect::new(0, 0, w, 40));
+        let v = board::View {
+            panes: &ps,
+            pvs: &[],
+            th: &th,
+            sel: 0,
+            top: 0,
+            clock: NOW,
+            note: None,
+            help: None,
+            go: None,
+            stale: None,
+            lost: false,
+            never: false,
+            cause: None,
+            list: Some(&nav),
+            confirm: None,
+            poll_err: "",
+        };
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 40)).unwrap();
+        t.draw(|f| {
+            board::render(f, f.area(), &v);
+        })
+        .unwrap();
+        let cells: Vec<&str> = t.backend().buffer().content().iter().map(ratatui::buffer::Cell::symbol).collect();
+        // with no mark, as the first row is lit
+        let lines = cells.chunks(w.into()).map(|l| l[3..].concat());
+        let named = |l: &String| ["· inf", "· sto", "· blu", "· web", "· cu"].iter().any(|p| l.contains(p));
+        let rows: Vec<String> = lines.filter(named).collect();
+        let apart: std::collections::HashSet<&String> = rows.iter().collect();
+        assert_eq!((rows.len(), apart.len()), (8, 8), "{w}: {rows:#?}");
+    }
+}
+
 /// An agent whose turn ended with an old watcher left has a full circle, from 3 hours after that on a half one and from 5 an
 /// empty one. The frame names the newest task with its own time, and the age of an old one beside it. The half circle dims for
 /// one second of six and the empty one for every other, until someone opens the pane. One opened at 4 hours calls again at 5.
