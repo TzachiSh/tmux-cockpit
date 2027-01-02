@@ -474,16 +474,16 @@ keeps the text. When the last send went through and an earlier text was not sent
 says `cockpit: sent. An earlier text wasn't: pick it with prefix =`, so the sent one is not sent twice.
 
 Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, ^C, a HUP
-or TERM, or a terminal that hangs up, and with it the screen the panel was on (#3010). The binary writes it
-once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
-the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept and a line `pane` when that is more than answers or a form that `Esc` left, and `$COCKPIT_ACTION.keep`, the hidden
-panel's body on that screen, unless an ask opened beside a hidden panel, the body tops the hidden panel's cap or it
-can't be read back. The body is stamped at the write. A hangup writes the text the loop last
-held in memory, so no key press writes anything. A write that fails removes what it made, and
-the binary exits 1, so the wrapper says the panel failed. The wrapper makes the pane's kept
-file from `.keep` and `.draft` ([panel.md](../panel.md#what-a-closed-panel-keeps)), and says the words with the way back,
-`cockpit: words kept · prefix f on api:0`, and the next panel key brings it
-back. When that file can't be written, `.draft` goes to a tmux buffer as an unsent text does.
+or TERM, or a terminal that hangs up, and with it the screen the panel was on (#3010). The binary writes the
+pane's kept file, which `COCKPIT_PANEL_KEPT` names ([panel.md](../panel.md#what-a-closed-panel-keeps)): while the
+panel is open, at a pause of 300 ms and at the latest 2 s after a change, and once more as it leaves (#3428). The
+body is stamped at the write, and a hangup writes what the loop last held in memory. Beside it the binary writes
+`$COCKPIT_ACTION.words`, one line of what is kept, and the wrapper says it with the way back,
+`cockpit: words kept · prefix f on api:0`. The next panel key brings the work back. The binary writes
+`$COCKPIT_ACTION.draft`, the text alone, created fresh at 0600, only when the kept file can't take the work: an ask
+opened beside a hidden panel, the body tops the hidden panel's cap or can't be read back, another panel wrote the
+file, or the write failed. The wrapper puts `.draft` into a tmux buffer as an unsent text. When that write fails
+too, the binary exits 1, so the wrapper says the panel failed.
 
 ## Exit codes
 
