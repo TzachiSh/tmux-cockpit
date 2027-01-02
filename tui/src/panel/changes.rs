@@ -378,6 +378,19 @@ pub fn github_repo(url: &str) -> Option<String> {
     owner_repo(rest.strip_suffix(".git").unwrap_or(rest))
 }
 
+/// What git is asked for the address of a repo's remote `origin`.
+const ORIGIN: [&str; 3] = ["config", "--get", "remote.origin.url"];
+/// How long [`origin`] waits for git.
+const ORIGIN_BUDGET: Duration = Duration::from_secs(1);
+
+/// The address of the remote `origin` of the repo that the folder `dir` is in. None with no such remote, and when git gives
+/// no answer in time. The repo's config runs nothing ([`capture::spawn_git`]).
+pub(crate) fn origin(dir: &str) -> Option<String> {
+    let git = Path::new(dir).is_absolute().then(|| capture::spawn_git(dir, &[], &ORIGIN))?;
+    let said = capture::wait(git, Instant::now() + ORIGIN_BUDGET).ok()?;
+    Some(said.trim().to_string()).filter(|u| !u.is_empty())
+}
+
 /// `text` when it is an `owner/repo` of github.com and nothing else.
 pub(crate) fn owner_repo(text: &str) -> Option<String> {
     let (owner, repo) = text.split_once('/')?;
@@ -510,7 +523,7 @@ impl Collector {
         let key = repo_key(&top);
         c.seen = self.store.as_deref().and_then(|s| read_seen(s, &key));
         let branch = capture::spawn_git(&top, &[], &gitsafe::BRANCH);
-        let url = capture::spawn_git(&top, &[], &["config", "--get", "remote.origin.url"]);
+        let url = capture::spawn_git(&top, &[], &ORIGIN);
         // HEAD by the one reading of it (#2277), inside the same budget
         let head = gitsafe::head(|a| match capture::wait(capture::spawn_git(&top, &[], a), end) {
             Ran::Ok(s) => Ok((Some(0), s.into_bytes())),

@@ -123,6 +123,12 @@ to another folder, that pane shows no number there until a line has none or its 
 In a narrow window the branch is cut to 6 columns, and then the number goes, and `i` has both. In a window of 120 columns or more the
 number stands in the list too, before the description, for an agent that shares neither its folder nor its branch.
 
+**An agent's own numbers.** Up to 4 pull requests or issues that the agent named with its description stand after its folder, as
+`~/api  #12 #7`, or `acme/web#7` for one of another project ([states.md](reference/states.md#a-pane-an-agent-named)). Cockpit checks
+their form and asks nobody about them. In a project that is not on github.com they have no `#`. The one that the first
+line shows as its branch's pull request is left out here. In a narrow window the path is cut to 12 columns, and then the last
+numbers go. `i` has all of them, and the list has none.
+
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
 `Page` for a web page, `Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Allow?` for a permission or a plan, `Asks` for any other question and for a permission whose tool the hooks could not name, and `Failed` after

@@ -421,6 +421,7 @@ on top.
   name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
   pane's index, folder, `@cockpit_role` (cleaned as the board shows it), whether an agent set it (`role_agent`, #3064),
   its description (`desc`, #3064), neither of the two when cockpit gave it (#3112),
+  the numbers it named (`numbers`, #3439),
   and what it runs,
   by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a

@@ -37,6 +37,11 @@ impl Pull {
         })
     }
 
+    /// Whether it is the one with `number` in `repo`, an `owner/repo` on github.com, which ignores the case of both names.
+    pub fn is(&self, repo: &str, number: &str) -> bool {
+        self.repo.eq_ignore_ascii_case(repo) && self.number.to_string() == number
+    }
+
     /// `#12`, or `!12` as GitLab writes a merge request.
     pub fn name(&self) -> String {
         format!("{}{}", if self.merge { '!' } else { '#' }, self.number)

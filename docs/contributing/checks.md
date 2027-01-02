@@ -287,7 +287,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |
 | messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once` | tests/run.sh |
 | messages between claudes | `the_sweep_takes_a_message_a_week_after_it_was_read_or_a_month_after_it_was_sent` | tui/src/msg.rs |
-| messages between claudes | `a body of 16384 bytes arrives whole, and one byte more stores nothing` | tests/run.sh |
+| messages between claudes | `a body of 16384 bytes arrives whole, one byte more stores nothing, and messages sent right after each other are listed in that order` | tests/run.sh |
 | messages between claudes | `message: a send hands the board its text on stdin and wakes the agent at its address` | mods/cockpit-events/tests/message.test.ts |
 | messages between claudes | `three wakes pass and the fourth is taken, with the limit in its words` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: a wake that does not get there says that the message is stored` | mods/cockpit-events/tests/message.test.ts |
@@ -300,6 +300,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | a claude keeps its description current | `a prompt reminds a claude once of a description that is 30 minutes old or has no time, only in a mode that runs the command without asking, and a new one has up to 45 columns` | tests/run.sh |
+| a claude names PR and issue numbers | `a claude's line on its description has the numbers it named and no other, no word on numbers in a project with no remote, and a word that is no number or a fifth one sets nothing` | tests/run.sh |
+| a claude names PR and issue numbers | `the numbers a claude named stay through a compaction and a restart, and go at a /clear, for good, and with the claude` | tests/run.sh |
 | a `/rename` names the pane | `a /rename in Claude Code names the pane as one typed in tmux does, no agent replaces it, the later of the two typed names wins, and a title that can't be a name or is taken leaves the pane's and says so once, and a session resumed in its pane gets its agent's name back` | tests/run.sh |
 | a session has its pane's name | `Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, Claude Code's variant of it still counts as cockpit's, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane` | tests/run.sh |
 | each claude has a name | `a claude that gave no name or description is asked for none and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays` | tests/run.sh |

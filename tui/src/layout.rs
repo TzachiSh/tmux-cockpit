@@ -4,6 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
+use crate::data::numbers::Numbers;
 use crate::data::{
     LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, fmt_age, pane_answer, plural,
 };
@@ -115,8 +116,8 @@ trait World {
     fn write(&self, args: &[&str]) -> Result<String, WriteError>;
     /// The saved name of a pane just made ([`crate::name::restored`]).
     fn name_pane(&self, pane: &str, name: &str, agents: bool) -> Result<(), WriteError>;
-    /// The same of its saved description ([`crate::name::restored_desc`]).
-    fn describe_pane(&self, pane: &str, desc: &str) -> Result<(), WriteError>;
+    /// The same of its saved description and its numbers ([`crate::name::restored_desc`]).
+    fn describe_pane(&self, pane: &str, desc: &str, numbers: Option<&Numbers>) -> Result<(), WriteError>;
     /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
     fn readonly(&self) -> bool;
     /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
@@ -173,8 +174,8 @@ impl World for Os {
         crate::name::restored(pane, name, agents)
     }
 
-    fn describe_pane(&self, pane: &str, desc: &str) -> Result<(), WriteError> {
-        crate::name::restored_desc(pane, desc)
+    fn describe_pane(&self, pane: &str, desc: &str, numbers: Option<&Numbers>) -> Result<(), WriteError> {
+        crate::name::restored_desc(pane, desc, numbers)
     }
 
     fn readonly(&self) -> bool {
@@ -291,8 +292,8 @@ impl World for Serverless<'_> {
         self.0.name_pane(pane, name, agents)
     }
 
-    fn describe_pane(&self, pane: &str, desc: &str) -> Result<(), WriteError> {
-        self.0.describe_pane(pane, desc)
+    fn describe_pane(&self, pane: &str, desc: &str, numbers: Option<&Numbers>) -> Result<(), WriteError> {
+        self.0.describe_pane(pane, desc, numbers)
     }
     fn readonly(&self) -> bool {
         self.0.readonly()
@@ -696,7 +697,7 @@ fn sessions(panes: &[LayoutPane]) -> Result<Value, String> {
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
             panes.push(
-                json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "role_agent": p.role_agent, "desc": p.desc, "run": run_of(p) }),
+                json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "role_agent": p.role_agent, "desc": p.desc, "numbers": p.numbers.as_ref().map(Numbers::value), "run": run_of(p) }),
             );
         }
     }
@@ -1893,7 +1894,7 @@ mod tests {
         fn name_pane(&self, _: &str, _: &str, _: bool) -> Result<(), WriteError> {
             Ok(())
         }
-        fn describe_pane(&self, _: &str, _: &str) -> Result<(), WriteError> {
+        fn describe_pane(&self, _: &str, _: &str, _: Option<&Numbers>) -> Result<(), WriteError> {
             Ok(())
         }
         /// New windows and panes get ids `@n` and `%n`, n counting the writes.
@@ -2074,6 +2075,7 @@ mod tests {
             role: String::new(),
             role_agent: false,
             desc: String::new(),
+            numbers: None,
             resume_dir: None,
         }
     }
