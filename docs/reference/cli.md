@@ -555,7 +555,7 @@ One JSON object per line, with these fields and no other:
 |-------|----------|-------|
 | `schema_version` | yes | the integer `2` |
 | `agent` | yes | `^[a-z][a-z0-9-]{1,23}$`, the adapter's fixed name: 2 to 24 characters, a trailing `-` allowed |
-| `kind` | yes | `turn.start`, `turn.end`, `tool.start`, `tool.end`, `input.needed`, `input.ended` or `session.end` |
+| `kind` | yes | `turn.start`, `turn.end`, `tool.start`, `tool.end`, `input.needed`, `input.ended`, `prompt.typed` or `session.end` |
 | `pane` | yes | the tmux pane id, `^%[0-9]{1,10}$` |
 | `session` | yes | the agent's session id, 16 to 64 lowercase hex |
 | `at` | yes | UTC, `2026-11-18T09:31:05Z`, an optional fraction |

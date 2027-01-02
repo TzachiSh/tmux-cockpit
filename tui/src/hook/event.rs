@@ -13,7 +13,7 @@
 //! fields still read. A key with an escape in it names no field, as the walk reads keys as
 //! written.
 use super::Verb;
-use super::subs::{Members, plain_id};
+use super::subs::{Members, plain_id, plain_id_str};
 use crate::panestate::Caller;
 use serde::Deserialize;
 use serde::de::value::MapDeserializer;
@@ -359,10 +359,10 @@ pub struct UserPromptSubmit<'a> {
     pub title: Title,
 }
 
-impl UserPromptSubmit<'_> {
-    /// Whether Claude Code sent it, as a task ended or spoke, and no person.
-    pub fn woken(&self) -> bool {
-        self.prompt.is_some_and(|p| p.get().starts_with("\"<task-notification>"))
+impl<'a> UserPromptSubmit<'a> {
+    /// Who began the turn, by the frame Claude Code puts a prompt in that it did not get from the prompt box.
+    pub fn began(&self) -> Began<'a> {
+        self.prompt.map_or(Began::NoFrame, |p| began(p.get()))
     }
 
     /// Whether Claude Code runs a shell command of this prompt's turn without stopping to ask the user (#3404), by
@@ -370,6 +370,53 @@ impl UserPromptSubmit<'_> {
     /// does hangs on settings the payload does not show. A mode not known here, or none, counts as one that asks.
     pub fn runs_unasked(&self) -> bool {
         matches!(self.permission_mode, Some("auto" | "bypassPermissions"))
+    }
+}
+
+/// Who began a turn, the one rule for it (#3477, #3482). The payload names no origin, so the frame at the prompt's start tells,
+/// each as the transcripts of December 2026 hold it. A person who types a frame's words at the start of a prompt reads as that frame.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Began<'a> {
+    /// No frame. Mostly a person who typed, but it never proves one: what a schedule or a `/loop` step
+    /// looks like is not known.
+    NoFrame,
+    /// A frame of Claude Code's that doesn't read as one of those below.
+    Unread,
+    /// Another session's message, by cockpit or by Claude Code's own SendMessage.
+    Session,
+    /// A mod's own prompt, by the mod's name. cockpit's tells that messages wait.
+    Plugin(&'a str),
+    /// The reports of the session's own subagents, by id or name, or of its teammates, by name. More than one can come at once.
+    Helpers(Vec<&'a str>),
+    /// A task in the background ended or spoke, by its id: a command, a monitor, or a subagent.
+    Task(&'a str),
+}
+
+/// [`UserPromptSubmit::began`] on the raw JSON string of a prompt. A mod's name that is not plain makes it no frame.
+fn began(prompt: &str) -> Began<'_> {
+    let helpers = |open: &str| {
+        let ids = prompt
+            .split(open)
+            .skip(1)
+            .map(|s| s.split_once("\\\"").and_then(|(id, _)| plain_id_str(id)));
+        let ids = ids.collect::<Option<Vec<_>>>().filter(|v| !v.is_empty());
+        ids.map_or(Began::Unread, Began::Helpers)
+    };
+    let text = prompt.strip_prefix('"').unwrap_or_default();
+    if let Some(rest) = text.strip_prefix("Another Claude session sent a message:\\n") {
+        if rest.starts_with("<cross-session-message ") {
+            Began::Session
+        } else if rest.starts_with("<agent-message ") {
+            helpers("\\n<agent-message from=\\\"")
+        } else {
+            helpers("\\n<teammate-message teammate_id=\\\"")
+        }
+    } else if let Some(rest) = text.strip_prefix("<task-notification>") {
+        let id = rest.strip_prefix("\\n<task-id>").and_then(|r| r.split_once('<'));
+        id.and_then(|(id, _)| plain_id_str(id)).map_or(Began::Unread, Began::Task)
+    } else {
+        let name = text.strip_prefix("The ").and_then(|r| r.split_once(" plugin sent a message:\\n"));
+        name.and_then(|(n, _)| plain_id_str(n)).map_or(Began::NoFrame, Began::Plugin)
     }
 }
 
@@ -613,4 +660,50 @@ fn ask<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
     e.caller = caller(m);
     e.input = m.get("tool_input");
     Ok(Body::PermissionRequest(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claim 7 and the main flow of an answer not seen: a prompt is taken for a person's only where no frame names another
+    /// sender, and each frame names it. The task's payload is recorded. The others are written by the frames that
+    /// transcripts of December 2026 hold, with made-up words.
+    #[test]
+    fn each_frame_of_a_prompt_names_who_began_the_turn() {
+        let began = |text: &str| {
+            let p = serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": text}).to_string();
+            let Body::UserPromptSubmit(e) = read(Verb::Session, p.as_bytes()).unwrap().body else {
+                panic!("{p}")
+            };
+            format!("{:?}", e.began())
+        };
+        let from = |frames: &str| format!("Another Claude session sent a message:\n{frames}\n\nThis came from another session.");
+        let mate = |n: &str| format!("<teammate-message teammate_id=\"{n}\" color=\"blue\">\nDone.\n</teammate-message>");
+        for (text, who) in [
+            (
+                from("<cross-session-message from=\"uds:/x.sock\" from-name=\"Lead\">\nGo on.\n</cross-session-message>"),
+                "Session",
+            ),
+            (from("<agent-message from=\"a1\">\nDone.\n</agent-message>"), r#"Helpers(["a1"])"#),
+            (from(&mate("Ann")), r#"Helpers(["Ann"])"#),
+            (from(&[mate("Ann"), mate("Bob")].join("\n\n")), r#"Helpers(["Ann", "Bob"])"#),
+            (
+                "The cockpit-events plugin sent a message:\n1 message waits from an agent".into(),
+                r#"Plugin("cockpit-events")"#,
+            ),
+            ("fix the tests".into(), "NoFrame"),
+            ("The plugin sent a message:\nwhy?".into(), "NoFrame"),
+            ("what does <task-notification>\n<task-id>b1</task-id> mean?".into(), "NoFrame"),
+            (from("<new-frame from=\"a1\">"), "Unread"),
+            ("<task-notification>\n<new-frame>".into(), "Unread"),
+        ] {
+            assert_eq!(began(&text), who, "{text}");
+        }
+        let task = include_bytes!("../../../tests/fixtures/hook-payloads/wake-shell-finished.json");
+        let Body::UserPromptSubmit(e) = read(Verb::Session, task).unwrap().body else {
+            panic!()
+        };
+        assert_eq!(e.began(), Began::Task("bbdehs0jn"));
+    }
 }

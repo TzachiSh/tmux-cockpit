@@ -2,7 +2,8 @@
 // Pure: no `$`, no clock, no state. register.js reads the pane, the session and
 // the time and passes them in `ctx`.
 //
-// Lines come only from the main loop's turn.start and turn.complete (docs/mod.md):
+// Lines come only from a prompt typed in the terminal and the main loop's turn.start and turn.complete (docs/mod.md):
+//   prompt.submit  -> prompt.typed, from origin composer alone: no open ask had the keys
 //   turn.start     -> turn.start: a queued prompt's turn has no settings hook of its own (#2799)
 //   reason aborted -> turn.end outcome aborted
 //   reason error   -> turn.end outcome error
@@ -21,6 +22,7 @@ const UTC = new RegExp(
 export const sessionHex = id => String(id ?? '').replace(/-/g, '').toLowerCase()
 
 const kindOf = (name, e) => {
+  if (name === 'prompt.submit') return e.origin?.kind === 'composer' ? { kind: 'prompt.typed' } : null
   if (name === 'turn.start') return { kind: 'turn.start' }
   if (name !== 'turn.complete') return null
   if (e.reason === 'aborted') return { kind: 'turn.end', outcome: 'aborted' }

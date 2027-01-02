@@ -3162,7 +3162,7 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_opened")),
     // how many messages of other agents wait unread, and whether the claude there now has a mod that takes wakes (crate::msg)
     concat!("\u{1f}", clean_option!("@cockpit_unread")),
-    "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
+    concat!("\u{1f}", crate::msg::mod_loaded!()),
     // SessionNum the number that the go keys give the session (#3287). Last, so no reader before it moves.
     concat!("\u{1f}", clean_option!("@cockpit_num")),
     // Pr what the pane's status line said last of its branch's pull request ([`pull::PR`]). Last, so no reader before it moves.

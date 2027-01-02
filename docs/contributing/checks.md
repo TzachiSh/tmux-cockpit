@@ -180,6 +180,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | A job in front of a claude that ended is not judged quiet by that claude's transcript | `a job in front of an ended claude is not quiet by the old transcript` | tests/run.sh |
 | 7 | A turn with nothing new for 12 minutes reads quiet, also while Claude Code writes rows of its own to the transcript | `a_turn_stays_quiet_while_only_records_are_written` | tui/src/poll/tick.rs |
 | 7 | A pane does not stay in `behind` after its background shells were stopped in /tasks | none yet |  |
+| 7 | A prompt that no person typed is told from one that has no frame | `each_frame_of_a_prompt_names_who_began_the_turn` | tui/src/hook/event.rs (inline) |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |
 | 8 | Notify's payload read ends by its deadline (stub, no server) | `notify's deadline covers the whole read, not each line` | tests/run.sh |
 | 8 | A Stop's payload read ends by its 10 s bound | `agent-state: a Stop whose payload never ends is done at the read's 10 s bound (#310)` | tests/run.sh |

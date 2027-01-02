@@ -46,7 +46,7 @@
 //!   with its text, with no own part ([`Req::Relayed`], #174). The dispatcher then starts the
 //!   poller for the pane's config dir.
 use crate::behind::Kind;
-use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
+use crate::hook::event::{Began, Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
 use crate::hook::subs::{self, asked};
@@ -77,8 +77,11 @@ static GRANTS: &[Grant] = &[
 /// record a SessionEnd puts back (#323).
 const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}";
 
-/// A Stop's and a prompt's pane read: the pane's id, then what [`subs::over`] reads.
+/// A Stop's pane read: the pane's id, then what [`subs::over`] reads.
 const ASKS_READ: &str = concat!("#{pane_id}\u{1f}", subs::asks_read!());
+
+/// A prompt's: [`ASKS_READ`]'s, with whether cockpit's mod is loaded after the pane's id.
+const PROMPT_READ: &str = concat!("#{pane_id}\u{1f}", crate::msg::mod_loaded!(), "\u{1f}", subs::asks_read!());
 
 /// A SessionStart's and a SessionEnd's pane read: [`READ`]'s, with the buffer a review queued for
 /// the pane waits in after the pane's id, which off deletes (#2112).
@@ -107,7 +110,8 @@ impl Plugin for PaneState {
     fn reads(&self, event: Event) -> Option<&'static str> {
         Some(match event {
             Event::Notification => NOTICE,
-            Event::Stop | Event::UserPromptSubmit => ASKS_READ,
+            Event::Stop => ASKS_READ,
+            Event::UserPromptSubmit => PROMPT_READ,
             Event::SessionStart | Event::SessionEnd => OFF_READ,
             _ => READ,
         })
@@ -122,8 +126,16 @@ impl Plugin for PaneState {
         let queued = || crate::hook::review::queued_named(pane, buffer);
         let r = match &ev.body {
             Body::TeammateIdle(e) => Req::Wake(e.agent_id.map(String::from)),
-            Body::UserPromptSubmit(e) if e.woken() => Req::Prompt(true, Vec::new()),
-            Body::UserPromptSubmit(_) => Req::Prompt(false, subs::over(&rest, None)),
+            Body::UserPromptSubmit(e) => match e.began() {
+                // typed, or a turn that begins on its own. A loaded mod says which was typed ([`Req::Typed`])
+                Began::NoFrame => {
+                    let (loaded, asks) = rest.split_once('\u{1f}').unwrap_or_default();
+                    let others = if loaded == "1" { Vec::new() } else { subs::over(asks, None) };
+                    Req::Prompt(false, [String::new()].into_iter().chain(others).collect())
+                }
+                // what others send may come while an ask is open
+                who => Req::Prompt(matches!(who, Began::Task(_)), Vec::new()),
+            },
             Body::SubagentStart(e) => {
                 let word = |w: Option<&str>| w.unwrap_or_default().to_string();
                 Req::SubagentStart(word(e.agent_id), word(e.agent_type))

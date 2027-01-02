@@ -700,14 +700,10 @@ fn ends(r: &Req) -> Option<Ends> {
         Req::PostTool(Caller::Agent(id), text, _) => Some(Ends::One(format!("{id}/{text}"))),
         Req::Batch(c) => all(c),
         Req::AgentEnded(id) | Req::Wake(Some(id)) => Some(Ends::All(vec![of(id)])),
-        Req::Stopped(over) | Req::Behind(_, _, over) | Req::Typed(over) if !over.is_empty() => Some(Ends::All(over.iter().map(|id| of(id)).collect())),
-        Req::Running | Req::Interrupted(_) | Req::InputEnded(_) => all(&Caller::Main),
-        // one that Claude Code sends as a task ends may come while an ask is open
-        Req::Prompt(true, _) => None,
-        // the main thread's too where the read came before its hook's write
-        Req::Prompt(_, over) => {
-            Some(Ends::All([of("")].into_iter().chain(over.iter().map(|id| of(id))).collect()))
+        Req::Stopped(over) | Req::Behind(_, _, over) | Req::Typed(over) | Req::Prompt(_, over) if !over.is_empty() => {
+            Some(Ends::All(over.iter().map(|id| of(id)).collect()))
         }
+        Req::Running | Req::Interrupted(_) | Req::InputEnded(_) => all(&Caller::Main),
         _ => None,
     }
 }
@@ -1783,7 +1779,9 @@ fn sets(r: &Req) -> Option<&'static [&'static str]> {
         | Req::Batch(Caller::Main)
         | Req::Wake(_)
         | Req::TurnStart => Some(&["running"]),
-        Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) | Req::Batch(_) | Req::Typed(_) => Some(&["running", "behind", "done"]),
+        Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) | Req::Batch(_) | Req::Typed(_) => {
+            Some(&["running", "behind", "done"])
+        }
         Req::Behind(..) => Some(&["behind"]),
         Req::Error | Req::Failed(_) => Some(&["error"]),
         Req::Done | Req::Stopped(_) => Some(&["done"]),

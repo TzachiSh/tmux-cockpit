@@ -1,5 +1,5 @@
 // The Claude mod adapter of tmux-cockpit (docs/mod.md). It reports what the settings
-// hooks cannot: a main turn's start, a main turn that ended interrupted or on an API error,
+// hooks cannot: a prompt typed in the terminal, a main turn's start, a main turn that ended interrupted or on an API error,
 // and a main turn's answer, which ends an ask the person left with Esc. It hands each one
 // agent-event line to scripts/cockpit-event, one after another, and waits only for a start's.
 // It also holds the receiving half of the wake limit (wakes.js, #1583) and the message tool, with
@@ -56,6 +56,11 @@ export const register = on => {
       warned = true
     }
     if (ran === true) warned = false
+    return next(e)
+  })
+  // The line goes out as the prompt does, ahead of its turn's start, and the prompt never waits for it.
+  on('prompt.submit', { origin: { kind: 'composer' } }, ($, e, next) => {
+    void push($, 'prompt.submit', e).catch(() => {})
     return next(e)
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
