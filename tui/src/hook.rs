@@ -84,8 +84,9 @@ pub(crate) use review::queued;
 /// token of its own (#3408). It was 25 until `hook_run` handed stdout on for `needs-input`, the board's answer to an ask
 /// (#1507), and 26 until `statusline` wrote `@cockpit_pr` (#3439). It was 27 until `session` wrote
 /// `@cockpit_rl_from` for a new session, so its limits count from the first answer (#3238), and 28 until
-/// it read `@cockpit_numbers` and its reminder had words on them (#3439).
-pub const ABI: u32 = 29;
+/// it read `@cockpit_numbers` and its reminder had words on them (#3439). It was 29 until `needs-input` waited for the board's
+/// answer to a finished plan too (#3467).
+pub const ABI: u32 = 30;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,8 +159,8 @@ pub enum Verb {
     /// (#1658), a skill's or an MCP server's first use in its `used/` file (#3238), and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
     /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
-    /// in one call (#1330, #1403, #2112). For an AskUserQuestion it then waits for the board's answer
-    /// ([`crate::ask::answer`], #1507).
+    /// in one call (#1330, #1403, #2112). For an AskUserQuestion or a finished plan it then waits for the board's answer
+    /// ([`crate::ask::answer`], #1507, #3467).
     NeedsInput,
     /// PostToolUseFailure or StopFailure, as the payload names it: a failed tool's running, as
     /// PostToolUse's, unless the person stopped it, and a failed turn's error with auto mode's
