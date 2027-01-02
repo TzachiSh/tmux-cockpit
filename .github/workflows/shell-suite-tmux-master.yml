@@ -1,7 +1,7 @@
 name: shell-suite-tmux-master
 
-# The shell suite on tmux built from tmux's master branch (next-3.9), not only
-# on the 3.8 floor (#535). On master a popup is a pane and the session's active
+# The shell suite on tmux built from tmux's master branch, at the 3.9 release
+# candidate (the tag 3.9-rc), not only on the 3.8 floor (#535). On master a popup is a pane and the session's active
 # one, which broke every popup that asked for the active pane (#494, fixed in
 # #495); on 3.8 only the rows pinning the command's shape guard that fix.
 #
@@ -26,11 +26,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The tmux master commit under test. To bump: take a newer commit from
+  # The tmux master commit under test, now the tag 3.9-rc. To bump: take a newer commit from
   # https://github.com/tmux/tmux/commits/master, paste its full sha here and
   # push. The cache key carries the sha, so the next run builds that commit once
   # and later runs reuse it.
-  TMUX_MASTER_SHA: a73616d781f2af13085691c741cfb0780d365328
+  TMUX_MASTER_SHA: 684c539bc63916e349963cb3f70c20a87b5380ba
 
 jobs:
   shell-suite-tmux-master:
