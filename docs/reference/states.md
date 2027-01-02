@@ -573,7 +573,8 @@ Three pane options say what the state word cannot. `tui/src/behind.rs` has their
 
 `@cockpit_turn` is `<start> <end>` in unix seconds. The end is `-` while the turn runs, and the start is
 `-` when no hook saw it. A prompt writes a new start. The wake by a task that ended keeps the old one,
-as the work goes on. `Stop`, `StopFailure` and an interrupt write the end.
+as the work goes on. `Stop`, `StopFailure` and an interrupt write the end. In `behind` the circle and the time of the tabs, the
+borders and the board count from that end, and with no known one from the start of the newest entry of `@cockpit_behind`.
 
 `@cockpit_opened` is the unix second when a terminal last came to the pane, from another pane, window or session or from
 the board. It is written only while the pane is `behind`. The board and the tabs stop the blinking of a circle by it.
@@ -581,11 +582,12 @@ the board. It is written only while the pane is `behind`. The board and the tabs
 `@cockpit_behind` is what still runs, with `|` between two entries: `<kind> <start or -> <id> <words>`. A `+` after the
 start says that no hook saw it, and that it is when cockpit first saw the entry. The kind
 is `shell`, `agent`, `teammate`, `monitor`, `workflow` or, during a turn, `call`. The words are the task's description as
-Claude Code gives it, cut to 40 characters, with secrets hidden. The oldest known start comes first, and unknown ones
-last. It holds 16 entries or 1000 bytes, and then `more - - <number>` for the rest.
+Claude Code gives it, cut to 40 characters, with secrets hidden. The entries stand in the order of time, those with no
+start first. It holds the 16 newest or 1000 bytes, and `more - - <number>` before them for the older ones. After such a cut the next `Stop`
+gives a task that the record doesn't name no start, as it can be an old one.
 
-- A tool call that starts a background shell and a `SubagentStart` add an entry with its start while the
-  turn runs. The `Stop` rewrites the whole list from its `background_tasks` and takes the starts from there.
+- A tool call that starts a background shell and a `SubagentStart` add an entry with its start at the end while the
+  turn runs. Past 2500 bytes the oldest entry goes for it, and `more` says so. The `Stop` rewrites the whole list from its `background_tasks` and takes the starts from there.
 - An agent is a `call`, one that the turn waits for, until the result of its `Agent` call says that it is a
   subagent in the background (`async_launched`) or a teammate (`teammate_spawned`).
 - `SubagentStop`, `TeammateIdle`, a `StopFailure` that names an agent and a `TaskStop` take their task out, and so does the poller for a task stopped

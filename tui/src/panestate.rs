@@ -68,7 +68,7 @@ const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 // window: needs-input, error, running, behind, done, then idle for an agent with no state.
 const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:%P%}},error,#{?#{m:*running*,#{P:%P%}},running,#{?#{m:*behind*,#{P:%P%}},behind,#{?#{m:*done*,#{P:%P%}},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}}";
 const SHOWN: &str = "#{?%O%,#{@panestate},} ";
-// The start of each of the window's panes in `behind`, as `@cockpit_since_pane` (statusbar.conf) has it, for its tab's circle,
+// The second from which each of the window's panes in `behind` counts, as `@cockpit_since_pane` (statusbar.conf) has it, for its tab's circle,
 // while that is the window's state. [`summed`] leaves the oldest one.
 const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{E:@cockpit_since_pane}},#{E:@cockpit_since_pane} ,}},}";
 // The same of the panes that nobody opened since their circle is empty: a tab's circle blinks once its start here is as
@@ -866,26 +866,27 @@ const AFTER: &str = "#{?#{m:* [0-9]*,#{@cockpit_turn}},#{?#{@cockpit_behind},beh
 /// Room for one more entry in [`BEHIND`], well inside what tmux's client takes.
 const ROOM: &str = "#{e|<:#{n:@cockpit_behind},2500}";
 
-/// `b` added to [`BEHIND`], for the Stop to find its start. In a record with no [`ROOM`] it takes the
-/// place of all. It ends with tmux's `;`.
+/// The value of [`BEHIND`] with `line` at its end, as a format. With no [`ROOM`] the oldest entry goes for it, and the
+/// record says that it is cut.
+fn added(line: &str) -> String {
+    format!("#{{?{ROOM},#{{{BEHIND}}},#{{s/^[|]?(more [^|]*[|])?[^|]*/more - - 1/:{BEHIND}}}}}|{line}")
+}
+
+/// `b` added to [`BEHIND`], for the Stop to find its start. Its id is plain, as it goes into a format. It ends with tmux's `;`.
 fn began(pane: &str, b: &Behind) -> Vec<String> {
-    let set = |flags: &str| {
-        let line = format!("|{}", b.line());
-        crate::data::branch_body(&["set-option", flags, "-t", pane, BEHIND, &line].map(String::from))
-    };
-    ["if-shell", "-F", "-t", pane, ROOM, &set("-pqa"), &set("-pq"), ";"]
+    ["set-option", "-pqF", "-t", pane, BEHIND, &added(&b.line()), ";"]
         .map(String::from)
         .into()
 }
 
-/// The agent `id` of the type `ty` added to [`BEHIND`], unless it is there or there is no [`ROOM`]. One of
+/// The agent `id` of the type `ty` added to [`BEHIND`], unless it is there. One of
 /// [`MATES`] is a teammate, and so is one that starts after the lead's turn. Any other is a call until its result
 /// names it ([`agent_named`]). `id` and `ty` are plain, as both go into a format.
 fn agent_began(pane: &str, id: &str, ty: &str, now: Option<u64>) -> Vec<String> {
     let now = now.map_or("-".into(), |n| n.to_string());
     let mate = format!("#{{||:#{{m:* [0-9]*,#{{{TURN}}}}},#{{m:* {id} *,#{{{MATES}}}}}}}");
-    let line = format!("#{{{BEHIND}}}|#{{?{mate},teammate,call}} {now} {id} {ty}");
-    let test = format!("#{{&&:{ROOM},#{{!:#{{m:* {id} *,#{{{BEHIND}}}}}}}}}");
+    let line = added(&format!("#{{?{mate},teammate,call}} {now} {id} {ty}"));
+    let test = format!("#{{!:#{{m:* {id} *,#{{{BEHIND}}}}}}}");
     let set = format!("set-option -pqF -t {pane} {BEHIND} '{line}'");
     ["if-shell", "-F", "-t", pane, &test, &set, ";"].map(String::from).into()
 }
@@ -896,7 +897,7 @@ fn agent_named(pane: &str, id: &str, kind: Kind, now: Option<u64>) -> Vec<String
     let (now, word) = (now.map_or("-".into(), |n| n.to_string()), kind.word());
     let there = format!("#{{m:* {id} *,#{{{BEHIND}}}}}");
     let set = format!("set-option -pqF -t {pane} {BEHIND} '#{{s/(^|[|])call ([0-9+-]+ {id} )/\\1{word} \\2/:{BEHIND}}}'");
-    let add = format!("if -F -t {pane} '{ROOM}' {{ set-option -pqa -t {pane} {BEHIND} '|{word} {now} {id} ' }}");
+    let add = format!("set-option -pqF -t {pane} {BEHIND} '{}'", added(&format!("{word} {now} {id} ")));
     let mut c: Vec<String> = ["if-shell", "-F", "-t", pane, &there, &set, &add, ";"].map(String::from).into();
     if kind == Kind::Teammate {
         let known = format!("#{{m:* {id} *,#{{{MATES}}}}}");
@@ -936,7 +937,7 @@ pub(crate) fn ended_tasks(read: &str) -> Vec<String> {
     if held.is_empty() {
         return Vec::new();
     }
-    let start = crate::behind::turn(turn).map_or(0, |t| t.0);
+    let start = crate::behind::turn(turn).0.unwrap_or(0);
     let roots = crate::data::transcript::roots(&crate::data::accounts::listed());
     let ended = crate::data::transcript::ended_tasks(&roots, path, start);
     let over = |b: &crate::behind::Behind| ended.iter().any(|(id, at)| *id == b.id && b.over(*at));

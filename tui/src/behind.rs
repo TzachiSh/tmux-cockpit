@@ -1,11 +1,13 @@
 //! What runs behind a pane's turn, and when that turn began and ended: the pane options the hooks write
 //! ([`crate::panestate`]) and the board, the poller and the tabs read.
 //!
-//! - [`TURN`], `<start> <end>`: unix seconds, the end `-` while the turn runs, the start `-` when nobody saw it.
+//! - [`TURN`], `<start> <end>`: unix seconds, the end `-` while the turn runs, the start `-` when nobody saw it. An agent in
+//!   `behind` counts from that end.
 //! - [`BEHIND`], the tasks, `|` between two: `<kind> <start or -> <id> <words>`. A start that no hook saw is the time of
 //!   the first Stop that listed the task, with a `+` behind it. The Stop that leaves the pane
-//!   in `behind` writes it whole, the oldest known start first. While a turn runs it collects the starts for that
-//!   Stop, and may name a task that has ended: the board asks the transcript too (`data/fold.rs`).
+//!   in `behind` writes it whole, in the order of time, those with no start first. While a turn runs each new task goes to
+//!   its end, for the starts that Stop needs, and it may name a task that has ended: the board asks the transcript too
+//!   (`data/fold.rs`), and shows the newest first ([`newest`]).
 //! - [`MATES`], the ids of the session's teammates, a space around each: Claude Code lists a teammate at each Stop
 //!   whether it works or not, and with an id that no other hook gives.
 //! - [`QUIET`], the unix second of the last thing a running turn did, once that is [`QUIET_AFTER`] ago. The
@@ -23,7 +25,7 @@ pub const OPENED: &str = "@cockpit_opened";
 /// the foreground ends after 10 minutes at most.
 pub const QUIET_AFTER: u64 = 12 * 60;
 
-/// The most tasks the record holds, and the most bytes. The rest are one entry with their number, so the call that
+/// The most tasks the record holds, and the most bytes. The older ones are one entry with their number, so the call that
 /// writes it stays inside the 16384 bytes tmux's client takes.
 pub const MAX: usize = 16;
 pub const BYTES: usize = 1000;
@@ -124,33 +126,37 @@ pub fn parse(raw: &str) -> Vec<Behind> {
     raw.split('|').filter_map(Behind::parse).collect()
 }
 
-/// [`BEHIND`]'s value for `all`, sorted: the oldest known start first, and those with none last.
+/// The tasks of [`BEHIND`]'s value as the board shows them ([`sort`]). Of two that began in one second the later entry is newer.
+pub fn newest(raw: &str) -> Vec<Behind> {
+    let mut all = parse(raw);
+    all.reverse();
+    sort(&mut all);
+    all
+}
+
+/// The newest start first, then those with none, and last the number of those that the record has no room for.
+pub fn sort(all: &mut [Behind]) {
+    all.sort_by_key(|b| (b.kind == Kind::More, b.start.is_none(), std::cmp::Reverse(b.start)));
+}
+
+/// [`BEHIND`]'s value for `all`: the newest that fit, in the order of time.
 pub fn record(mut all: Vec<Behind>) -> String {
-    all.sort_by_key(|b| b.start.unwrap_or(u64::MAX));
+    all.sort_by_key(|b| b.start);
     let mut bytes = 0;
-    let fit = all.iter().take(MAX).take_while(|b| {
+    let fit = all.iter().rev().take(MAX).take_while(|b| {
         bytes += b.line().len() + 1;
         bytes <= BYTES
     });
-    let fit = fit.count();
-    let rest = all.len() - fit;
-    all.truncate(fit);
-    if rest > 0 {
-        all.push(Behind {
-            kind: Kind::More,
-            start: None,
-            seen: false,
-            id: "-".into(),
-            words: rest.to_string(),
-        });
-    }
-    all.iter().map(Behind::line).collect::<Vec<_>>().join("|")
+    let rest = all.len() - fit.count();
+    let more = (rest > 0).then(|| format!("{} - - {rest}", Kind::More.word()));
+    let fit = all[rest..].iter().map(Behind::line);
+    more.into_iter().chain(fit).collect::<Vec<_>>().join("|")
 }
 
-/// [`TURN`]'s value read: the start, and the end of a turn that is over. None without a start.
-pub fn turn(raw: &str) -> Option<(u64, Option<u64>)> {
-    let (start, end) = raw.split_once(' ')?;
-    Some((start.parse().ok()?, end.parse().ok()))
+/// [`TURN`]'s value read: the start and the end, each where it is known.
+pub fn turn(raw: &str) -> (Option<u64>, Option<u64>) {
+    let (start, end) = raw.split_once(' ').unwrap_or_default();
+    (start.parse().ok(), end.parse().ok())
 }
 
 /// A task's own words as the record holds them: secrets hidden, on one line, without the record's `|` and

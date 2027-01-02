@@ -3,7 +3,7 @@
 //! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
 //! the agent's words change and while the selection moves.
 
-use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
+use super::{act, count, dimmed, helped, left_running, needs, oldest, pane_word, row_sign, runs, task_time, time_of, urgent_word};
 use crate::behind::{Behind, Kind};
 use crate::data::agentid::claude_cmd;
 use crate::data::github::{Known, State as Is};
@@ -98,6 +98,8 @@ struct Says {
     command: String,
     /// how many more of its kind there are, which `i` lists
     also: usize,
+    /// the age of the oldest of those, where it is worth a word
+    oldest: Option<String>,
     /// how many choices `more` names, 0 where it names none
     choices: usize,
     /// the time at the right of its border
@@ -114,6 +116,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         more: more.into(),
         command: String::new(),
         also: 0,
+        oldest: None,
         choices: 0,
         time,
     };
@@ -147,6 +150,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         State::Behind if !p.ended => {
             let (what, also) = left_running(p).unwrap_or_default();
             let c = p.behind.first().and_then(|b| p.command_of(b));
+            let time = p.behind.first().map_or(String::new(), |b| task_time(b, at));
             let word = match p.behind.first().map(|b| b.kind) {
                 Some(Kind::Shell) => "Runs in the background",
                 Some(Kind::Agent | Kind::Call) => "Waits for a subagent",
@@ -158,7 +162,8 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
             Says {
                 command: c.map(|c| c.line.clone()).unwrap_or_default(),
                 also,
-                ..of(word, th.behind, c.map_or(&what, |c| &c.desc), "", time_of(p, at))
+                oldest: oldest(p, at),
+                ..of(word, th.behind, c.map_or(&what, |c| &c.desc), "", time)
             }
         }
         _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
@@ -282,17 +287,25 @@ fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Li
     Line::from(left)
 }
 
-/// What the oldest of the work in the background of a turn is, how many more there are, and its time at the end of `w` columns.
+/// What the newest of the work in the background of a turn is, how many more there are with the age of the oldest where it has
+/// room, and its time at the end of `w` columns.
 fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span<'static>> {
     let meta = Style::new().fg(th.meta);
     let time = task_time(first, now);
-    let more = match p.behind.iter().skip(1).map(count).sum::<usize>() {
+    let n = p.behind.iter().skip(1).map(count).sum::<usize>();
+    let more = |oldest: Option<String>| match n {
         0 => String::new(),
-        n => format!("  {n} more, "),
+        n => format!("  {}", also(n, oldest)),
     };
-    let key = if more.is_empty() { "" } else { "i" };
+    let key = if n == 0 { "" } else { "i" };
     let time = in_background(first, time, w, th);
     let what = p.command_of(first).map_or_else(|| runs(p, first), |c| shell(&c.line));
+    let whole = more(oldest(p, now));
+    let more = if what.width() + whole.width() + key.len() + time.width() + 2 <= w {
+        whole
+    } else {
+        more(None)
+    };
     let what = th.g.trunc(&what, w.saturating_sub(more.width() + key.len() + time.width() + 2));
     let left = vec![
         Span::styled(what, Style::new().fg(th.value)),
@@ -300,6 +313,15 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
         Span::styled(key, Style::new().fg(th.accent)),
     ];
     ends(left, vec![Span::styled(time, meta)], w).spans
+}
+
+/// That there are `n` more, and the age of the `oldest` of them, before the key that lists them.
+fn also(n: usize, oldest: Option<String>) -> String {
+    [Some(format!("{n} more")), oldest]
+        .into_iter()
+        .flatten()
+        .map(|s| s + ", ")
+        .collect()
 }
 
 /// The `time` of what runs beside or behind a turn, and that it runs in the background for a command. Where a text of `w`
@@ -466,7 +488,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
     }
     if counted || s.also > 0 {
         let n = match s.choices {
-            0 => format!(" {} more, ", s.also),
+            0 => format!(" {}", also(s.also, s.oldest)),
             n => format!(" {n} choice{}, ", if n == 1 { "" } else { "s" }),
         };
         let said = vec![

@@ -1100,43 +1100,56 @@ until_cap "$MO" o '*#(touch $MIMK)*'; mimenu=$?
 sleep 1
 is "the move menu lists a session named #(touch ...) as written, and opening it runs nothing" "0|no" \
     "$mimenu|$([ -e "$MIDIR/menu-ran" ] && echo yes || echo no)"
-# A shell runs on after the turn: the circle in the drawn tab empties with its age. The start is set back, as nobody
-# waits 5 hours. Then a second agent in the window, whose shell is the older one.
+# A shell of 20 hours runs on after the turn: the circle in the drawn tab, in the border and on the board empties with the
+# time since the turn ended, in all three at once. That end is set back, as nobody waits 5 hours. Then a second agent in
+# the window, which is quiet for longer.
 "$TMUX_REAL" -L "$MO" send-keys -t o q
 MIP=(); MIP[1]=$("$TMUX_REAL" -L "$MI" new-window -d -P -F '#{pane_id}' -t t: 'exec -a claude sleep 300')
 mih() {                       # <pane> <verb> <payload>: one hook of that pane
     feed "$3" env HOME="$MIDIR" XDG_STATE_HOME="$MIDIR/state" CLAUDE_CONFIG_DIR="$MIDIR/claude" \
-        TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="$1" "$DIR/scripts/agent-state" "$2" >/dev/null 2>&1; }
-mileft() {                    # <pane> <age>: a turn of it ends with a shell left that began <age> seconds ago
+        TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="$1" "$DIR/scripts/agent-state" $2 >/dev/null 2>&1; }
+mileft() {                    # <pane> <age>: a turn of it ended <age> seconds ago with the old shell left
     mih "$1" session '{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
-    "$TMUX_REAL" -L "$MI" set -p -t "$1" @cockpit_behind "shell $(($(date +%s) - $2)) b1 "
-    mih "$1" sub-reconcile '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","description":"server"}]}'; }
+    "$TMUX_REAL" -L "$MI" set -p -t "$1" @cockpit_behind "shell $(($(date +%s) - 72000)) b1 "
+    mih "$1" sub-reconcile '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","description":"server"}]}'
+    miturn "$1" "- $(($(date +%s) - $2))"; }
+miturn() { "$TMUX_REAL" -L "$MI" set -p -t "$1" @cockpit_turn "$2"; mih "$1" "recount $1" ''; }
 # the one warning about tmux 3.8 would cover the tabs 15 seconds after the terminal came
 "$TMUX_REAL" -L "$MI" set -g @cockpit_tmux_warned 1
-midrawn() {                   # <word>: the circle of the first tab row that has it as the agent's name, else that whole row
-    local row
-    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[1]}" @cockpit_role "left-$1"
+MIB=$("$TMUX_REAL" -L "$MI" new-window -d -P -F '#{pane_id}' -t t: "exec $(tq "$COCKPIT_TUI_BIN") board")
+midrawn() {                   # <word>: the circle of the first tab row that has it as the agent's name, else that whole row,
+    local row who="left-$1"   # then those of the border of agent <min> and of its row on the board
+    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[1]}" @cockpit_role "$who"
+    [ "$min" = 1 ] || { who="late-$1"; "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_role "$who"; }
     until_cap "$MO" o "*left-$1*"
     row=$("$TMUX_REAL" -L "$MO" capture-pane -p -t o | tail -1)
     case $row in
         *"left-$1"*[●◑○]*) migot+=$(grep -o '[●◑○]' <<< "$row" | tr -d '\n') ;;
         *) migot+="[$row]" ;;
-    esac; }
+    esac
+    migot+=$("$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[min]}" '#{E:@cockpit_s_since_pane}')
+    until_cap "$MI" "$MIB" "*[●◑○] $who *"
+    migot+="$("$TMUX_REAL" -L "$MI" capture-pane -p -t "$MIB" | grep -o "[●◑○] $who " | head -1 | cut -d' ' -f1) "; }
 for min in 1 2; do
     [ "$min" = 1 ] || { MIP[2]=$("$TMUX_REAL" -L "$MI" split-window -d -P -F '#{pane_id}' -t "${MIP[1]}" 'exec -a claude sleep 300')
         mileft "${MIP[1]}" 5; }
     until_out claude "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[min]}" '#{pane_current_command}' >/dev/null
     migot=''
-    for mistep in 0 10740 10805 17940 18005; do
+    for mistep in 0 10740 10800 17940 18000; do
         mileft "${MIP[min]}" "$mistep"
         midrawn "$mistep"
     done
-    # its subagent ends, so nothing with a start is left: the circle counts from the end of the turn
+    # its subagent ends, so nothing is left
     "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_behind "agent $(date +%s) a1 " \; \
-        set -p -t "${MIP[min]}" @cockpit_turn "1 $(($(date +%s) - 18005))"
+        set -p -t "${MIP[min]}" @cockpit_turn "1 $(($(date +%s) - 18000))"
     mih "${MIP[min]}" sub-stop '{"hook_event_name":"SubagentStop","agent_id":"a1","agent_type":"x"}'
     midrawn none
-    is "a tab's circle is half after 3 hours and empty after 5, agents in the window: $min" '●●◑◑○○' "$migot"
+    # an end that nobody saw: the newest of what runs counts
+    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_behind "shell 1 b1 |shell $(($(date +%s) - 10800)) b2 "
+    miturn "${MIP[min]}" '1 -'
+    midrawn unseen
+    is "a circle is half 3 hours after the turn and empty after 5, in the tab, the border and on the board, agents in the window: $min" \
+        '●●● ●●● ◑◑◑ ◑◑◑ ○○○ ○○○ ◑◑◑ ' "$migot"
 done
 # The first of the two asks, and then moves into a window that stays as its own does.
 TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1
@@ -1146,7 +1159,7 @@ miasked=$(mimove asked); "$TMUX_REAL" -L "$MI" join-pane -d -s "${MIP[1]}" -t 't
 until_out $'moved,behind\nneeds-input' mimove moved >/dev/null
 is "an agent that waits for you takes its sign along into another window" \
     $'asked,needs-input\n/moved,behind\nneeds-input' "$miasked"$'\n'"/$(mimove moved)"
-"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; unset -f mih mileft midrawn mimove
+"$TMUX_REAL" -L "$MI" kill-pane -t "${MIP[1]}" \; kill-window -t "${MIP[2]}" >/dev/null 2>&1; "$TMUX_REAL" -L "$MI" kill-pane -t "$MIB" >/dev/null 2>&1; unset -f mih mileft miturn midrawn mimove
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1

@@ -85,8 +85,8 @@ pub(crate) use review::queued;
 /// (#1507), and 26 until `statusline` wrote `@cockpit_pr` (#3439). It was 27 until `session` wrote
 /// `@cockpit_rl_from` for a new session, so its limits count from the first answer (#3238), and 28 until
 /// it read `@cockpit_numbers` and its reminder had words on them (#3439). It was 29 until `needs-input` waited for the board's
-/// answer to a finished plan too (#3467).
-pub const ABI: u32 = 30;
+/// answer to a finished plan too (#3467), and 30 until a full `@cockpit_behind` kept its newest tasks (#3478).
+pub const ABI: u32 = 31;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
