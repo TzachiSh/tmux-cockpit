@@ -38,7 +38,8 @@
     "board reads, when the agent moved or a new session began (#312).",
     "UserPromptExpansion -> session notes a skill the user typed as /name, which runs no",
     "tool, and post-tool the skills and MCP servers Claude called: the toolbar's numbers (#3238).",
-    "PreToolUse runs before the permission prompt, so PostToolUse clears needs-input. Both",
+    "PreToolUse runs before the permission prompt, so PostToolUse clears needs-input, and",
+    "PostToolBatch does for a call you refused (#3477). The first two",
     "write the pane's state in cockpit-tui's hook, and PostToolUse's post-tool also lists a",
     "file tool's file for the shared-checkout ◆ (#1658, #2112). PermissionRequest -> needs-input",
     "writes the ask, naming the tool and for Bash only its program, and needs-input in",
@@ -83,6 +84,9 @@
     ],
     "PostToolUse": [
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state post-tool" } ] }
+    ],
+    "PostToolBatch": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state tool-batch" } ] }
     ],
     "PostToolUseFailure": [
       { "matcher": "", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state error" } ] }

@@ -1513,6 +1513,10 @@ pub struct Pane {
     pub question: Option<words::Asked>,
     /// While it waits for you: the hooks named a call that waits for your yes ([`words::permit`])
     pub permit: bool,
+    /// While it waits for you: all that wait, the oldest first
+    pub waits: Vec<words::Wait>,
+    /// The board can answer `ask`: a hook waits for it
+    pub answers: bool,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
@@ -1886,6 +1890,8 @@ impl Hash for Pane {
             // it goes with the id of `ask`
             question: _,
             permit,
+            waits,
+            answers,
             other,
         } = self;
         [
@@ -1921,7 +1927,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
-        (pr, numbers, github, own_key, permit).hash(h);
+        (pr, numbers, github, own_key, permit, waits, answers).hash(h);
         (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, unseen, here, unread, wakes).hash(h);
@@ -2052,6 +2058,24 @@ impl Pane {
     pub fn called(&self) -> String {
         let named = [self.role.as_str(), &self.job].into_iter().find(|s| !s.is_empty());
         crate::pick::clean(named.unwrap_or_else(|| self.label()))
+    }
+
+    /// How many more asks wait behind the one that shows.
+    pub fn more_asks(&self) -> usize {
+        self.waits.len().saturating_sub(1)
+    }
+
+    /// [`Pane::more_asks`] as the words after it. Empty for none.
+    pub fn and_more(&self) -> String {
+        match self.more_asks() {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        }
+    }
+
+    /// What it asks for, with [`Pane::and_more`].
+    pub fn asks(&self) -> String {
+        self.msg.clone() + &self.and_more()
     }
 
     /// What it does on one line, the kind and the text.
@@ -2306,7 +2330,7 @@ fn read_facts(path: &str) -> Facts {
 
 /// doing / said / asked and their ages, from the tail of the session transcript,
 /// which `transcript::locate` finds under `roots` from `opt` (@cockpit_transcript), the session id
-/// and the cwd. `asks` is @panestate_ask, the call a permission is asked for. Returns the transcript's cwd, `""` when it has none, and the git trees
+/// and the cwd. `asks` is @panestate_ask, the open asks. Returns the transcript's cwd, `""` when it has none, and the git trees
 /// its tool calls reached with their ages (#462).
 fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
     let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
@@ -2324,15 +2348,20 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     }
     esc_cut(p, || fa.interrupted);
     // #453: the hook's text is generic; an open question says what is owed
+    let waits = words::waits(asks, fa.ask.is_some(), &fa.open);
+    let shown = words::shown(&waits);
+    if p.state == State::NeedsInput {
+        (p.permit, p.waits) = (words::permit(shown), waits.clone());
+    }
     if p.state == State::NeedsInput
         && let Some(q) = fa.ask.as_ref().filter(|a| !a.plan).and_then(transcript::question)
     {
         p.msg = q;
     } else if p.state == State::NeedsInput
-        && let Some(q) = words::asked(&fa.open, asks)
+        && let Some(q) = words::asked(&fa.open, shown)
     {
         p.msg = q;
-    } else if p.state == State::NeedsInput && p.msg.is_empty() && asks.starts_with('/') {
+    } else if p.state == State::NeedsInput && p.msg.is_empty() && shown.starts_with('/') {
         p.msg = "a permission".into();
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
@@ -2345,6 +2374,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
         let q = &mut a.questions[0];
         q.options = plan_answers(&p.id, &q.text).unwrap_or_default();
     }
+    let takes = |a: &crate::ask::model::Ask| a.takes(p.ask_in.as_deref()) == crate::ask::answer::Open::Yes;
+    p.answers = p.state == State::NeedsInput && p.ask.as_ref().is_some_and(takes);
     if p.state == State::Running {
         p.commands = fa.commands;
     } else if !matches!(p.state, State::Behind | State::NeedsInput) {
@@ -3139,7 +3170,7 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{&&:#{automatic-rename},#{!:#{pane_active}}},1,}",
     // #3112: DescAuto, 1 when cockpit gave Desc, for a layout save. Last, so no reader of Subs to Beside moves.
     "\u{1f}#{?#{@cockpit_desc_auto},1,}",
-    // #3281: Ask the call a permission is asked for, `<subagent>/<tool>`, which the hooks write. Last, so no
+    // #3281: Ask the open asks, each `<subagent>/<tool>|`, which the hooks write. Last, so no
     // reader of Subs to DescAuto moves.
     concat!("\u{1f}", clean_option!("@panestate_ask")),
     // Turn, Behind, Quiet and Opened the turn's times, what still runs behind it, since when it is quiet and when the pane was opened
@@ -3152,7 +3183,7 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_unseen")),
     // how many messages of other agents wait unread, and whether the claude there now has a mod that takes wakes (crate::msg)
     concat!("\u{1f}", clean_option!("@cockpit_unread")),
-    "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
+    concat!("\u{1f}", crate::msg::mod_loaded!()),
     // SessionNum the number that the go keys give the session (#3287). Last, so no reader before it moves.
     concat!("\u{1f}", clean_option!("@cockpit_num")),
     // Pr what the pane's status line said last of its branch's pull request ([`pull::PR`]). Last, so no reader before it moves.
@@ -3540,6 +3571,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     let msg = unsentinel(f[Field::Msg.i()]);
     // what the claude's hooks wrote, which is not another agent's
     let own = |s: String| if other { String::new() } else { s };
+    let waits = words::waits(f[Field::Ask.i()], false, &[]);
     // #448: a viewer bound to a background job runs no hook, so it has no session
     // of its own; the job's, which the poller records, finds the job's transcript
     let sess = match own(unsentinel(f[Field::Sess.i()])) {
@@ -3604,7 +3636,8 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         session_num: f[Field::SessionNum.i()].parse().ok(),
         pr: pull::Said::parse(f[Field::Pr.i()]),
         numbers: numbers::Numbers::parse(f[Field::Numbers.i()]),
-        permit: words::permit(f[Field::Ask.i()]),
+        permit: waits.first().is_some_and(words::Wait::permit),
+        waits: if state == State::NeedsInput { waits } else { Vec::new() },
         own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
         ..Default::default()
@@ -5095,12 +5128,13 @@ pub(crate) const SPENT: &str = "@cockpit_spent";
 pub(crate) const SPENT_MINE: &str = spent_mine!();
 
 /// What the hooks and the poller keep of a claude's turns ([`crate::behind`]).
-const TURN_RECORD: [&str; 5] = [
+const TURN_RECORD: [&str; 6] = [
     crate::behind::TURN,
     crate::behind::BEHIND,
     crate::behind::MATES,
     crate::behind::QUIET,
     crate::behind::OPENED,
+    crate::panestate::REFUSED,
 ];
 
 /// #2673: what the account mod writes about the claude it runs in: [`BILL`] and [`DRAFT`]. A

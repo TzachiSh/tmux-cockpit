@@ -85,7 +85,7 @@ pub fn rows_text(ps: &[Pane], th: &Theme) -> String {
                 p.id,
                 p.wher,
                 p.label(),
-                if p.state == State::NeedsInput { p.msg.clone() } else { p.does() },
+                if p.state == State::NeedsInput { p.asks() } else { p.does() },
                 p.since.map(fmt_dur).unwrap_or_default(),
                 p.loc,
                 p.pm

@@ -162,7 +162,7 @@ an error. At the right stands for how long: `now, 4s` for an action that still r
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
 question with its choices. The question comes first: choices that don't fit under it are counted in the frame's
-bottom border, as `2 choices, i`, and `i` shows them all. While subagents work, the frame says how many and on what. A
+bottom border, as `2 choices, i`, and `i` shows them all. `1 more waits, i` stands there when the agent waits for more than this. While subagents work, the frame says how many and on what. A
 password, key or token shows as `[hidden]`.
 
 An action that has no words of its own, such as `Thinks`, shows in grey the last thing the agent said in this turn. With
@@ -1013,11 +1013,16 @@ an answer for up to an hour, while the agent's hook waits for it ([ask.md](ask.m
 to read and `Enter` opens the pane: with `@cockpit_plugin_ask` off, after the hour (`Too late to answer here. Enter opens it`),
 and after ten minutes in a Claude Code whose settings still have the hook without its `timeout`, until `install.sh --hooks`
 brings it. A permission other than a finished plan takes no answer on the board, and its box says
-`It asks for your OK. Enter opens it`.
+`It asks for your OK. Enter opens it`. When a question and a permission wait at once, the board shows the question, whichever the
+pane has in front, and your answer ends only that question. Then the permission shows (#3477). The frame's bottom border says
+`1 more waits, i`, and `i` lists all that wait, the oldest first, each with `answer on the board` or `answer in its pane`.
 
 Two boards, as on a computer and a phone, show and change the same answer, as they do a message. The one that did not make
 the change says `Another board changed your answer`, and its cursor goes to what the other chose. When the change comes just
 ahead of your `Enter`, nothing is sent until one more. Of two answers sent at once the first counts.
+
+No answer is lit when a question opens, nor in the next part of one with several, so an `Enter` by habit, or the second of two,
+gives none. It does nothing until a number, an arrow or a click lights an answer. One you chose before is lit again.
 
 An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
 send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. An answer in your own words stays
@@ -1039,7 +1044,7 @@ wheel, and its answers stay in sight under it. They are the ones that Claude Cod
 | `Yes, manually approve edits` | and asks before each edit |
 | words that you type | with no yes: it gets them as the reason, and plans again |
 
-No answer is lit when the window opens, so an `Enter` by habit gives no yes. The board looks at the pane's window again as it
+The board looks at the pane's window again as it
 sends. When your answer is not there any more it says `Its answers changed, so nothing was sent`, or `Its answers don't show in its pane now, so nothing was sent` when
 another view covers them. A plan that quotes Claude Code's question to you gets no answers on the board either. Other answers, as the one that turns on bypass permissions,
 are in the pane alone. Where the board can't read the window, or Code Mode is on, it shows the plan with no answers, and `Enter`
@@ -1068,7 +1073,7 @@ well formed, an action tag included, stays in the text.
 
 | key | does |
 |-----|------|
-| `Enter` | give the answer you are on. With several questions the next one without an answer follows, and the last one sends them all |
+| `Enter` | give the answer you are on, and nothing while you are on none. With several questions the next one without an answer follows, and the last one sends them all |
 | `1` to `9` | go to that answer, or pick it where you can choose several |
 | `space` | pick the answer you are on, where you can choose several |
 | any letter | your own answer, in the last row. There a number is text too, and `^J` is a new line |

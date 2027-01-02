@@ -1172,7 +1172,7 @@ mod tests {
     use super::*;
 
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
-    const OWN: &str = "agent_tasks agentview asked attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
+    const OWN: &str = "refused agent_tasks agentview asked attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
         cfg_any cfg_unseen cwd desc_auto desc_at desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
         layout_last made numbers poll_dir poll_err poll_pid pr quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
         mail sandboxed session socket spent started subs transcript turn unread unseen";

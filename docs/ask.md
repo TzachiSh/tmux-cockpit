@@ -9,8 +9,8 @@ amends this page in its own PR and says so in the PR body.
 
 1. An agent's main thread calls AskUserQuestion. Claude Code fires `PreToolUse`, then
    `PermissionRequest`, about 40 ms apart.
-2. The `PermissionRequest` hook, `agent-state needs-input`, sets `!` and the ask's key
-   `/AskUserQuestion` in cockpit-tui's hook (the pane-state plugin, #2112). Then its ask plugin
+2. The `PermissionRequest` hook, `agent-state needs-input`, sets `!` and adds
+   `/AskUserQuestion` to the open asks in cockpit-tui's hook (the pane-state plugin, #2112). Then its ask plugin
    (#1507) waits up to an hour for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
 4. On the board, `a` on that `!` row opens the question (D1), in the question window or in the box beside the agent's
@@ -20,8 +20,8 @@ amends this page in its own PR and says so in the PR body.
 5. The user answers in one of two places:
    - **The board.** The answer goes to the hook through the store (see
      [contributing/ask.md](contributing/ask.md#the-answer-channel)).
-     The hook prints its decision, the dialog closes, and `PostToolUse` clears `!` through
-     the keyed guard of its running (`panestate::ask_test`), as after a pane answer.
+     The hook prints its decision, the dialog closes, also when a subagent's is in front of it, and `PostToolUse`
+     ends this ask as after a pane answer. The `!` goes with the last open one (`panestate::ends`).
    - **The pane.** Claude Code applies the answer at once, and the transcript gets the ask's
      `tool_result`. The board closes the question and says so, and the hook
      exits with no output (see

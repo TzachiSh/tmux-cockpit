@@ -41,30 +41,46 @@ left alone by `done` since a done pane has no border alert to read it on.
 `permission_prompt` notification that follows about 6 s later leaves that text
 in place on a pane still waiting, and writes its own on any other pane.
 
-`PermissionRequest` also keeps the ask's key in `@panestate_ask`:
-`<agent_id>/<tool_name>`, with no agent on the main thread (#1403). The agent
-id is the whole id or none, by the subagent log's rule for a plain id
-([reference/states.md, "Subagent event log"](reference/states.md#subagent-event-log)):
-two agents of one long label differ only in the id's last 16 hex digits, so a
-cut id could be both agents' key (#1487). The tool name is whole too, up to
-128 bytes of `[A-Za-z0-9_-]`: Claude Code builds an MCP tool name,
-`mcp__<server>__<tool>`, with no length cut, and its own checks take a tool
-name up to 128 bytes. A longer one names no tool (#1489). Other
-agents and parallel calls fire tool hooks while an ask waits, and the payload
-carries no `tool_use_id` to tie them to it. So while a key is set, a
-`PostToolUse` or `PostToolUseFailure` ends the ask only with the same key, a
-`PreToolUse` only from the same agent (the next call after an ask the person
-refused, which fires no hook of its own), and a `SubagentStart` never. A typed
-prompt, `off` and an interrupt end it as before, and the key goes with the
-text. With the Claude mod, the end of a main turn ends an ask whose key is the
-main thread's (#1332, [docs/mod.md](mod.md)). An ask with no key, from a
-`Notification` alone or a `PermissionRequest` that names no tool or an agent
-whose id that rule refuses, ends on any `running`, as before. A tool hook of
-such an agent ends no ask that has a key. Known limits: two
-concurrent calls of the same tool in one agent share a key. A sibling's
-`PreToolUse` that lands after the `PermissionRequest` ends the ask. With two
-asks waiting the key is the newer one's, so answering that one first ends the
-wait while the older one still waits.
+Two agents of one session can ask at the same time: the main thread and its subagents, or two subagents. Claude Code
+shows one dialog after the other, in an order of its own. So `PermissionRequest` also adds the ask to `@panestate_ask`, the list
+of the open ones (#3477), the oldest first: `<agent_id>/<text>|` each, with no agent for the main thread, and the text
+that `@panestate_msg` shows. Both parts are plain, letters, digits and `-_.+` with the `: ` of `Bash: git`, so no name can split
+the list or run as a format. The pane waits until the last one is over. Until then it shows the oldest, and how many more there
+are: `Bash: git and 1 more`. The board shows an open question or plan of the main thread first, as you can answer it there.
+
+One function says which asks an event ends, `ends` in `tui/src/panestate.rs`, and tmux takes them out itself, so two hooks at once
+lose nothing:
+
+| event | ends |
+|-------|------|
+| `PostToolUse`, `PostToolUseFailure` | the one ask of that agent with that text |
+| `PostToolBatch` | all of its agent's: each call of the batch is over, also one you refused, which fires nothing else |
+| `SubagentStop`, a subagent's `StopFailure`, `TeammateIdle`, a `TaskStop` | all of that agent's |
+| a session's start or end, `off` | all |
+
+`PreToolUse` and `SubagentStart` end none, as they fire while another call of the batch waits. The end of a turn and a
+prompt end asks by whose they are:
+
+| whose | `Stop` | Esc, and with the mod any end of a main turn | a prompt typed in this terminal |
+|-------|--------|------|-------------------|
+| the main thread | ends it | ends it | ends it |
+| an agent or a teammate in the background | ends it when the `Stop` does not list it, as a killed one fires nothing of its own | stays | stays |
+| not known | stays | stays | ends it |
+
+An agent is in the background when the main thread's own call or a `Stop` said so. `SubagentStart` does not say who started an
+agent, so any other is not known: one that another agent started, which no `Stop` lists, one that got more work later, and one
+the turn waits for. An open ask has the keys of its terminal, so a prompt typed there means that none is open.
+
+Claude Code sends prompts of its own through the same hook, each in a frame: another session's message, the report of a helper, the
+end of a task. Those end no ask (`began` in `tui/src/hook/event.rs`). A prompt with no frame is typed, or is a turn that begins on its own, so it ends the main thread's. Which
+one was typed is known by the mod alone (`prompt.typed`, [mod.md](mod.md)), and not one from a phone or from Slack. Without the mod
+every prompt with no frame counts as typed.
+
+- Where an end is missed the `!` stays too long, never too short. A prompt you type ends it, but for an agent in the
+  background, whose next `Stop` without it does.
+- Without the mod a scheduled task or a `/loop` step that begins while an agent's agent asks takes its `!` away.
+- Until `install.sh --hooks` has run after the update that brought `PostToolBatch`, no session fires it. An ask you refuse then
+  stays until the turn ends, and one of an agent until that agent's end or a prompt you type.
 
 ## Background work
 

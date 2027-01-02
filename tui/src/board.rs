@@ -925,7 +925,7 @@ fn runs(p: &Pane, b: &crate::behind::Behind) -> String {
         Kind::Shell if !b.words.is_empty() => &words::past_cd(&b.words),
         _ if !b.words.is_empty() && b.kind != Kind::More => &b.words,
         Kind::Shell => "a command",
-        Kind::Agent | Kind::Call => "a subagent",
+        Kind::Agent | Kind::Child | Kind::Call => "a subagent",
         Kind::Teammate => "a teammate",
         Kind::Monitor => "a monitor",
         Kind::Workflow => "a workflow",
@@ -970,7 +970,7 @@ pub(crate) fn still_runs(p: &Pane, now: u64) -> String {
 /// with, what failed, the last thing it said once it is done, else its newest tool call.
 fn doing(p: &Pane) -> (&'static str, String) {
     match p.state {
-        State::NeedsInput if !p.msg.is_empty() => ("Ask", p.msg.clone()),
+        State::NeedsInput if !p.msg.is_empty() => ("Ask", p.asks()),
         State::Error if !p.msg.is_empty() => ("Failed", p.msg.clone()),
         State::Error => ("Failed", p.does()),
         State::Done if !p.said.is_empty() => ("Said", p.said.clone()),
@@ -995,7 +995,7 @@ fn act(p: &Pane) -> &'static str {
         State::Running => "Thinks",
         State::Behind => match p.behind.first().map(|b| b.kind) {
             Some(Kind::Shell) => crate::theme::BACKGROUND,
-            Some(Kind::Agent | Kind::Call | Kind::Teammate) => "Agent",
+            Some(Kind::Agent | Kind::Child | Kind::Call | Kind::Teammate) => "Agent",
             _ => "",
         },
         _ => "",

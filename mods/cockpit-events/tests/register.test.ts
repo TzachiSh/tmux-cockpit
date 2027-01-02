@@ -147,6 +147,19 @@ test('turn.complete answer emits exactly one input.ended, with no outcome', asyn
     pane: '%7', session: HEX, at: expect.stringMatching(UTC) })
 })
 
+// #3477: an open ask has the terminal's keys, so a prompt typed there ends it. One from a phone proves nothing.
+test('a prompt typed in the terminal emits prompt.typed, and one from elsewhere nothing', async ($, on) => {
+  const w = world($, on)
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.prompt.submit({ text: SECRET, wait: false, turnId: 't-run', origin: { kind: 'bridge' } })
+  await $.prompt.submit({ text: SECRET, wait: false, turnId: 't-run', origin: { kind: 'composer' } })
+  await $.turn.complete(end('error')) // the control, so a second line would show
+  await w.until(2)
+  expect(w.kinds()).toEqual(['prompt.typed', 'turn.end'])
+  expect(Object.keys(w.lines()[0]).sort()).toEqual(KEYS_ENDED)
+})
+
 // The mod cannot tell a refused ask from an approved one whose call failed, and does not try:
 // the core ends only an ask still waiting, and the approved call's own hook has answered it.
 test('an answer after an approved ask that failed and one after a refused ask emit one line',
