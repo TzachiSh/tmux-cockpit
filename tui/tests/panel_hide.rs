@@ -485,16 +485,30 @@ fn the_state_is_per_pane_private_and_never_overwritten() {
     let mut a = app("bash");
     typ(&mut a, "my words");
     let d = dir("pane");
+    // the pane's kept file, which the panel writes itself (#3428): the state, the claude, the folder and the text
+    let kept = d.join("1:2-3.kept");
+    cockpit_tui::panel::save::open(&kept);
+    a.kept_file = Some(kept.clone());
     keep_set(Keep::of(&a, d.join("act")));
     keep_once().unwrap().unwrap();
+    assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+    let all = std::fs::read_to_string(&kept).unwrap();
+    let (state, rest) = all.split_at(all.match_indices('\n').nth(1).unwrap().0 + 1);
+    assert!(rest.starts_with("pane:\n\0") && rest.ends_with("my words"), "{rest:?}");
     let (p, text) = (d.join("act.keep"), d.join("act.draft"));
-    for f in [&p, &text] {
-        assert_eq!(std::fs::metadata(f).unwrap().permissions().mode() & 0o777, 0o600, "{f:?}");
-    }
+    std::fs::write(&p, state).unwrap();
+    assert!(!text.exists(), "the text is in the kept file, and in no other");
+    // a file that another panel wrote since is not written over
+    std::fs::write(&kept, "another panel's").unwrap();
+    assert!(cockpit_tui::panel::save::put(&kept, Some("mine"), std::time::Duration::ZERO).is_err());
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "another panel's");
     // no pane id: it tells a person nothing (#1407)
     assert_eq!(read_hidden(&p, "%4", 0).err().unwrap(), "it is for another pane");
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     assert!(read_hidden(&p, "%3", now).is_ok());
+    // the text of a panel that can't keep its state goes beside the action
+    write_text(&d.join("act"), "my words").unwrap();
+    assert_eq!(std::fs::metadata(&text).unwrap().permissions().mode() & 0o777, 0o600);
     assert!(write_text(&d.join("act"), "x").is_err(), "created new, never over a file");
     assert_eq!(std::fs::read_to_string(&text).unwrap(), "my words");
 }
@@ -626,11 +640,11 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         // also when it was closed on them
         if by == Do::Use {
             open(&mut a, "mine", by);
-            assert!(!Keep::of(&a, "x".into()).unwrap().words.contains("pane"));
+            assert!(!Keep::of(&a, "x".into()).unwrap().own);
             key(&mut a, KeyCode::Esc);
         }
         key(&mut a, KeyCode::Esc);
-        assert!(!Keep::of(&a, "x".into()).unwrap().words.contains("pane"));
+        assert!(!Keep::of(&a, "x".into()).unwrap().own);
         let (_s, p) = saved(&a, "unfinished");
         let mut b = app("vim");
         b.templates = a.templates.clone();
@@ -893,8 +907,11 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     _ => "words and conversation",
                 };
                 // an answer has its own pane with it, and words in the box are for the panel's
-                let pane = if under == "answer" { "" } else { "pane\n" };
-                assert_eq!(k.words, format!("{want} kept\n{pane}"), "{at}");
+                assert_eq!(
+                    (k.words.as_str(), k.own),
+                    (format!("{want} kept\n").as_str(), under != "answer"),
+                    "{at}"
+                );
                 let whole = if under == "form" { "v3beta" } else { shown };
                 assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
                 if out == "taken" {
@@ -1000,6 +1017,8 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     wrote(&mut a, "<prompt>do one</prompt>");
     act(&mut a, Do::Put);
     let used = dir("used");
+    a.kept_file = Some(used.join("1:2-3.kept"));
+    cockpit_tui::panel::save::open(&used.join("1:2-3.kept"));
     hand_over(&a, &used.join("act")).unwrap();
     assert_eq!(std::fs::read_to_string(used.join("act.words")).unwrap(), "Claude's question kept\n");
     let open = |a: &App, cmd: &str| {

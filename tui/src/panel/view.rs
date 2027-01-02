@@ -2536,6 +2536,10 @@ pub fn run(app: &mut App) -> bool {
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
+    // the pane's kept file, which this panel writes as it goes (#3428)
+    let kept_file = app.kept_file.clone();
+    super::action::keep_at(kept_file.clone());
+    let mut saver = super::save::Saver::default();
     let (mut sign, mut handed) = ("", false);
     let mut heading = Default::default();
     let mut pace = Pace::default();
@@ -2570,9 +2574,19 @@ pub fn run(app: &mut App) -> bool {
                 let _ = w.send(crate::push::Look::Title(heading.0.clone(), heading.1.clone()));
             }
         }
-        // held in memory as it is after each event, written only by a hangup or the exit
-        if super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path))) {
-            app.unhid_held();
+        // held in memory as it is after each event, for a hangup and the exit, and written at a pause
+        let keep = keep_to.clone().and_then(|path| super::action::Keep::of(app, path));
+        if app.ticks() {
+            saver.touch(ms());
+        }
+        if !app.quit
+            && let Some(to) = &kept_file
+            && let Some(why) = saver.save(to, |at| keep.as_ref().and_then(|k| k.file(at)), ms(), super::action::clock())
+        {
+            app.say_too(super::app::Level::Error, why);
+        }
+        if super::action::keep_set(keep) {
+            app.unhid_held(kept_file.as_deref());
         }
         app.uncover();
         if app.leaves() {
@@ -2625,8 +2639,11 @@ pub fn run(app: &mut App) -> bool {
         let tick = app.ticks().then(|| ms() + 100);
         // the size that a click put off
         let later = app.press.again_until().filter(|t| *t > now);
-        let tick = tick.into_iter().chain(later).min();
+        let tick = tick.into_iter().chain(later).chain(saver.due().filter(|_| !app.quit)).min();
         let next = input.next(&mut app.wait, tick);
+        if matches!(&next, Ok(Some(_))) {
+            saver.touch(ms());
+        }
         // a drag whose release got lost is over, so a later one of another drag copies nothing
         if matches!(&next, Ok(Some((_, e))) if !matches!(e, Event::Mouse(_))) {
             app.drag = None;

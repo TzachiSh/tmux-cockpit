@@ -185,18 +185,8 @@ pasted=''
 # The kept work of a pane is one file (#3332), so no other panel ever sees a part of it: the state, a line with
 # "pane:" and the claude, the folder ended by a NUL, and what it holds as text (#2922). The claude and the folder
 # are those that the panel was opened on (#1344, #2875), and either may be empty. The line is empty when the
-# state names the pane of each text it has. It is written under a name
-# that nothing reads and renamed once, never over another. mv may report a failure after its rename, so
-# the first name being gone is what counts. 1 when it was not kept. The size is the binary's HIDE_MAX.
-put_kept() {                  # <state> <text> <"pane:<claude>" or nothing> <folder> <to>
-    local new
-    mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && new=$(mktemp "$HDIR/new.XXXXXX") || return 1
-    { cat -- "$1" && printf '%s\n%s\0' "$3" "$4" && cat -- "$2"; } > "$new" 2>/dev/null &&
-        [ "$(wc -c < "$new")" -le 1048576 ] && mv -n -- "$new" "$5" 2>/dev/null
-    [ -e "$new" ] || return 0
-    rm -f -- "$new"
-    return 1
-}
+# state names the pane of each text it has. The panel writes the file itself, at a pause in what a person does
+# and at each way out (#3428, panel/save.rs), so this script only names it, in COCKPIT_PANEL_KEPT, and reads it.
 # The line of a kept file into own, its claude and folder into cid and wd, and its text to the file named. 1
 # when it is no such file.
 read_kept() {                 # <file> [<text to>]
@@ -204,22 +194,21 @@ read_kept() {                 # <file> [<text to>]
         cid=${own#pane:}
 }
 # #2900: what the binary kept as it left: all of it with no action (Esc in the box, ^C, a hangup), or
-# a draft beside an action on another text. It goes to the pane's kept file, which the next panel
-# key brings back. When that cannot be, as another panel left one there, or the pane is gone, so nothing can
-# bring it back, the text is kept as an unsent text.
+# a draft beside an action on another text. It is in the pane's kept file, which the next panel
+# key brings back, and $f.words says what it is. When that cannot be, as another panel left one there, the binary
+# leaves the text in $f.draft, and when the pane is gone nothing can bring the file back: then the text is kept
+# as an unsent text.
 dline=''
 keep_work() {
-    local hk what own=''
-    if [ -n "${f:-}" ] && [ -s "$f.keep" ] && ! pane_gone "$PANE"; then
-        # the binary's own words, written before the .keep, and whether the state goes with this pane
-        { read -r what; read -r own; } < "$f.words"
-        if put_kept "$f.keep" "$f.draft" "${own:+pane:$cid}" "${own:+$wd}" "$saved"; then
-            rm -f -- "$f.draft"
-            # the way back, on the pane by its label
+    local hk what
+    if [ -n "${f:-}" ] && [ -s "$f.words" ] && [ -e "$saved" ]; then
+        if pane_gone "$PANE"; then
+            (read_kept "$saved" "$f.draft") && rm -f -- "$saved"
+        else
+            # the binary's own words, and the way back, on the pane by its label
+            read -r what < "$f.words"
             hk=${pkey:+prefix $pkey}
             dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE")"
-        else
-            log "could not keep the work of $PANE at [$saved]"
         fi
     fi
     # the panel closed before act() took the text: read where it is. What went before is another text.
@@ -613,13 +602,13 @@ fi
 # The key that brings a kept draft back, which panel_rm names. None noted: "the panel key".
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
-    rm -f "$f" "$f.text" "$f.cmd" "$f.from" "$f.basket" "$f.back"
+    rm -f "$f" "$f.text" "$f.cmd" "$f.from" "$f.basket" "$f.back" "$f.words"
     # The binary, and with it the claude -p it starts, gets none of one Claude session's
     # variables (claude_unset_session, #2096). A subshell sets the variables and execs the binary
     # by its path: as env's command, a path holding = is a setting (#1808).
     (   claude_unset_session
         export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_PANEL_DROPPED="${dropped# }"
-        export COCKPIT_CLIENT="$CLIENT" COCKPIT_PANEL_WD="$wd" COCKPIT_PANEL_CLAUDE="$cid"
+        export COCKPIT_CLIENT="$CLIENT" COCKPIT_PANEL_WD="$wd" COCKPIT_PANEL_CLAUDE="$cid" COCKPIT_PANEL_KEPT="$saved"
         tui_glyphs_export
         [ -z "$effort" ] || export COCKPIT_PANEL_EFFORT="$effort"
         [ -z "$taken" ] || export COCKPIT_PANEL_HIDE_TAKEN=1
@@ -628,7 +617,7 @@ while :; do
         rc=$?
         # #2875: with a text unsent or a draft kept (#2900), panel_rm's note says this too, as one
         # line overwrites another
-        if compgen -G "$d/unsent.*" > /dev/null || [ -s "$f.keep" ] || [ -s "$f.draft" ]; then
+        if compgen -G "$d/unsent.*" > /dev/null || [ -s "$f.words" ] || [ -s "$f.draft" ]; then
             log "the panel exited $rc"
             home_path "$LOG"; panel_exit=$REPLY
         else

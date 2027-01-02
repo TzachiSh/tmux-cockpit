@@ -931,6 +931,8 @@ pub struct App {
     popped: bool,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
     pub hide_taken: bool,
+    /// The pane's kept file, which this panel writes as it goes and at each way out ([`super::save`]).
+    pub kept_file: Option<PathBuf>,
     /// The pane's prompt basket (#365 child 5), read at open: the refs a send
     /// from Compose carries, expanded after the draft.
     pub basket: Vec<crate::refs::Ref>,
@@ -1101,6 +1103,7 @@ impl App {
             said: 0,
             action: None,
             hide_taken: false,
+            kept_file: None,
             basket: vec![],
             basket_raw: String::new(),
             claude: false,
@@ -1179,7 +1182,7 @@ impl App {
             self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
         }
         // both are held here now
-        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
+        let kept = ["draft", "words"].map(|x| action.with_extension(x));
         self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
         read
     }
@@ -1372,8 +1375,10 @@ impl App {
 
     /// #3008: the state [`App::unhide_file`] read goes, as does the draft a refused send left, once [`keep_set`](super::action::keep_set)
     /// holds what it brought back.
-    pub fn unhid_held(&mut self) {
-        self.unhid.drain(..).for_each(|f| drop_state(&f));
+    /// `own` is the pane's kept file, which stays: the panel writes it from now on ([`super::save`]).
+    pub fn unhid_held(&mut self, own: Option<&Path>) {
+        let gone = self.unhid.drain(..).filter(|f| Some(f.as_path()) != own);
+        gone.for_each(|f| drop_state(&f));
     }
 
     /// Back where it was, `was` being the work folder the panel was hidden on, as
@@ -5241,7 +5246,7 @@ impl App {
     }
 
     /// `text` after the note on screen, never in its place. A warning or an error stays one.
-    fn say_too(&mut self, level: Level, text: String) {
+    pub(super) fn say_too(&mut self, level: Level, text: String) {
         match self.note.take() {
             Some(n) => self.say(if n.level == Level::Info { level } else { n.level }, format!("{}; {text}", n.text)),
             None => self.say(level, text),

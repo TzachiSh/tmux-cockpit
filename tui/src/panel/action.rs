@@ -83,11 +83,13 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     let Some(act) = &a.action else { return Ok(()) };
     let mut made = vec!["", ".text", ".cmd", ".from", ".basket", ".back"];
     fresh(Path::new(&format!("{}.text", f.display())), &sanitize(&act.text))?;
-    let kept = left(a).map_or(Ok(()), |h| {
-        Keep::new(a, h, f.into()).write()?;
-        made.extend([".draft", ".words", ".keep"]);
-        Ok(())
-    });
+    let kept = match left(a) {
+        Some(h) => Keep::new(a, h, f.into()).write().map(|()| made.extend([".draft", ".words"])),
+        None => {
+            keep_none();
+            Ok(())
+        }
+    };
     let done = kept.and_then(|()| {
         // each of these is only a way back: the action goes without it
         let said = |what: &str, r: std::io::Result<()>| {
@@ -109,7 +111,10 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     });
     match done {
         // from here on a hangup writes none of it again
-        Ok(()) => drop(keep_set(None)),
+        Ok(()) => {
+            HANDED.store(true, Ordering::SeqCst);
+            let _ = keep_set(None);
+        }
         Err(_) => made.iter().for_each(|x| {
             let _ = std::fs::remove_file(format!("{}{x}", f.display()));
         }),
@@ -613,8 +618,14 @@ pub struct Keep {
     /// It as text, which the wrapper puts in a tmux buffer when the slot refuses.
     pub text: String,
     /// `<action>.words`, for cockpit-panel's status line: what is kept. A call that is out ends with the panel, and the line says so.
-    /// A second line, `pane`, tells it to keep the pane's folder and claude too ([`Hidden::for_pane`]).
     pub words: String,
+    /// The work is for the pane that the panel was opened on, so its folder and claude are kept too
+    /// ([`Hidden::for_pane`]).
+    pub own: bool,
+    /// The pane's kept file, which this panel writes, with the folder and the claude that it was opened on
+    /// ([`App::kept_file`]).
+    kept: Option<std::path::PathBuf>,
+    beside: [String; 2],
 }
 
 impl Keep {
@@ -633,7 +644,10 @@ impl Keep {
             path,
             pane: app.pane.clone(),
             text: h.text(),
-            words: format!("{} kept{call}\n{}", h.names(), if h.for_pane() { "pane\n" } else { "" }),
+            words: format!("{} kept{call}\n", h.names()),
+            own: h.for_pane(),
+            kept: app.kept_file.clone().filter(|_| !app.hide_taken),
+            beside: app.beside.clone(),
             held: (!app.hide_taken).then_some(h),
         }
     }
@@ -643,30 +657,62 @@ impl Keep {
         self.held.as_ref()?.body(&self.pane, now)
     }
 
-    /// `<action>.draft`, the text, `<action>.words`, then `<action>.keep`, the state, each created fresh at
-    /// 0600. The text failing is the error.
+    /// The pane's kept file as it would be written at `now`, none when the panel can't keep its state: another
+    /// panel holds the file, or it is too much.
+    pub fn file(&self, now: u64) -> Option<String> {
+        self.kept.as_ref()?;
+        let [folder, claude] = if self.own { self.beside.clone() } else { Default::default() };
+        let claude = if self.own { format!("pane:{claude}") } else { claude };
+        super::save::text(&self.body(now)?, &claude, &folder, &self.text)
+    }
+
+    /// The pane's kept file ([`super::save::put`]), and `<action>.words` for cockpit-panel's note. When the state
+    /// can't be kept, `<action>.draft` with the text, which cockpit-panel puts in a tmux buffer: that failing is
+    /// the error.
     fn write(self) -> std::io::Result<()> {
-        let keep = format!("{}.keep", self.path.display());
-        // the text first, so a folder with little room left keeps what the person typed; a body
-        // that does not fit then leaves the text to the wrapper's buffer
-        write_text(&self.path, &self.text)?;
-        if let Some(b) = self.body(clock()) {
-            // no body with no words beside it: the text then goes to the wrapper's buffer too
-            let words = fresh(Path::new(&format!("{}.words", self.path.display())), &self.words);
-            let _ = words.and_then(|()| fresh(Path::new(&keep), &b));
+        let put = |to| super::save::put(to, self.file(clock()).as_deref(), crate::board::both::LOCK_WAIT);
+        match self.kept.as_deref().map_or(Ok(false), put) {
+            Ok(true) => {
+                // without it only the note is missing
+                let _ = fresh(Path::new(&format!("{}.words", self.path.display())), &self.words);
+                Ok(())
+            }
+            // no kept file for this panel, or one it can't write: an older copy of this work is gone or not its own
+            Ok(false) | Err(_) => write_text(&self.path, &self.text),
         }
-        Ok(())
     }
 }
 
 /// The time now, in seconds.
-fn clock() -> u64 {
+pub(super) fn clock() -> u64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs())
 }
 
 static KEEP: std::sync::Mutex<Option<Keep>> = std::sync::Mutex::new(None);
 static KEEPING: AtomicBool = AtomicBool::new(false);
 static KEPT: AtomicBool = AtomicBool::new(false);
+/// An action went to cockpit-panel with what was left, so a hangup after it removes nothing.
+static HANDED: AtomicBool = AtomicBool::new(false);
+
+/// The panel holds nothing to keep at a way out: the kept file of before says more than that, and goes.
+pub fn keep_none() {
+    let Some(to) = TO.lock().ok().and_then(|to| to.clone()) else {
+        return;
+    };
+    if let Err(e) = super::save::put(&to, None, crate::board::both::LOCK_WAIT) {
+        crate::out::err_line(format_args!("cockpit-tui: the pane's kept file is not the panel's, it stays: {e}"));
+    }
+}
+
+/// The pane's kept file, for a way out that holds nothing to keep ([`keep_none`]).
+static TO: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Names the pane's kept file `to` for [`keep_none`], once, before the panel's first frame.
+pub fn keep_at(to: Option<std::path::PathBuf>) {
+    if let Ok(mut at) = TO.lock() {
+        *at = to;
+    }
+}
 
 /// #2900: what a hangup or an exit with no action would keep now; `None` keeps nothing.
 /// False when a hangup has begun to write already, so `k` may never be written.
@@ -696,6 +742,9 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
         return None;
     }
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
+    if k.is_none() && !HANDED.load(Ordering::SeqCst) {
+        keep_none();
+    }
     let r = k.map(Keep::write);
     KEPT.store(true, Ordering::SeqCst);
     r

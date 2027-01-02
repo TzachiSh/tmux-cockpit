@@ -82,6 +82,12 @@ fn panel(args: &[String]) {
     }
     // cockpit-panel says when an ask opens with a panel already hidden on the pane
     a.hide_taken = std::env::var_os("COCKPIT_PANEL_HIDE_TAKEN").is_some_and(|v| v == "1");
+    // the pane's kept file, which this panel writes from here on (#3428). An ask beside a hidden panel has none
+    let kept = std::env::var_os("COCKPIT_PANEL_KEPT").filter(|f| !f.is_empty() && !a.hide_taken);
+    a.kept_file = kept.map(std::path::PathBuf::from);
+    if let Some(to) = &a.kept_file {
+        cockpit_tui::panel::save::open(to);
+    }
     // the pane's prompt basket (#365 child 5): a send from Compose carries its refs
     a.basket_raw = cockpit_tui::basket::read_text(pane).unwrap_or_default();
     a.basket = cockpit_tui::basket::from_body(&a.basket_raw);
@@ -117,6 +123,7 @@ fn panel(args: &[String]) {
 fn keep_draft(a: &app::App) {
     let f = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty());
     let Some(keep) = action::Keep::of(a, f.clone().unwrap_or_default().into()) else {
+        action::keep_none();
         return;
     };
     if f.is_none() {

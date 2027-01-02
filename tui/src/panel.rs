@@ -21,6 +21,7 @@ pub mod redact;
 pub mod request;
 pub mod reuse;
 pub mod route;
+pub mod save;
 pub mod saved;
 pub mod shelf;
 pub mod stream;
