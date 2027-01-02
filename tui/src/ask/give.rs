@@ -243,13 +243,7 @@ impl Popup {
 
     /// Looks whether a hook waits for the answer.
     pub(super) fn look(&mut self) {
-        let store = LocalStore::at_default_root();
-        self.open = match (&store, &self.at) {
-            // a plan whose window in the pane has no answer that the board knows gets none here
-            _ if self.ask.plan && self.ask.questions[0].options.is_empty() => Open::No,
-            (Some(s), Some(at)) => answer::open(s, at, &self.ask.use_id),
-            _ => Open::No,
-        };
+        self.open = self.ask.takes(self.at.as_deref());
         if matches!(self.went, Went::Sending(at) if at.elapsed() > TAKEN) {
             self.went = Went::Not("The agent did not take it yet. Look at its pane".into());
         }

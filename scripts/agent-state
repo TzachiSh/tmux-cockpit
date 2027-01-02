@@ -24,8 +24,10 @@
 #                                          tool's file in the session's list (#1658) and a
 #                                          TaskStop to the subagent log (#403): cockpit-tui's
 #                                          hook does it (#2112)
+#          agent-state tool-batch   PostToolBatch: the calls of one batch are over, and so are its
+#                                          agent's asks: cockpit-tui's hook does it (#3477)
 #          agent-state needs-input   PermissionRequest's ask, the tool and for Bash its program,
-#                                          keyed by agent and tool, then needs-input on the pane
+#                                          with its agent and tool, then needs-input on the pane
 #                                          with its own part, in one call: cockpit-tui's hook does
 #                                          it (#1330, #1403, #2112). It reads the hook's payload,
 #                                          so by hand it is agent-state request needs-input

@@ -889,7 +889,7 @@ fn runs(p: &Pane, b: &crate::behind::Behind) -> String {
         Kind::Shell if !b.words.is_empty() => &words::past_cd(&b.words),
         _ if !b.words.is_empty() && b.kind != Kind::More => &b.words,
         Kind::Shell => "a command",
-        Kind::Agent | Kind::Call => "a subagent",
+        Kind::Agent | Kind::Child | Kind::Call => "a subagent",
         Kind::Teammate => "a teammate",
         Kind::Monitor => "a monitor",
         Kind::Workflow => "a workflow",
@@ -959,7 +959,7 @@ fn act(p: &Pane) -> &'static str {
         State::Running => "Thinks",
         State::Behind => match p.behind.first().map(|b| b.kind) {
             Some(Kind::Shell) => crate::theme::BACKGROUND,
-            Some(Kind::Agent | Kind::Call | Kind::Teammate) => "Agent",
+            Some(Kind::Agent | Kind::Child | Kind::Call | Kind::Teammate) => "Agent",
             _ => "",
         },
         _ => "",

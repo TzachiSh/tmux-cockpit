@@ -46,7 +46,7 @@ pub const ID_MAX: usize = 81;
 /// to 128 bytes (#1489).
 pub const TOOL_MAX: usize = 128;
 
-/// A tool name as a waiting ask's key holds it (#1403, #1489): a [`plain`] name of [`TOOL_MAX`]
+/// A tool name as an open ask holds it (#1403, #1489): a [`plain`] name of [`TOOL_MAX`]
 /// bytes at most, the whole name or none, never a cut one, which two tools of one long prefix
 /// share.
 pub fn plain_tool(name: &str) -> Option<&str> {
@@ -434,16 +434,55 @@ pub struct Held {
     pub agents: Vec<String>,
 }
 
-/// The agents in `asks`, the pane's open asks, that run no more at a Stop that leaves `run`: a killed one fires no hook of its
-/// own (#3477). One that `was`, the pane's record, doesn't name as in the background may be a subagent's own, which no Stop
-/// lists, so it stays while any agent runs.
-pub fn gone(asks: &str, was: &str, run: &[String]) -> Vec<String> {
-    let known = behind::parse(was);
-    let known = |id: &str| known.iter().any(|b| b.id == id && matches!(b.kind, Kind::Agent | Kind::Teammate));
+/// What [`over`] reads of a pane.
+macro_rules! asks_read {
+    () => {
+        "#{@panestate_ask}\u{1f}#{@cockpit_mates}\u{1f}#{@cockpit_behind}"
+    };
+}
+pub(crate) use asks_read;
+
+/// A moment that ends asks with no word of their own agents.
+#[derive(Clone, Copy)]
+pub enum Moment<'a> {
+    /// A Stop, with the agents that it leaves running.
+    Stop(&'a [String]),
+    /// Esc, or an answer that ended the main turn.
+    Cut,
+    /// A prompt that a person typed. An open ask has the keys, so none was open.
+    Typed,
+}
+
+/// The agents in `read`, the pane's [`asks_read`], whose open asks are over at `m`, by whose they are (#3477). `""` is the main
+/// thread. Where nothing tells, an ask stays, as a `!` that stays too long is better than one that goes too early.
+pub fn over(read: &str, m: Moment) -> Vec<String> {
+    let mut f = read.splitn(3, '\u{1f}');
+    let (asks, mates, held) = (
+        f.next().unwrap_or(""),
+        f.next().unwrap_or(""),
+        behind::parse(f.next().unwrap_or("")),
+    );
+    let mate = |id: &str| mates.split_whitespace().any(|m| m == id);
+    let is = |id: &str, kind: Kind| held.iter().any(|b| b.id == id && b.kind == kind);
+    // a start doesn't say who made it, so the turn waits for an agent for sure only while no other agent runs that could have
+    // started it. A record that is cut may have left one out
+    let alone = mates.trim().is_empty()
+        && !held
+            .iter()
+            .any(|b| matches!(b.kind, Kind::Agent | Kind::Child | Kind::Teammate | Kind::More));
+    let ends = |id: &str| match m {
+        Moment::Stop(run) if run.iter().any(|r| r == id) => false,
+        _ if id.is_empty() || alone && is(id, Kind::Call) => true,
+        // a killed one fires no hook of its own
+        Moment::Stop(_) if mate(id) || is(id, Kind::Agent) => true,
+        // another agent's own, which no Stop lists and which may outlive the one that started it
+        Moment::Stop(_) | Moment::Cut => false,
+        Moment::Typed => !mate(id) && !is(id, Kind::Agent),
+    };
     let mut ids: Vec<&str> = asks.split('|').filter_map(|a| a.split_once('/')).map(|a| a.0).collect();
     ids.sort();
     ids.dedup();
-    ids.retain(|id| plain_id_str(id).is_some() && !run.iter().any(|r| r == id) && (run.is_empty() || known(id)));
+    ids.retain(|id| (id.is_empty() || plain_id_str(id).is_some()) && ends(id));
     ids.into_iter().map(String::from).collect()
 }
 

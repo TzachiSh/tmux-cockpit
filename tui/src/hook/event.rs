@@ -246,7 +246,7 @@ pub struct TaskStopResponse<'a> {
 }
 
 /// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls
-/// it, which the ask's key names (#1403), its input, and the transcript, which the ask plugin finds
+/// it, which the ask's entry names (#1403), its input, and the transcript, which the ask plugin finds
 /// its ask in (#1507). `input` is the whole `tool_input` as sent, none when the payload was cut in
 /// it. That and the caller are read from the walk ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]

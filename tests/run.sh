@@ -1268,6 +1268,8 @@ sxl() {                       # the open ask it shows and how many there are, no
 # team, holds no pane, and neither does a subagent that ended beside it or a teammate whose turn failed. Esc ends the agent the turn waits for and
 # leaves a shell running. Then two asks at once (#3477), a question and a subagent's Write, from a run of 2.1.358: only the
 # last one that ends takes the wait away, also when it was refused, killed with its agent, or Esc ended it ahead of its batch.
+# Then whose ask is over with the turn: the main thread's and a foreground agent's are, and that of another agent's own agent,
+# which no Stop lists, waits for a word of its own or a typed prompt. The asks-child payloads are the real ones with another id.
 sxh session < "$SXF/session-start.json"; sxn=0
 while read -r sxv sxf sxw sxa <&3; do
     sxn=$((sxn + 1))
@@ -1355,6 +1357,49 @@ post-tool asks-agent-launched running
 needs-input asks-agent-write needs-input Write 1
 session wake-shell-finished needs-input Write 1
 sub-reconcile asks-stop-agent-gone done none
+session user-prompt running
+needs-input asks-question needs-input AskUserQuestion 1
+session wake-shell-finished needs-input AskUserQuestion 1
+sub-reconcile stop-empty done none
+session user-prompt running
+sub-start asks-agent-start running
+post-tool asks-agent-launched running
+needs-input asks-question needs-input AskUserQuestion 1
+needs-input asks-agent-write needs-input AskUserQuestion 2
+tool-batch asks-question-batch needs-input Write 1
+input-ended - needs-input Write 1
+post-tool asks-agent-wrote behind none
+sub-start asks-child-start behind
+needs-input asks-child-write needs-input Write 1
+session wake-shell-finished needs-input Write 1
+sub-reconcile asks-stop-agent-runs needs-input Write 1
+sub-reconcile asks-stop-agent-gone needs-input Write 1
+tool-batch asks-child-batch done none
+session user-prompt running
+sub-start asks-agent-start running
+post-tool asks-agent-launched running
+sub-start asks-child-start running
+post-tool asks-child-launched running
+needs-input asks-child-write needs-input Write 1
+interrupted - needs-input Write 1
+sub-reconcile asks-stop-agent-runs needs-input Write 1
+session user-prompt running none
+sub-reconcile stop-empty done
+session user-prompt running
+post-tool post-tool-bash-background running
+sub-start asks-child-start running
+needs-input asks-child-write needs-input Write 1
+input-ended - behind none
+session user-prompt running
+sub-start asks-child-start running
+needs-input asks-child-write needs-input Write 1
+tool-batch asks-child-batch running none
+input-ended - behind none
+session session-start idle
+session user-prompt running
+sub-start asks-child-start running
+needs-input asks-child-write needs-input Write 1
+interrupted - idle none
 EOT
 # A pane says quiet by the transcript of its own claude, and by none once that claude ended and a job is in front.
 mkdir -p "$SXH/claude/projects/-p"; SXT="$SXH/claude/projects/-p/s.jsonl"

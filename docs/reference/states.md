@@ -166,11 +166,11 @@ A claude stopped behind that agent keeps its name.
 | `tool.start` | `running` | Refused when already `running` (`Req::Running`). Entering `running` clears the review mark. |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's. |
 | `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |
-| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` where `@panestate_ask` has an ask of the main thread, `/<tool>`, or over `running` where a `PostToolBatch` has just ended a refused one (`@cockpit_refused`), as Claude Code fires the two in any order (`Req::InputEnded`): it then leaves the pane idle or `behind` as `interrupted` does (`cut_off`), its asks and stamp with it (`ask_unset`, `since_clear`), unless a subagent's ask is open, which stays with the wait, and keeps the review mark, the queued review's option and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask of another agent or one with no entry. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no entry. |
+| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` where `@panestate_ask` has an ask of the main thread, `/<tool>`, or of an agent the turn waited for, or where a `PostToolBatch` has just ended a refused one (`@cockpit_refused`), as Claude Code fires the two in any order (`Req::InputEnded`): it then leaves the pane idle or `behind` as `interrupted` does (`cut_off`), its asks and stamp with it (`ask_unset`, `since_clear`), unless another agent's ask is open, which stays with the wait, and keeps the review mark, the queued review's option and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with no entry. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no entry. |
 | `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so it knows of nothing that still runs: it writes `done`, and it clears `@cockpit_subs` and `@cockpit_behind` first (`counts`). |
 | `turn.end`, `refusal` | `done` | The same as `answer`. |
 | `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (`Req::Error`). The one kind that writes `error`: a failed tool is `running`. |
-| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), unset, or `behind` while something it started still runs (`cut_off`, [What still runs](#what-still-runs)). It clears `needs-input`'s asks and stamp (`ask_unset`, `since_clear`), but not while an agent in the background asks, and keeps the review mark, the queued review's option and `@cockpit_subs`, as the idle body does. |
+| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), unset, or `behind` while something it started still runs (`cut_off`, [What still runs](#what-still-runs)). It clears `needs-input`'s asks and stamp (`ask_unset`, `since_clear`), but not while an agent in the background or an unknown one asks ([whose](../how-it-works.md#the-ask-on-a-waiting-pane)), and keeps the review mark, the queued review's option and `@cockpit_subs`, as the idle body does. |
 | `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the queued review's option, `@cockpit_subs`, `@cockpit_behind` and `@cockpit_turn` (`off_unset`, `ended_unset`). A request leaves the queued review's buffer. The hook's off deletes it too, as it reads its name. |
 
 No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
@@ -1491,7 +1491,7 @@ state. The hook then sends that state's guarded call again on its own, without t
 the auto-mode run after it. Its test also needs `@panestate` to hold the state the mark showed, so
 a newer hook's write of a different state in between stays. It writes only on a test read whole as
 1. Its else body only shows: nothing for a test read whole as 0, and for a cut test a mark with
-`@panestate` and no pid, so a cut test writes nothing and the call is sent again. Over needs-input the test also needs the ask's key and text unset,
+`@panestate` and no pid, so a cut test writes nothing and the call is sent again. Over needs-input the test also needs the asks and the text unset,
 as the first call had just unset them: a newer hook's ask writes them before its own needs-input,
 which its guard refuses as already there, and its `!` stays. A newer write of the state the mark
 showed, as running again after a lost done, is covered, and the next hook puts it right. A mark
@@ -1502,7 +1502,7 @@ not healed: such a mark, or a mark cut whole, which prints an empty line, cannot
 set landed. The hook sends nothing again, and the verb's error is `tmux cut the state write of %N
 and its report, so it may not have landed`, a false alarm when only the mark was cut. A cut on
 `@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
-the new `!` (#2719). When the set's name and the unset of the ask's key or text are both cut in
+the new `!` (#2719). When the set's name and the unset of the asks or the text are both cut in
 one call, the old text still stands, the call sent again refuses, and the `!` stays with no word:
 two cuts in one call, accepted. So is a cut on `@cockpit_fg`'s own name in the first call, which
 the call sent again does not write: the next hook writes it. A write the mark reports as maybe not landed, and a call sent

@@ -54,8 +54,9 @@ apart by the list of open asks (#1403, #3477). The approved call's
 none and changes nothing. A refused ask fires `PostToolBatch`, before
 or after `input.ended`, and the pane is idle in both orders: a batch writes
 nothing on a pane that does not wait, and it leaves `@cockpit_refused`, by which
-`input.ended` ends the turn after it. Only the main thread's asks end: a
-subagent's, one with no entry and every state but these stay.
+`input.ended` ends the turn after it. The main
+thread's asks end, and those of an agent the turn waited for. One of an agent in the
+background, one with no entry and every state but these stay.
 
 Known limits (#1332):
 

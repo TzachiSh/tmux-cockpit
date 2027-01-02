@@ -162,7 +162,7 @@ an error. At the right stands for how long: `now, 4s` for an action that still r
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
 question with its choices. The question comes first: choices that don't fit under it are counted in the frame's
-bottom border, as `2 choices, i`, and `i` shows them all. While subagents work, the frame says how many and on what. A
+bottom border, as `2 choices, i`, and `i` shows them all. `1 more waits, i` stands there when the agent waits for more than this. While subagents work, the frame says how many and on what. A
 password, key or token shows as `[hidden]`.
 
 An action that has no words of its own, such as `Thinks`, shows in grey the last thing the agent said in this turn. With
@@ -995,8 +995,9 @@ an answer for up to an hour, while the agent's hook waits for it ([ask.md](ask.m
 to read and `Enter` opens the pane: with `@cockpit_plugin_ask` off, after the hour (`Too late to answer here. Enter opens it`),
 and after ten minutes in a Claude Code whose settings still have the hook without its `timeout`, until `install.sh --hooks`
 brings it. A permission other than a finished plan takes no answer on the board, and its box says
-`It asks for your OK. Enter opens it`. When a question and a permission wait at once, the board shows the question with
-`and 1 more`, whichever the pane has in front, and your answer ends only that question. Then the permission shows (#3477).
+`It asks for your OK. Enter opens it`. When a question and a permission wait at once, the board shows the question, whichever the
+pane has in front, and your answer ends only that question. Then the permission shows (#3477). The frame's bottom border says
+`1 more waits, i`, and `i` lists all that wait, the oldest first, each with `answer on the board` or `answer in its pane`.
 
 Two boards, as on a computer and a phone, show and change the same answer, as they do a message. The one that did not make
 the change says `Another board changed your answer`, and its cursor goes to what the other chose. When the change comes just

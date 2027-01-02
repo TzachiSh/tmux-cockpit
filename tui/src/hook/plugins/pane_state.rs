@@ -26,7 +26,7 @@
 //!   #1604), and nothing for a subagent's failed call, which fires it on the parent session and
 //!   names that agent, or an `agent_id` the plain rule refuses (#1704).
 //! - Stop under `sub-reconcile`: the turn's end. With something it started still running, behind with the record of
-//!   it ([`Req::Behind`], #310, #313, #1561), by [`subs::held`]. It ends the asks of agents that are gone ([`subs::gone`], #3477). With nothing, done with auto mode's account-auto
+//!   it ([`Req::Behind`], #310, #313, #1561), by [`subs::held`]. It ends the asks that are over with the turn ([`subs::over`], #3477). With nothing, done with auto mode's account-auto
 //!   ([`Req::Stopped`], #1604).
 //! - SessionStart under `session`: a new session, off with the review marks and the counts dropped
 //!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
@@ -45,10 +45,11 @@
 //!   pane as the view's, unless `@cockpit_bg_poll` is off, and agent_needs_input writes needs-input
 //!   with its text, with no own part ([`Req::Relayed`], #174). The dispatcher then starts the
 //!   poller for the pane's config dir.
+use crate::behind::Kind;
 use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
-use crate::hook::subs::{self, asked};
+use crate::hook::subs::{self, Moment, asked};
 use crate::panestate::{Ask, Caller, End, Msg, Req, Task, ask_text};
 use serde_json::value::RawValue;
 
@@ -76,8 +77,8 @@ static GRANTS: &[Grant] = &[
 /// record a SessionEnd puts back (#323).
 const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}";
 
-/// A Stop's pane read: the pane's id, its open asks, then its record of the turn, whose words hold no control character.
-const STOP_READ: &str = "#{pane_id}\u{1f}#{@panestate_ask}\u{1f}#{@cockpit_behind}";
+/// A Stop's and a prompt's pane read: the pane's id, then what [`subs::over`] reads.
+const ASKS_READ: &str = concat!("#{pane_id}\u{1f}", subs::asks_read!());
 
 /// A SessionStart's and a SessionEnd's pane read: [`READ`]'s, with the buffer a review queued for
 /// the pane waits in after the pane's id, which off deletes (#2112).
@@ -106,7 +107,7 @@ impl Plugin for PaneState {
     fn reads(&self, event: Event) -> Option<&'static str> {
         Some(match event {
             Event::Notification => NOTICE,
-            Event::Stop => STOP_READ,
+            Event::Stop | Event::UserPromptSubmit => ASKS_READ,
             Event::SessionStart | Event::SessionEnd => OFF_READ,
             _ => READ,
         })
@@ -121,7 +122,8 @@ impl Plugin for PaneState {
         let queued = || crate::hook::review::queued_named(pane, buffer);
         let r = match &ev.body {
             Body::TeammateIdle(e) => Req::Wake(e.agent_id.map(String::from)),
-            Body::UserPromptSubmit(e) => Req::Prompt(e.woken()),
+            Body::UserPromptSubmit(e) if e.woken() => Req::Prompt(true, Vec::new()),
+            Body::UserPromptSubmit(_) => Req::Prompt(false, subs::over(&rest, Moment::Typed)),
             Body::SubagentStart(e) => {
                 let word = |w: Option<&str>| w.unwrap_or_default().to_string();
                 Req::SubagentStart(word(e.agent_id), word(e.agent_type))
@@ -148,13 +150,13 @@ impl Plugin for PaneState {
                 _ => return Ok(Effects::default()),
             },
             Body::Stop(e) => {
-                let (asks, was) = rest.split_once('\u{1f}').unwrap_or_default();
+                let was = rest.rsplit('\u{1f}').next().unwrap_or("");
                 let h = subs::held(e, was, cx.now);
-                let gone = subs::gone(asks, was, &h.agents);
+                let over = subs::over(&rest, Moment::Stop(&h.agents));
                 if h.record.is_empty() {
-                    Req::Stopped(gone)
+                    Req::Stopped(over)
                 } else {
-                    Req::Behind(h.subs, h.record, gone)
+                    Req::Behind(h.subs, h.record, over)
                 }
             }
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off(queued()),
@@ -253,6 +255,12 @@ fn task(e: &PostToolUse, now: u64) -> Task {
         return Task::Began(b);
     }
     if let Some((id, kind)) = subs::agent(e) {
+        // only the main thread's own agents are in a Stop's list
+        let kind = if e.caller == Caller::Main || kind != Kind::Agent {
+            kind
+        } else {
+            Kind::Child
+        };
         return Task::Named(id, kind);
     }
     let ended = e

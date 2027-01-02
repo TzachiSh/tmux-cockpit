@@ -56,24 +56,34 @@ lose nothing:
 | `PostToolUse`, `PostToolUseFailure` | the one ask of that agent with that text |
 | `PostToolBatch` | all of its agent's: each call of the batch is over, also one you refused, which fires nothing else |
 | `SubagentStop`, a subagent's `StopFailure`, `TeammateIdle`, a `TaskStop` | all of that agent's |
-| `Stop` | those of agents that it does not list as running: a killed one fires nothing of its own |
-| a prompt, and with the mod the end of a main turn | the main thread's |
-| Esc, as the mod tells it | the main thread's, and those of the agents the turn waited for |
 | a session's start or end, `off` | all |
 
-`PreToolUse` and `SubagentStart` end none, as they fire while another call of the batch waits.
+`PreToolUse` and `SubagentStart` end none, as they fire while another call of the batch waits. A prompt that Claude Code sends as
+a task ends ends none either.
+
+The end of a turn and a prompt end asks by whose they are, in one function, `over` in `tui/src/hook/subs.rs`:
+
+| whose | `Stop` | Esc, and with the mod any end of a main turn | a prompt you type |
+|-------|--------|------|-------------------|
+| the main thread | ends it | ends it | ends it |
+| an agent the turn waits for | ends it | ends it | ends it |
+| an agent or a teammate in the background | ends it when the `Stop` does not list it, as a killed one fires nothing of its own | stays | stays |
+| not known | stays | stays | ends it |
+
+`SubagentStart` does not say who started the agent. So one counts as an agent the turn waits for only while no other agent runs,
+and as one in the background only when the main thread's own call said so. A shell in the background changes nothing. Not known
+is mostly an agent that another agent started: no `Stop` lists it, and it may outlive that agent. An open ask has the keys, so a
+prompt you type means that none is open.
 
 An agent runs one batch at a time, so none of its asks is open once its batch is over. Two calls of one agent with the same
 text count as two, and the first that ends takes the older one.
 
 An ask with no entry, from a `Notification` alone or an agent whose id is not plain (#1487), ends with any `running`. Known limits:
 
-- Where an end is missed the `!` stays too long, never too short. A subagent's ends at the latest with the `Stop` at which no
-  agent runs. A subagent of a subagent is in no `Stop`'s list, so its ask stays while any agent runs.
-- Esc on the dialog of a subagent that the turn waited for may come as the end of the turn and not as Esc. Then its `!` stays
-  until such a `Stop`.
-- A claude that started before its settings had `PostToolBatch` fires none. Its refused ask stays until the next prompt, or for a
-  subagent's until its end.
+- Where an end is missed the `!` stays too long, never too short, and a prompt you type ends it, but for an agent in the
+  background, whose next `Stop` without it does.
+- Until `install.sh --hooks` has run after the update that brought `PostToolBatch`, no session fires it. An ask you refuse then
+  stays until the turn ends, and one of an agent until that agent's end.
 
 ## Background work
 

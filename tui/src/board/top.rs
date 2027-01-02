@@ -10,7 +10,7 @@ use crate::data::github::{Known, State as Is};
 use crate::data::gitsafe::Changes;
 use crate::data::pull::Pull;
 use crate::data::subagents::{Sub, SubState};
-use crate::data::words::Command;
+use crate::data::words::{self, Command};
 use crate::data::{Pane, State, fleet, fmt_age};
 use crate::panel::view::wrap;
 use crate::theme::Theme;
@@ -35,6 +35,9 @@ pub const MOST: u16 = 1 + FIXED + FACTS;
 const IN: u16 = 2;
 /// The column of the facts' names, `Changes` and two of air.
 const NAMES: usize = 9;
+
+/// The least columns beside the names with which the page of `i` says on an ask's own row where to answer it.
+const WHERE: usize = 48;
 
 /// The rows of each part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,8 +99,6 @@ struct Says {
     more: String,
     /// the command behind the text, on one row of its own
     command: String,
-    /// what stands behind the text, also where that is cut
-    tail: String,
     /// how many more of its kind there are, which `i` lists
     also: usize,
     /// the age of the oldest of those, where it is worth a word
@@ -117,7 +118,6 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         text: text.into(),
         more: more.into(),
         command: String::new(),
-        tail: String::new(),
         also: 0,
         oldest: None,
         choices: 0,
@@ -128,7 +128,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         _ if needs(p) => match &p.question {
             Some(q) => Says {
                 choices: q.choices.len(),
-                tail: p.and_more(),
+                also: p.more_asks(),
                 ..of(
                     urgent_word(p),
                     th.needs,
@@ -138,7 +138,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
                 )
             },
             None => Says {
-                tail: p.and_more(),
+                also: p.more_asks(),
                 ..of(urgent_word(p), th.needs, &p.msg, "", age(p.since))
             },
         },
@@ -160,7 +160,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
             let time = p.behind.first().map_or(String::new(), |b| task_time(b, at));
             let word = match p.behind.first().map(|b| b.kind) {
                 Some(Kind::Shell) => "Runs in the background",
-                Some(Kind::Agent | Kind::Call) => "Waits for a subagent",
+                Some(Kind::Agent | Kind::Child | Kind::Call) => "Waits for a subagent",
                 Some(Kind::Teammate) => "Waits for a teammate",
                 Some(Kind::Monitor) => "Waits for a monitor",
                 Some(Kind::Workflow) => "Waits for a workflow",
@@ -225,16 +225,15 @@ fn rows_of(s: &Says, most: usize, w: usize, th: &Theme) -> Vec<Line<'static>> {
     let mut out: Vec<Line> = vec![];
     let command = !s.command.is_empty() && (most > 1 || s.text.is_empty());
     let most = most - usize::from(command);
-    for (text, tail, color) in [(&s.text, s.tail.as_str(), th.value), (&s.more, "", th.meta)] {
+    for (text, color) in [(&s.text, th.value), (&s.more, th.meta)] {
         let room = most - out.len();
         if text.is_empty() || room == 0 {
             continue;
         }
-        let mut rows = wrap(&format!("{text}{tail}"), w);
+        let mut rows = wrap(text, w);
         if rows.len() > room {
-            let rest = wrap(text, w).into_iter().skip(room - 1).collect::<Vec<_>>().join(" ");
-            rows.truncate(room - 1);
-            rows.push(th.g.trunc(&rest, w.saturating_sub(tail.width())) + tail);
+            let rest = rows.split_off(room - 1).join(" ");
+            rows.push(th.g.trunc(&rest, w));
         }
         out.extend(rows.into_iter().map(|r| Line::styled(r, Style::new().fg(color))));
     }
@@ -466,7 +465,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         most = most.min(THINKS);
     }
     // the question comes first, and choices that don't all fit under it are only counted
-    let counted = s.choices > 0 && wrap(&format!("{}{}", s.text, s.tail), w).len() + wrap(&s.more, w).len() > most;
+    let counted = s.choices > 0 && wrap(&s.text, w).len() + wrap(&s.more, w).len() > most;
     if counted {
         s.more.clear();
     }
@@ -495,12 +494,19 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         block = block.title(Line::styled(format!(" {} ", s.time), Style::new().fg(time_c)).right_aligned());
     }
     if counted || s.also > 0 {
-        let n = match s.choices {
-            0 => format!(" {}", also(s.also, s.oldest)),
-            n => format!(" {n} choice{}, ", if n == 1 { "" } else { "s" }),
+        let choices = |n: usize| format!("{n} choice{}, ", if n == 1 { "" } else { "s" });
+        let n = match s.also {
+            0 => choices(s.choices),
+            n if s.color == th.needs => {
+                let waits = format!("{n} more wait{}, ", if n == 1 { "s" } else { "" });
+                let both = if counted { choices(s.choices) + &waits } else { waits.clone() };
+                // the corners, and a space at each end with the key
+                if both.width() + 5 > frame.width.into() { waits } else { both }
+            }
+            n => also(n, s.oldest),
         };
         let said = vec![
-            Span::styled(n, Style::new().fg(th.meta)),
+            Span::styled(format!(" {n}"), Style::new().fg(th.meta)),
             Span::styled("i ", Style::new().fg(th.accent)),
         ];
         block = block.title_bottom(Line::from(said).right_aligned());
@@ -704,9 +710,43 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             head(&s.word, Style::new().fg(s.color).add_modifier(Modifier::BOLD)),
             rows.collect(),
         );
+    } else if needs(p) {
+        let none = [words::Wait {
+            shown: true,
+            ..Default::default()
+        }];
+        for a in if p.waits.is_empty() { &none } else { &p.waits[..] } {
+            let (word, what) = match a.shown {
+                true => (s.word.as_str(), s.text.as_str()),
+                false => (if a.permit() { "Allow?" } else { "Asks" }, a.text.as_str()),
+            };
+            let to = Span::styled(
+                if a.shown && p.answers {
+                    "answer on the board"
+                } else {
+                    "answer in its pane"
+                },
+                meta,
+            );
+            let beside = room >= WHERE;
+            let mut rows = text(what, value);
+            if beside {
+                let mut all = wrap(what, room - to.width() - 2).into_iter();
+                let first = Span::styled(all.next().unwrap_or_default(), value);
+                rows = vec![ends(vec![first], vec![to.clone()], room)];
+                rows.extend(all.map(|r| Line::from(Span::styled(r, value))));
+            }
+            if a.shown && !s.more.is_empty() {
+                rows.extend(text(&s.more, meta));
+            }
+            if !beside {
+                rows.push(Line::from(to));
+            }
+            part(&mut out, head(word, Style::new().fg(s.color).add_modifier(Modifier::BOLD)), rows);
+        }
     } else if !rests && s.word != "Said" {
         let time = Span::styled(s.time.clone(), if s.color == th.needs { Style::new().fg(s.color) } else { meta });
-        let mut rows = wrap(&format!("{}{}", s.text, s.tail), room.saturating_sub(time.width() + 2)).into_iter();
+        let mut rows = wrap(&s.text, room.saturating_sub(time.width() + 2)).into_iter();
         let first = Span::styled(rows.next().unwrap_or_default(), value);
         let mut rows: Vec<Line> = rows.map(|r| Line::from(Span::styled(r, value))).collect();
         rows.insert(0, ends(vec![first], vec![time], room));

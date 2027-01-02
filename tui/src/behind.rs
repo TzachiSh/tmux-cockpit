@@ -40,6 +40,8 @@ pub enum Kind {
     Call,
     /// A subagent in the background.
     Agent,
+    /// A subagent in the background that another agent started. No Stop may list it.
+    Child,
     Teammate,
     Monitor,
     Workflow,
@@ -47,10 +49,11 @@ pub enum Kind {
     More,
 }
 
-const KINDS: [(Kind, &str); 7] = [
+const KINDS: [(Kind, &str); 8] = [
     (Kind::Shell, "shell"),
     (Kind::Call, "call"),
     (Kind::Agent, "agent"),
+    (Kind::Child, "child"),
     (Kind::Teammate, "teammate"),
     (Kind::Monitor, "monitor"),
     (Kind::Workflow, "workflow"),

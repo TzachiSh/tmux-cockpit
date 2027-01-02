@@ -1508,8 +1508,10 @@ pub struct Pane {
     pub question: Option<words::Asked>,
     /// While it waits for you: the hooks named a call that waits for your yes ([`words::permit`])
     pub permit: bool,
-    /// While it waits for you: how many more wait behind the ask that shows ([`words::shown`])
-    pub more_asks: usize,
+    /// While it waits for you: all that wait, the oldest first
+    pub waits: Vec<words::Wait>,
+    /// The board can answer `ask`: a hook waits for it
+    pub answers: bool,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
@@ -1880,7 +1882,8 @@ impl Hash for Pane {
             // it goes with the id of `ask`
             question: _,
             permit,
-            more_asks,
+            waits,
+            answers,
             other,
         } = self;
         [
@@ -1916,7 +1919,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
-        (pr, numbers, github, own_key, permit, more_asks).hash(h);
+        (pr, numbers, github, own_key, permit, waits, answers).hash(h);
         (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
@@ -2033,9 +2036,14 @@ impl Pane {
         crate::pick::clean(named.unwrap_or_else(|| self.label()))
     }
 
-    /// How many more asks wait behind the one that shows, as the words after it. Empty for none.
+    /// How many more asks wait behind the one that shows.
+    pub fn more_asks(&self) -> usize {
+        self.waits.len().saturating_sub(1)
+    }
+
+    /// [`Pane::more_asks`] as the words after it. Empty for none.
     pub fn and_more(&self) -> String {
-        match self.more_asks {
+        match self.more_asks() {
             0 => String::new(),
             n => format!(" and {n} more"),
         }
@@ -2316,9 +2324,10 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     }
     esc_cut(p, || fa.interrupted);
     // #453: the hook's text is generic; an open question says what is owed
-    let (shown, more) = words::shown(asks, fa.ask.is_some());
+    let waits = words::waits(asks, fa.ask.is_some(), &fa.open);
+    let shown = words::shown(&waits);
     if p.state == State::NeedsInput {
-        (p.permit, p.more_asks) = (words::permit(shown), more);
+        (p.permit, p.waits) = (words::permit(shown), waits.clone());
     }
     if p.state == State::NeedsInput
         && let Some(q) = fa.ask.as_ref().filter(|a| !a.plan).and_then(transcript::question)
@@ -2341,6 +2350,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
         let q = &mut a.questions[0];
         q.options = plan_answers(&p.id, &q.text).unwrap_or_default();
     }
+    let takes = |a: &crate::ask::model::Ask| a.takes(p.ask_in.as_deref()) == crate::ask::answer::Open::Yes;
+    p.answers = p.state == State::NeedsInput && p.ask.as_ref().is_some_and(takes);
     if p.state == State::Running {
         p.commands = fa.commands;
     } else if !matches!(p.state, State::Behind | State::NeedsInput) {
@@ -3514,6 +3525,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     let msg = unsentinel(f[Field::Msg.i()]);
     // what the claude's hooks wrote, which is not another agent's
     let own = |s: String| if other { String::new() } else { s };
+    let waits = words::waits(f[Field::Ask.i()], false, &[]);
     let p = Pane {
         id: f[Field::Id.i()].into(),
         wher: f[Field::Wher.i()].into(),
@@ -3572,12 +3584,8 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         session_num: f[Field::SessionNum.i()].parse().ok(),
         pr: pull::Said::parse(f[Field::Pr.i()]),
         numbers: numbers::Numbers::parse(f[Field::Numbers.i()]),
-        permit: words::permit(words::shown(f[Field::Ask.i()], false).0),
-        more_asks: if state == State::NeedsInput {
-            words::shown(f[Field::Ask.i()], false).1
-        } else {
-            0
-        },
+        permit: waits.first().is_some_and(words::Wait::permit),
+        waits: if state == State::NeedsInput { waits } else { Vec::new() },
         own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
         ..Default::default()
