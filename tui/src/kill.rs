@@ -120,7 +120,7 @@ pub fn pane(id: &str) -> Result<Option<(Ask, bool)>, String> {
         "#{?#{E:@cockpit_own},own,#{E:@cockpit_panes}}",
         "#{pane_index}",
         "#{window_index}",
-        "#{pane_floating_flag}",
+        "#{E:@cockpit_floats}",
         data::PANE_PID,
         "#{pane_tty}",
         "#{pane_current_command}",

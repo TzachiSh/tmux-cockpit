@@ -340,10 +340,10 @@ tui_stale() {
 # caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
 # with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms no
 # trap: each caller arms cleanup_traps before the call, with a function that runs tui_panes_rm,
-# so a signal during the call leaves nothing (#2209). tmux-jump, writes_elsewhere and
+# so a signal during the call leaves nothing (#2209). writes_elsewhere and
 # agent-state's account-mod held arm it with tui_panes_rm, and the board with board_rm.
-# Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
-# its client, writes_elsewhere and account-mod held on their stderr, the board's kill in its log
+# Call it plainly: inside $( ) both variables are lost with the subshell. writes_elsewhere and
+# account-mod held say REPLY on their stderr, the board's kill in its log
 # and its resume in its note.
 tui_panes_err=''
 # tui_panes' one remover: the file tui_panes_err names, from tui_panes and from the EXIT trap.
@@ -366,7 +366,7 @@ tui_panes() {
         return 1
     fi
     tui_panes_rm
-    # shellcheck disable=SC2034  # read by tmux-jump, writes_elsewhere, account-mod held and the board's kill and resume
+    # shellcheck disable=SC2034  # read by writes_elsewhere, account-mod held and the board's kill and resume
     PANE_ROWS=$out
 }
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC

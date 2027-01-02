@@ -32,7 +32,7 @@ broke() { say "cockpit: the window didn't open, something broke in cockpit. Pres
 # shellcheck source=lib/tui.sh
 . "$d/lib/tui.sh" ||    # popup_fit
     broke
-# The pane and the client are required, checked as tmux-jump checks its own (#2591, #2590).
+# The pane and the client are required, as no other can be meant (#2591, #2590).
 is_pane "$pane" && [ -n "$client" ] && [ $# -ge 7 ] || broke
 cw=$3 ch=$4 name=$5 fact=$6 script=$7
 shift 7
