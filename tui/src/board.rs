@@ -3950,12 +3950,14 @@ impl Looked {
         }
     }
 
-    /// The screen of agent `id` is on the board at `now`, or none is: whether it has been for [`LOOK`].
-    fn shows(&mut self, id: Option<&str>, now: Instant) -> bool {
+    /// The screen of agent `id` is on the board at `now`, or none is: whether it has been for [`LOOK`], with someone there, by
+    /// their last key or tap on this board at `key`.
+    fn shows(&mut self, id: Option<&str>, now: Instant, key: Instant) -> bool {
         if self.screen.as_ref().map(|(s, _)| s.as_str()) != id {
             self.screen = id.map(|id| (id.to_string(), now));
         }
-        self.screen.as_ref().is_some_and(|(_, at)| now.duration_since(*at) >= LOOK)
+        let there = now.duration_since(key).as_secs() < crate::hook::plugins::unseen::AT_KEYS;
+        there && self.screen.as_ref().is_some_and(|(_, at)| now.duration_since(*at) >= LOOK)
     }
 }
 
@@ -5811,6 +5813,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // its last capture instead of a false "capture failed"
     let mut seen: HashMap<String, Option<String>> = HashMap::new();
     let mut looked = Looked::default();
+    // when someone last pressed a key or tapped here. They opened the board with one
+    let mut pressed = Instant::now();
     let (mut sel, mut top, mut loaded) = (0usize, 0usize, false);
     // a read of the panes worked once: before that nobody can say which conversations run
     let mut read_well = false;
@@ -6046,7 +6050,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             let shown = nav.watched(&panes).filter(|_| nav.live).map(|p| p.id.clone());
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
             let read = shown.filter(|id| matches!(seen.get(id), Some(Some(_))));
-            if looked.shows(read.as_deref(), Instant::now())
+            if looked.shows(read.as_deref(), Instant::now(), pressed)
                 && let Some(id) = read.filter(|id| panes.iter().any(|p| p.id == *id && p.not_seen()))
             {
                 looked.at(&mut panes, &[id]);
@@ -6179,6 +6183,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
         };
         if got.is_none() && !(wait.over() && wait.takes_tap()) {
             wait.no_input(ms(), crate::backend::wake_unread());
+        }
+        if !matches!(got, None | Some(Input::Nothing)) {
+            pressed = Instant::now();
         }
         // a push only pulls the next fetch forward, so a missed wake costs one
         // second and never a hang; a resize to a new size recaptures now

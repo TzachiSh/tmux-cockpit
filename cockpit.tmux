@@ -64,7 +64,7 @@ declare -F own_tmpdir >/dev/null ||
 tmux set-option -gu @cockpit_load_hint
 # Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
 # gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
-# wake, [12] the open panels, [13] a new session's number, [14] the pane that is opened, [15] the popups of a client that left. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
+# wake, [12] the open panels, [13] a new session's number, [14] the pane that is opened, [15] the answer that is seen, and on client-detached the popups of a client that left. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -237,11 +237,13 @@ for h in window-pane-changed session-window-changed client-session-changed; do
 done
 # When someone looks at a pane with an answer they have not seen (#3482, tui/src/hook/plugins/unseen.rs): the mark goes,
 # so the board keeps that agent under its done line. They open it, or come back to a terminal that has it in front.
-# scripts/cockpit-board runs the same for a jump, and where the board closes over the pane, as no hook fires then. Index 15.
+# scripts/cockpit-board runs the same for a jump, and where the board closes over the pane, as no hook fires then. A pane also
+# comes in front when the one before it ends by itself, so the hooks ask for a key in the last 10 minutes too, AT_KEYS there:
+# session_activity moves with keys and the focus, and not with what a pane prints. Index 15.
 tmux set-option -g @cockpit_seen_mark "if-shell -F '#{&&:#{&&:#{pane_active},#{window_active}},#{&&:#{session_attached},#{!=:#{@cockpit_unseen},}}}' { \
     set-option -pqu -t #{pane_id} @cockpit_unseen }"
 for h in window-pane-changed session-window-changed client-session-changed client-focus-in; do
-    tmux set-hook -g "${h}[15]" "run-shell -C '#{E:@cockpit_seen_mark}'"
+    tmux set-hook -g "${h}[15]" "if-shell -F '#{e|<|:#{e|-|:#{T:@cockpit_now},#{session_activity}},600}' { run-shell -C '#{E:@cockpit_seen_mark}' }"
 done
 # Moving, also a pane into another window (pane-moved), killing or closing changes the summaries
 # without a state transition, so these hooks recount every window and session (agent-state sweep). Debounced (#258):

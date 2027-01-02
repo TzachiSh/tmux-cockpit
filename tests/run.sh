@@ -3555,11 +3555,15 @@ rh_queue() {                  # the buffer tmux-review --deliver leaves when the
         "$TMUX_REAL" -L "$RH" load-buffer -b "cockpit-review-${RHAP#%}" - \; \
         set-option -p -t "$RHAP" @cockpit_review_queued "cockpit-review-${RHAP#%}" >/dev/null 2>&1
 }
+# the turn before is another agent's, and the review makes the next one the person's (#3482)
+"$TMUX_REAL" -L "$RH" set -p -t "$RHAP" @cockpit_asked agent
 rh_queue; rh_run "$RHPAY"
 is "a queued review is the additionalContext, verbatim and alone" \
    '{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"Code review from the human\n\n## f:1 (+)\n> a\nREVIEW-MARKER"}}' \
    "$(cat "$RHSTATE/out")"
 rh_run "$RHPAY"; is "the next Stop hands over nothing (no replay)" "" "$(cat "$RHSTATE/out")"
+is "and the answer to the review is marked as not seen" 1 \
+   "$("$TMUX_REAL" -L "$RH" display-message -p -t "$RHAP" '#{?#{@cockpit_unseen},1,0}')"
 unset -f rh_n rh_start rh_wait rh_run rh_queue
 "$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1
 fi

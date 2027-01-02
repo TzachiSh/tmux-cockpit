@@ -584,8 +584,9 @@ the board. It is written only while the pane is `behind`. The board and the tabs
 `@cockpit_unseen` is the unix second at which the person's last turn ended, for as long as they have not looked at the
 pane. The `unseen` plugin of the hooks writes it at the `Stop` (`tui/src/hook/plugins/unseen.rs`). It goes when
 
-- someone opens the pane, comes back to a terminal that has it in front, or closes the board over it (`@cockpit_seen_mark` in cockpit.tmux)
-- someone marks it on the board, or has the agent's screen there for 2 seconds (`Looked` in tui/src/board.rs)
+- someone opens the pane, comes back to a terminal that has it in front, or closes the board over it (`@cockpit_seen_mark` in cockpit.tmux).
+  A pane that comes in front as another one ends by itself counts only with a key in that session in the last 10 minutes
+- someone marks it on the board, or has the agent's screen there for 2 seconds, with a key or a tap on that board in the last 10 minutes (`Looked` in tui/src/board.rs)
 - the person sends a prompt
 - a new session starts in the pane, but not when an old one goes on
 
@@ -593,8 +594,12 @@ The board brings the agent up by it 5 hours after its last turn (`Pane::calls_ba
 
 It is not written when the person looks as the turn ends: the pane is in front in a terminal with the focus, where they
 pressed a key in the last 10 minutes. It is not written either for a turn that is another agent's work. `@cockpit_asked` is
-`agent` during such a turn and after it, until the next prompt. `@cockpit_agent_tasks` has the ids of the helpers and
-commands that such turns started, the newest 1000 bytes.
+`agent` during such a turn and after it, until the next prompt. `@cockpit_agent_tasks` has the helpers and
+commands that such turns started, as `<id>` or `<id>/<name>`, the newest 1000 bytes. The same entry with a `=` after it, later in the
+list, says that a helper is the person's since.
+
+Someone who reads the answer where it stands, without a key for 10 minutes before the turn ended and none there after it,
+and then opens another pane keeps the mark, as the hooks name the pane they come to. That agent comes up once.
 
 | The turn began with | Whose work it is |
 |---|---|
@@ -602,7 +607,10 @@ commands that such turns started, the newest 1000 bytes.
 | another agent's message, or cockpit's word that such messages wait | the other agent's |
 | such a message while a turn of the person's runs | stays the person's |
 | a prompt of the person's while another agent's turn runs | the person's |
+| another agent's message, and in that turn the person answers a question or a plan, or refuses a call | the person's from then on |
+| a review of the person's that waited for the end of a turn | the person's |
 | a report of its own subagent or teammate, or the end of a background command | that of the turn that started it |
+| the same, and a turn of the person's wrote to that helper since | the person's. Another agent's message to a helper of the person's does not take it over, as the person may still wait for its answer |
 | the same with an id that no such turn is known to have started | the person's |
 | a schedule, `/loop` or anything else | the person's |
 

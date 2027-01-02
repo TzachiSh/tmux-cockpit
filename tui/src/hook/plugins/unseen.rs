@@ -5,8 +5,10 @@
 //!   that messages wait, or a helper or a command that such a turn started. [`ASKED`] then holds `agent`. Any other turn is the person's, also one
 //!   nobody can tell of, so that no answer is lost: it holds nothing. The person's prompt takes the mark off. Another agent's
 //!   message that comes into the person's running turn leaves it theirs.
-//! - PostToolUse: the ids of what an agent's turn started go to [`TASKS`]. They stay after its end, as a helper reports
-//!   again under its id.
+//! - PostToolUse, PostToolBatch: an answer to a question or a plan, or a call that the person refused, is their word in
+//!   another agent's turn, which is theirs from then on. A queued review that a Stop hands over is too (review_gate.rs). What an
+//!   agent's turn started goes to [`TASKS`]. It stays there after the turn, as a helper reports again under its id, until a turn of
+//!   the person's writes to that helper.
 //! - Stop: the person's turn sets the mark to its second, unless they look at the pane ([`looks`]). An agent's turn leaves the
 //!   mark as it is, as an older answer of the person's may be unseen. The board reads it only while the pane is done.
 //! - SessionStart of a new conversation drops all three. One that goes on, as after an account switch, keeps them.
@@ -15,19 +17,21 @@
 use crate::hook::event::{Began, Body, Event, HookEvent, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs;
+use crate::panestate::Caller;
 
 /// The unix second at which the last turn of the person's ended, while they have not looked at the pane since.
 pub const UNSEEN: &str = "@cockpit_unseen";
 /// `agent` while the turn is another agent's work, else unset.
 const ASKED: &str = "@cockpit_asked";
-/// The ids of the helpers and commands that agents' turns started, a space before each.
+/// The helpers and commands that agents' turns started, a space before each: its id, for a helper with a name `<id>/<name>`. The
+/// same with a `=` after it is the person's since, and of two entries the last one counts ([`agents_own`]).
 const TASKS: &str = "@cockpit_agent_tasks";
 
-/// The most bytes of [`TASKS`]. A prompt drops the oldest past it.
+/// The most bytes of [`TASKS`]. A prompt drops the oldest past it, and what is not there is the person's.
 const TASKS_MAX: usize = 1000;
 /// The seconds after a key in which the person still sits at the terminal. A phone that lies on the table shows its pane
 /// all day, and a terminal that tells tmux nothing of its focus always counts as focused.
-const AT_KEYS: u64 = 10 * 60;
+pub(crate) const AT_KEYS: u64 = 10 * 60;
 
 /// cockpit's own mod. Its prompt says that messages of other agents wait.
 const MOD: &str = "cockpit-events";
@@ -39,10 +43,12 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::SessionStart, matcher: None, caps: PANE },
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: PANE },
     Grant { event: Event::PostToolUse, matcher: None, caps: PANE },
+    Grant { event: Event::PostToolBatch, matcher: None, caps: PANE },
     Grant { event: Event::Stop, matcher: None, caps: PANE },
 ];
 
-const READ: &str = "#{pane_id}\u{1f}#{@panestate}\u{1f}#{@cockpit_asked}\u{1f}#{@cockpit_unseen}\u{1f}#{@cockpit_agent_tasks}";
+const READ: &str =
+    "#{pane_id}\u{1f}#{@panestate}\u{1f}#{@cockpit_asked}\u{1f}#{@cockpit_unseen}\u{1f}#{@panestate_ask}\u{1f}#{@cockpit_agent_tasks}";
 
 /// The plugin, with no state of its own.
 pub struct Unseen;
@@ -64,12 +70,13 @@ impl Plugin for Unseen {
         let Some((pane, said)) = cx.pane.zip(cx.said).and_then(|(p, s)| Some((p, crate::data::pane_answer(p, s)?))) else {
             return Ok(Effects::default());
         };
-        let mut f = said.splitn(4, '\u{1f}');
+        let mut f = said.splitn(5, '\u{1f}');
         let mut next = || f.next().unwrap_or("");
         let had = Had {
             state: next(),
             agents: next() == "agent",
             unseen: !next().is_empty(),
+            asks: next(),
             tasks: next(),
         };
         let looked = || crate::data::tmux_said(&["list-clients", "-F", CLIENT]).is_ok_and(|l| looks(&l, pane, cx.now));
@@ -86,18 +93,34 @@ struct Had<'a> {
     /// its turn is another agent's work
     agents: bool,
     unseen: bool,
+    /// its open asks, as [`crate::panestate::ASKS_OPEN`] has them
+    asks: &'a str,
     tasks: &'a str,
+}
+
+/// The call that makes the running turn of `pane` the person's, for words of theirs that no prompt's hook tells of.
+pub(super) fn persons(pane: &str) -> Vec<String> {
+    ["set-option", "-pqu", "-t", pane, ASKED].map(String::from).into()
+}
+
+/// The entry of `tasks`, as [`TASKS`] has them, that says the helper or command `id`, an id or a name, is another agent's work: an
+/// agent's turn started it, and no turn of the person's wrote to it since. None for one that is the person's or is not there.
+fn agents_own<'a>(tasks: &'a str, id: &str) -> Option<&'a str> {
+    let last = tasks.rsplit(' ').find(|t| t.trim_end_matches('=').split('/').any(|n| n == id));
+    last.filter(|t| !t.ends_with('='))
 }
 
 fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> bool) -> Vec<Vec<String>> {
     let call = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     let set = |name: &str, v: &str| call(&["set-option", "-pq", "-t", pane, name, v]);
     let unset = |name: &str| call(&["set-option", "-pqu", "-t", pane, name]);
+    // added by tmux, as two calls of one turn can end at once
+    let add = |it: &str| call(&["set-option", "-pqa", "-t", pane, TASKS, &format!(" {it}")]);
     match ev {
         Body::SessionStart(e) if matches!(e.source, Some("startup" | "clear")) => [UNSEEN, ASKED, TASKS].map(unset).into(),
         Body::UserPromptSubmit(e) => {
             let began = e.began();
-            let theirs = |id: &str| had.tasks.split(' ').any(|t| t == id);
+            let theirs = |id: &str| agents_own(had.tasks, id).is_some();
             let agents = match &began {
                 Began::Session | Began::Plugin(MOD) => true,
                 Began::Helpers(ids) => ids.iter().all(|i| theirs(i)),
@@ -110,7 +133,7 @@ fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> boo
                 all.push(set(ASKED, "agent"));
             }
             if !agents && had.agents {
-                all.push(unset(ASKED));
+                all.push(persons(pane));
             }
             if began == Began::NoFrame && had.unseen {
                 all.push(unset(UNSEEN));
@@ -122,12 +145,40 @@ fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> boo
             }
             all
         }
-        Body::PostToolUse(e) if had.agents => {
+        Body::PostToolUse(e) => {
+            let agents = match &e.caller {
+                Caller::Main => had.agents,
+                Caller::Agent(id) => agents_own(had.tasks, id).is_some(),
+                Caller::Refused => false,
+            };
             let ids = started(e);
-            let ids: String = ids.iter().map(|i| format!(" {i}")).collect();
-            // added by tmux, as two calls of one turn can end at once
-            let add = (!ids.is_empty()).then(|| call(&["set-option", "-pqa", "-t", pane, TASKS, &ids]));
-            add.into_iter().collect()
+            let mut all = Vec::new();
+            if agents {
+                // an agent's message takes no helper over, as its answer to the person may still be on its way
+                all.extend((!ids.is_empty()).then(|| add(&ids.join("/"))));
+            } else {
+                let to = e.tool_input.as_ref().and_then(|i| i.to);
+                let to = to.map(|t| t.split_once(" [").map_or(t, |(name, _)| name));
+                let was = ids.into_iter().chain(to).find_map(|i| agents_own(had.tasks, i));
+                all.extend(was.map(|w| add(&format!("{w}="))));
+            }
+            if had.agents && matches!(e.tool_name, Some("AskUserQuestion" | "ExitPlanMode")) {
+                all.push(persons(pane));
+            }
+            all
+        }
+        // an ask that is still open as its batch is over was refused, and no other hook tells so
+        Body::PostToolBatch(e) => {
+            let by = match &e.caller {
+                Caller::Main => "",
+                Caller::Agent(id) => id,
+                Caller::Refused => return Vec::new(),
+            };
+            if !had.asks.split('|').any(|a| a.split_once('/').is_some_and(|(id, _)| id == by)) {
+                return Vec::new();
+            }
+            let was = agents_own(had.tasks, by).map(|w| add(&format!("{w}=")));
+            was.into_iter().chain(had.agents.then(|| persons(pane))).collect()
         }
         // who looks is asked only where it changes something
         Body::Stop(_) if had.agents && !had.unseen => Vec::new(),
@@ -186,6 +237,7 @@ mod tests {
                 state: self.get("@panestate"),
                 agents: self.get(ASKED) == "agent",
                 unseen: !self.get(UNSEEN).is_empty(),
+                asks: self.get("@panestate_ask"),
                 tasks: self.get(TASKS),
             };
             for c in plan("%1", &ev.body, &had, 100, || looked) {
@@ -206,6 +258,13 @@ mod tests {
 
         fn starts(&mut self, tool: &str, response: &str) {
             let p = format!(r#"{{"hook_event_name":"PostToolUse","tool_name":"{tool}","tool_input":{{}},"tool_response":{response}}}"#);
+            self.hook(Verb::PostTool, &p, false);
+        }
+
+        fn writes_to(&mut self, to: &str) {
+            let p = format!(
+                r#"{{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{{"to":"{to}"}},"tool_response":{{}}}}"#
+            );
             self.hook(Verb::PostTool, &p, false);
         }
 
@@ -307,6 +366,61 @@ mod tests {
         p.prompt("and this");
         p.stop(false);
         assert!(p.unseen());
+        // the person's word in another agent's turn, with no prompt: an answer, and a call they refuse or not
+        let answered = include_str!("../../../../tests/fixtures/hook-payloads/asks-question-answered.json");
+        for (json, ask, theirs) in [
+            (answered, "", true),
+            (r#"{"hook_event_name":"PostToolBatch"}"#, "/Bash git|", true),
+            (r#"{"hook_event_name":"PostToolBatch"}"#, "a9/Bash git|", false),
+        ] {
+            let mut p = Pane::default();
+            p.prompt(PEER);
+            p.0.insert("@panestate_ask".into(), ask.into());
+            p.hook(if json == answered { Verb::PostTool } else { Verb::ToolBatch }, json, false);
+            p.stop(false);
+            assert_eq!(p.unseen(), theirs, "{ask}");
+        }
+    }
+
+    /// A helper that another agent's turn started is the person's once a turn of theirs writes to it, and an agent's message
+    /// takes none over.
+    #[test]
+    fn a_helper_is_the_persons_once_they_write_to_it() {
+        let spawned = |id: &str| format!(r#"{{"status":"teammate_spawned","agentId":"{id}","name":"Ann"}}"#);
+        let after = |first: &str, then: &dyn Fn(&mut Pane), report: &str| {
+            let mut p = Pane::default();
+            p.prompt(first);
+            p.starts("Agent", &spawned("t1"));
+            p.stop(true);
+            then(&mut p);
+            p.stop(true);
+            p.prompt(report);
+            p.stop(false);
+            p.unseen()
+        };
+        let asks = |by: &'static str, to: &'static str| {
+            move |p: &mut Pane| {
+                p.prompt(by);
+                p.writes_to(to);
+            }
+        };
+        for report in [mates(&["Ann"]), helper("t1")] {
+            assert!(!after(PEER, &|p| p.prompt("something else"), &report));
+            for to in ["Ann", "Ann [3fa9c1]", "t1"] {
+                assert!(after(PEER, &asks("ask Ann", to), &report), "{to}");
+            }
+            assert!(!after(PEER, &asks(PEER, "Ann"), &report));
+            assert!(after("do it", &asks(PEER, "Ann"), &report));
+        }
+        // a new one of the person's with that name, and one of another agent's after it
+        let new = |by: &'static str| {
+            move |p: &mut Pane| {
+                p.prompt(by);
+                p.starts("Agent", &spawned("t2"));
+            }
+        };
+        assert!(after(PEER, &new("do it"), &mates(&["Ann"])));
+        assert!(!after("do it", &new(PEER), &mates(&["Ann"])));
     }
 
     #[test]

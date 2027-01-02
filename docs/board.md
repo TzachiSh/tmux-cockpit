@@ -278,7 +278,7 @@ review, and how many are idle or ended, when there are any.
 
 **An answer you have not seen.** An agent that finishes goes under the done line at once. If it then takes no turn for 5 hours, and you have
 not looked at it since, it comes up once, with a green `✓` that doesn't blink and `done, not seen` over the frame. One with changes for you to review comes up too and keeps its
-`◆`. It goes back under the done line at the next sort after you opened its pane in any terminal, or had its screen on the board (`w`) for 2 seconds,
+`◆`. It goes back under the done line at the next sort after you opened its pane in any terminal, or had its screen on the board (`w`) for 2 seconds while you were at the keys,
 or pressed `s` on its row. `S` marks all of them. Then it doesn't come up again until it has worked again. An agent whose pane you looked at as it finished never
 comes up, and neither does one that worked for another agent. [states.md](reference/states.md#what-still-runs) says how cockpit tells. Agents that were done
 before tmux started again count as seen.
