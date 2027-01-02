@@ -1991,7 +1991,10 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
 
     let mut a = app("claude");
     typed(&mut a, &mut at, "/");
-    assert_eq!(names(&a).unwrap(), ["/explain", "/templates", "/last", "/doing", "/history"]);
+    assert_eq!(
+        names(&a).unwrap(),
+        ["/explain", "/templates", "/last", "/doing", "/waiting", "/history"]
+    );
     typed(&mut a, &mut at, "te");
     assert_eq!(names(&a).unwrap(), ["/templates"]);
     assert_eq!(held(&a).draft, "", "half a command is no text to keep");
@@ -2064,6 +2067,14 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
     let mut a = app("bash");
     typed(&mut a, &mut at, "/doing");
     assert_eq!(names(&a), None);
+
+    // who needs you is free too, and with nobody read yet its Enter leads back to the box
+    let mut a = app("claude");
+    typed(&mut a, &mut at, "/waiting");
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    assert!(matches!(a.view, View::Waiting { .. }) && a.draft.is_empty(), "{:?}", a.view);
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    assert_eq!((&a.view, a.pending, a.quit), (&View::Compose, false, false));
 
     // a path and a line with a blank before it are text
     for text in ["/home/x/a.rs crashes", " /explain"] {

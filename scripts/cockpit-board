@@ -336,14 +336,9 @@ while :; do
     # Each verb that returns writes at most one line, to $said_f or $failed_f.
     { : > "$said_f" && : > "$failed_f"; } || exit 0
     case "$verb" in
-        # need_client first: a bare switch-client would move the most recently active client (#296).
         jump)
             if need_client; then
-                tmux switch-client -c "$CLIENT" -t "$target" 2>/dev/null || true
-                tmux select-window -t "$target" 2>/dev/null
-                tmux select-pane   -t "$target" 2>/dev/null
-                tmux run-shell -C -t "$target" '#{E:@cockpit_opened_mark}' 2>/dev/null
-                tmux run-shell -C -t "$target" '#{E:@cockpit_seen_mark}' 2>/dev/null
+                go_to "$CLIENT" "$target"
                 exit 0
             fi
             ;;

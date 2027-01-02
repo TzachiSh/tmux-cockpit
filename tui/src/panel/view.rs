@@ -1,11 +1,11 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
+use super::agents::Agents;
 use super::app::{
     AS_IS, App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, OWN_WORDS, QUICK, SentHidden, Tap, View, assumed,
     boundary, written,
 };
 use super::commands;
-use super::doing::Doing;
 use super::envelope::{Flow, OutType};
 use super::input::Input;
 use super::last::Size;
@@ -14,6 +14,7 @@ use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::saved::{Key, List, NAME_MAX};
 use super::template::Form;
 use super::words::{Cell, Picks};
+use crate::board::Waiting;
 use crate::buttons::{self, Button};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
@@ -286,13 +287,52 @@ fn read(app: &App, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
     kept.2.iter().map(|l| styled(l.clone(), st)).collect()
 }
 
+/// The most rows of a text that stands beside what the screen is for.
+const OWN_ROWS: usize = 6;
+
+/// What `/waiting` says with nobody in it.
+const NOBODY: &str = "No agent asks or has failed. None has been quiet for 5 hours, or finished 5 hours ago without you seeing it.";
+
+/// What stands of agent `p` under the list of `/waiting`, and which of the rows are its words.
+fn about(p: &crate::data::Pane, now: u64, th: &Theme, w: usize) -> (Vec<Line<'static>>, Range<usize>) {
+    let tells = crate::board::tells(p, now, w, th);
+    let mut rows = vec![plain(""), tells.head];
+    let from = rows.len();
+    rows.extend(tells.text);
+    let text = from..rows.len();
+    if tells.needs.is_none() {
+        cut_rows(&mut rows, text, OWN_ROWS, th, w);
+    }
+    let text = from..rows.len();
+    rows.extend(tells.more);
+    (rows, text)
+}
+
+/// Why nobody can say what the agents do.
+fn unread(why: &str, th: &Theme, w: usize) -> Vec<Line<'static>> {
+    many(&format!("{} {why}", th.g.error), w, "", Style::new().fg(th.needs))
+}
+
+/// Takes the last of the rows `at` out until `keep` are left, whose last one then ends in an ellipsis.
+fn cut_rows(lines: &mut Vec<Line<'static>>, at: Range<usize>, keep: usize, th: &Theme, w: usize) {
+    if at.len() <= keep {
+        return;
+    }
+    let keep = at.start + keep;
+    lines.drain(keep..at.end);
+    let last = &mut lines[keep - 1];
+    let t: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
+    let st = last.spans.first().map_or(last.style, |s| s.style);
+    *last = Line::styled(th.g.trunc(&format!("{t} {}", th.g.ellipsis), w), st);
+}
+
 /// The person's words over a wait or a failure, the end of a long text only counted: what the screen
 /// says of the call stays on it.
 fn own(app: &App, g: &Glyphs, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
     let mut lines = read(app, text, w, st);
-    if lines.len() > 6 {
-        let n = lines.len() - 5;
-        lines.truncate(5);
+    if lines.len() > OWN_ROWS {
+        let n = lines.len() - (OWN_ROWS - 1);
+        lines.truncate(OWN_ROWS - 1);
         lines.push(styled(format!("  {} {n} more lines", g.ellipsis), st));
     }
     lines
@@ -1225,9 +1265,14 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Doing => {
             gap(&mut b);
-            match app.doing.as_ref().and_then(Doing::told) {
+            match app
+                .agents
+                .as_ref()
+                .and_then(Agents::told)
+                .map(|t| t.as_ref().map(|ps| ps.iter().find(|p| p.id == app.pane)))
+            {
                 None => b.lines = many("Reading what the agent does.", w, "", meta),
-                Some(Err(why)) => b.lines = many(&format!("{} {why}", g.error), w, "", Style::new().fg(th.needs)),
+                Some(Err(why)) => b.lines = unread(why, th, w),
                 Some(Ok(None)) => b.lines = many("No agent runs in this pane any more.", w, "", value),
                 Some(Ok(Some(p))) => {
                     let tells = crate::board::tells(p, crate::data::sessions::now(), w, th);
@@ -1250,6 +1295,39 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
             }
             b.footer = pills(&[("Enter", &does), help, ("esc", "back")]);
+        }
+        View::Waiting { sel } => {
+            gap(&mut b);
+            match (app.waits(), app.agents.as_ref().and_then(Agents::told)) {
+                (_, Some(Err(why))) => b.lines = unread(why, th, w),
+                (None, _) => b.lines = many("Reading which agents need you.", w, "", meta),
+                (Some(l), _) if l.len() == 0 => b.lines = many(NOBODY, w, "", value),
+                (Some(l), _) => {
+                    b.lines = l.lines(*sel, w, th);
+                    b.taps = (0..l.len())
+                        .map(|i| ((i, i + 1), if i == *sel { Tap::Pick(i) } else { Tap::Select(i) }))
+                        .collect();
+                    b.sel = Some((*sel, sel + 1));
+                    let now = crate::data::sessions::now();
+                    let of = |i| match l.agent(i) {
+                        Some(Ok(p)) => about(p, now, th, w),
+                        _ => (vec![], 0..0),
+                    };
+                    let (rows, text) = of(*sel);
+                    // the room of the longest one, so that no row moves when another one is lit
+                    let most = (0..l.len()).map(|i| of(i).0.len()).max().unwrap_or(0);
+                    let (at, n) = (l.len(), rows.len());
+                    b.lines.extend(rows);
+                    b.lines.resize(at + most, plain(""));
+                    let left = n - text.len() + text.len().min(1);
+                    // the empty rows give way first, then the words, then all of this, so the agents stay
+                    b.gives = vec![(at + n..at + most, 0), (at + text.start..at + text.end, 1), (at..at + left, 0)];
+                }
+            }
+            b.footer = match app.waits_on() {
+                Some(_) => pills(&[("Enter", &does), (g.key_updown, "move"), help, ("esc", "back")]),
+                None => pills(&[("Enter", &does), help, ("esc", "back")]),
+            };
         }
         View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
@@ -1659,6 +1737,15 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
         }
         View::Saved => "Saved prompts",
         View::Doing => return s(&format!("What {} does", th.g.trunc(pane(app), NAME_MAX)), ""),
+        View::Waiting { .. } => {
+            let title = match app.waits().map(Waiting::count) {
+                None => "Who needs you".into(),
+                Some(0) => "No agent needs you".into(),
+                Some(1) => "1 agent needs you".into(),
+                Some(n) => format!("{n} agents need you"),
+            };
+            return s(&title, "");
+        }
         View::Entry { .. } => {
             let from = app.saved.as_ref().and_then(|l| l.reading()).map(|e| e.0.to_string());
             return ("What you asked".into(), from);
@@ -1905,6 +1992,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             quit,
         ],
         View::Doing => vec![s("Enter esc", "back to the box"), help, quit],
+        View::Waiting { .. } => vec![
+            move_,
+            s(ret, "go to this agent, which closes the panel"),
+            help,
+            s("esc", "back to the box"),
+            quit,
+        ],
         View::ExplainAsk { .. } => vec![
             move_,
             s(ret, "ask the selected question"),
@@ -2286,12 +2380,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             b.lines.drain(rows);
             continue;
         }
-        let keep = rows.start + least.max(rows.len().saturating_sub(over));
-        b.lines.drain(keep..rows.end);
-        let last = &mut b.lines[keep - 1];
-        let t: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
-        let st = last.spans.first().map_or(last.style, |s| s.style);
-        *last = Line::styled(th.g.trunc(&format!("{t} {}", th.g.ellipsis), w), st);
+        let keep = least.max(rows.len().saturating_sub(over));
+        cut_rows(&mut b.lines, rows, keep, th, w);
     }
     let total = b.lines.len();
     let first = |room: usize, (scroll, sel, cursor): (usize, Option<(usize, usize)>, Option<usize>)| {
@@ -2311,8 +2401,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         // the line that counts the rest has a row of its own, never the cursor's
         top = first(room - 1, at);
     }
+    let mut last = top + if cut { room - 1 } else { room.min(total - top) };
+    // the board's list says at its edges who is beyond them
+    let edges = app.waits().filter(|_| total > room).map(|l| {
+        let (shown, lines) = l.view(app.window_at().unwrap_or(app.top.get()), b.sel.map(|s| s.0), room, w, th);
+        (top, last) = (shown.top, shown.last);
+        lines
+    });
+    let edged = edges.is_some();
+    let [over, under] = edges.unwrap_or_default();
     app.top.set(top);
-    let last = top + if cut { room - 1 } else { room.min(total - top) };
     // a line was on screen when its last row was: each start but the first is the end of the line before it
     let ends = b.list.get(1..).unwrap_or_default();
     let from = ends.partition_point(|e| *e <= top);
@@ -2320,7 +2418,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     // all of an entry, or its first rows at the top when it is longer than the window
     let whole = |s: usize, e: usize| s >= top && (e <= last || s == top);
     // where the window follows the picked row, there is no more of it to show
-    let there = last == top || first(last - top, follows) == top;
+    let there = !edged && (last == top || first(last - top, follows) == top);
     // of a pick of words that is longer than the window, the end the keys are on
     let end = |s: usize, e: usize| e - s > last - top && follows.2.is_some_and(|c| (top..last).contains(&c));
     app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e) || end(s, e)));
@@ -2354,6 +2452,12 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         height: inner.height - lasts.height,
         ..inner
     };
+    // a tap on such a line lights the next row beyond it
+    let beyond = [
+        (over.is_some(), b.head.len(), top.wrapping_sub(1)),
+        (under.is_some(), b.head.len() + usize::from(over.is_some()) + last - top, last),
+    ];
+    b.head.extend(over);
     let head = b.head.len();
     app.text_at.set(Rect {
         height: (head + last - top) as u16,
@@ -2377,6 +2481,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if cut {
         lines.push(crate::chrome::more(th, total - last));
     }
+    lines.extend(under);
     // at the lower edge, where they stay while the text grows
     if !acts.is_empty() {
         lines.resize(rows, plain(""));
@@ -2430,6 +2535,12 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             });
         }
     }
+    for (_, y, row) in beyond.into_iter().filter(|(on, ..)| *on) {
+        hits.push(Hit {
+            at: Rect::new(inner.x, inner.y + y as u16, inner.width, 1),
+            tap: Tap::Show(row),
+        });
+    }
     for ((s, e), tap) in b.taps {
         let tap = match tap {
             Tap::Pick(i) | Tap::Select(i) if !whole(s, e) => Tap::Show(i),
@@ -2472,7 +2583,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     };
     hits.extend(place(pad_hits, low));
     hits.retain(|h| !h.at.is_empty());
-    (total, room, hits)
+    // a line at the edge takes the place of a row
+    (total + usize::from(edged), room, hits)
 }
 
 /// The tap a frame's hit map puts under a cell.
@@ -2719,6 +2831,8 @@ pub fn run(app: &mut App) -> bool {
             // the hand-over writes last: a save under way ends first
             super::save::stop();
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());
+            // the person's words stay for this pane, as on any other close
+            app.goes_there(keep_to.as_deref(), ms());
             if !app.quit {
                 super::save::go();
                 if let Some(saver) = &mut saver {

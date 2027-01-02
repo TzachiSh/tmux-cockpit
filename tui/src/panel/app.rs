@@ -2,10 +2,10 @@
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, held, sanitize, sent, under, under_box};
 use super::again::{About, Again};
+use super::agents::Agents;
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, Repo, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::commands::{self, Row, Runs};
-use super::doing::Doing;
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, Part, RefItem, Role, Turn, build_refs, parts, redact_screen, ref_items};
 use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
@@ -24,8 +24,9 @@ use super::template::{Act, Form, Id, Owner};
 use super::unfinished::Unfinished;
 use super::view::{Came, TABLET_MIN_H, TABLET_MIN_W};
 use super::words::{self, Picks};
-use crate::board::read_small;
+use crate::board::{Waiting, read_small, same_talk};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
+use crate::data::Pane;
 use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::git_entry_above;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
@@ -395,8 +396,12 @@ pub enum View {
     Entry {
         scroll: usize,
     },
-    /// What the agent of the pane does (#3312), drawn from [`App::doing`].
+    /// What the agent of the pane does (#3312), drawn from [`App::agents`].
     Doing,
+    /// The agents that need the person (#3313), for `/waiting`.
+    Waiting {
+        sel: usize,
+    },
     /// More's "File references" (#365 child 5): the prompt basket's refs, one a row
     Basket {
         sel: usize,
@@ -1020,14 +1025,20 @@ pub struct App {
     /// While it is set, Esc on a text with no run goes back to the Saved prompts list, which clears it.
     /// Then its project's name as that list had it, when it is not this pane's.
     pub entry: Option<(String, Option<String>, Option<String>)>,
+    /// That prompt is what the line in the box looked for, also in a panel that came back.
+    pub by_search: bool,
     /// The Saved prompts list, from when it opens until its way back to the box: what is opened from it
     /// goes back to it.
     pub saved: Option<List>,
     /// The earlier prompts that the line in the box looks in, also while one of them or the last prompt is open: that
     /// goes back to the box.
     pub found: Option<List>,
-    /// What the agent of the pane does, read while [`View::Doing`] is on.
-    pub doing: Option<Doing>,
+    /// What the agents do, read while [`View::Doing`] or [`View::Waiting`] is on.
+    pub agents: Option<Agents>,
+    /// The list of [`View::Waiting`], from the first of those reads on.
+    pub(crate) waiting: Option<Waiting>,
+    /// The agent that the closing panel goes to.
+    pub opens: Option<Box<Pane>>,
     /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// Where the last frame drew each word that can be picked.
@@ -1143,7 +1154,9 @@ impl App {
             again: None,
             saved: None,
             found: None,
-            doing: None,
+            agents: None,
+            waiting: None,
+            opens: None,
             fill: None,
             unfinished: None,
             wrapped: RefCell::default(),
@@ -1187,6 +1200,7 @@ impl App {
             changes: None,
             history: None,
             entry: None,
+            by_search: false,
             reuse: None,
             written: None,
             kept: false,
@@ -1432,6 +1446,7 @@ impl App {
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
         (self.compose_back, self.asides, self.entry) = (h.compose_back, h.asides, h.entry);
+        self.by_search = h.by_search;
         (self.past, self.asked, self.unfinished) = (h.past, h.asked, h.unfinished);
         (self.loads, self.gone) = (!h.gone.is_empty(), h.gone);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
@@ -1623,6 +1638,7 @@ impl App {
         self.last.lit = None;
         match &mut self.view {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
+            View::Waiting { sel } => (*sel, self.lit) = (i, 0),
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
             View::Question { sel, .. } => *sel = i,
             View::Saved => {
@@ -1876,16 +1892,18 @@ impl App {
         if k.code != KeyCode::Esc && !ctrl_c {
             return;
         }
-        if self.action.is_none() {
-            return self.wait.end();
-        }
+        let says = match (&self.action, &self.opens) {
+            (Some(_), _) => "stopped: nothing went to the pane",
+            (_, Some(_)) => "stopped: nothing was opened",
+            _ => return self.wait.end(),
+        };
         self.stays(now);
-        self.say(Level::Info, "stopped: nothing went to the pane");
+        self.say(Level::Info, says);
     }
 
     /// The action is not done, and the view it came from stays.
     fn stays(&mut self, now: u64) {
-        (self.quit, self.action, self.sent_basket) = (false, None, None);
+        (self.quit, self.action, self.opens, self.sent_basket) = (false, None, None, None);
         // the Enter that sent the text may still be held
         self.wait.start(now);
     }
@@ -1918,6 +1936,8 @@ impl App {
             self.wait.start(now);
             if self.action.is_some() {
                 self.say(Level::Info, "putting it in the pane, esc stops it");
+            } else if let Some(p) = &self.opens {
+                self.say(Level::Info, format!("opening {}, esc stops it", p.called()));
             }
         }
     }
@@ -2017,8 +2037,8 @@ impl App {
 
     /// In how many ms the loop looks for the next read of what the agent does, whose times go on meanwhile.
     pub fn reads_again(&self) -> Option<u64> {
-        let d = self.doing.as_ref()?;
-        Some(if d.told().is_none() { 50 } else { 250 })
+        let a = self.agents.as_ref()?;
+        Some(if a.told().is_none() { 50 } else { 250 })
     }
 
     /// Starts collecting what changed for Explain in the pane's work folder (#1354),
@@ -2178,9 +2198,11 @@ impl App {
         self.slide(code);
     }
 
-    /// Scrolls the text on screen by `code` from where it was drawn, and leaves what is picked.
+    /// Scrolls the text on screen by `code`, and leaves what is picked.
     fn slide(&mut self, code: KeyCode) {
-        let Some(top) = self.scrolled(code, self.top.get()).filter(|_| self.bottom > 0) else {
+        // a list that hides one row draws the same as at its top, so what was scrolled counts and not what was drawn
+        let from = self.window_at().unwrap_or(self.top.get());
+        let Some(top) = self.scrolled(code, from).filter(|_| self.bottom > 0) else {
             return;
         };
         self.window(top);
@@ -2250,7 +2272,7 @@ impl App {
             (_, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Esc | KeyCode::F(_)) => false,
             (_, KeyCode::Char('c' | 'o')) if ctrl => false,
             // all else is for the search. Elsewhere a digit names its own row
-            (View::Saved, c) => c == KeyCode::Enter,
+            (View::Saved | View::Waiting { .. }, c) => c == KeyCode::Enter,
             (View::Compose, c) => c == KeyCode::Enter && self.act_lit() == Some(Do::Open),
             (_, KeyCode::Char('j' | 'k' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
@@ -2580,6 +2602,7 @@ impl App {
                 KeyCode::Enter => self.row_key(k.code, View::Doing),
                 c => self.slide(c),
             },
+            View::Waiting { sel } => self.waiting_key(k.code, *sel),
             View::Reuse { sel, .. } if ctrl && k.code == KeyCode::Char('z') => self.reopen_change(*sel),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Fill | View::Change | View::Name => self.box_key(k, ctrl),
@@ -3038,6 +3061,66 @@ impl App {
             let why = "your unfinished changes went with their text, which is not in the list any more";
             self.say(Level::Info, why);
         }
+    }
+
+    /// A new read of the agents, for the list of those that need the person.
+    fn hears(&mut self) {
+        let (View::Waiting { .. }, Some(Ok(ps))) = (&self.view, self.agents.as_ref().and_then(Agents::told)) else {
+            return;
+        };
+        let (ps, now, was) = (ps.clone(), crate::data::sessions::now(), self.act_lit());
+        match &mut self.waiting {
+            Some(l) => l.read(ps, &self.pane, now),
+            None => self.waiting = Some(Waiting::of(ps, &self.pane, now)),
+        }
+        // an Enter for the button before is not for this one
+        self.acts += usize::from(self.act_lit() != was);
+    }
+
+    /// The agent of the lit row, or its name when it is gone. None with no list, as while nobody can say who needs the person.
+    pub fn waits_on(&self) -> Option<Result<&Pane, String>> {
+        let View::Waiting { sel } = self.view else { return None };
+        self.waits()?.agent(sel)
+    }
+
+    /// The list of the agents that need the person, unless the last read of them failed.
+    pub(crate) fn waits(&self) -> Option<&Waiting> {
+        let failed = self.agents.as_ref().and_then(Agents::told).is_some_and(Result::is_err);
+        self.waiting.as_ref().filter(|_| !failed)
+    }
+
+    fn waiting_key(&mut self, code: KeyCode, sel: usize) {
+        self.note = None;
+        let last = self.waits().map_or(0, Waiting::len).saturating_sub(1);
+        let sel = match code {
+            KeyCode::Esc => return self.view = View::Compose,
+            KeyCode::Up | KeyCode::Char('k') => sel.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => sel + 1,
+            KeyCode::PageUp => sel.saturating_sub(self.room),
+            KeyCode::PageDown => sel + self.room,
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            _ => return self.row_key(code, View::Waiting { sel }),
+        };
+        self.view = View::Waiting { sel: sel.min(last) };
+    }
+
+    /// Has cockpit-panel go to the agent that was picked, if its conversation still runs in its pane. Else the panel stays
+    /// and says why.
+    pub fn goes_there(&mut self, to: Option<&Path>, now: u64) {
+        let Some(p) = self.opens.take() else { return };
+        let why = match crate::data::agent_doing(&p.id) {
+            Err(why) => format!("Not opened: {why}."),
+            Ok(None) => gone(&p.called()),
+            Ok(Some(new)) if !same_talk(&p, &new) => "Another conversation runs there now. Nothing was opened.".into(),
+            Ok(Some(_)) => match to.map(|f| super::action::write_open(f, &p.id)) {
+                Some(Ok(())) => return,
+                Some(Err(e)) => format!("Not opened: {e}."),
+                None => "Not opened: COCKPIT_ACTION is unset.".into(),
+            },
+        };
+        self.stays(now);
+        self.say(Level::Error, why);
     }
 
     fn saved_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -3680,6 +3763,7 @@ impl App {
         let other = !Project { dir, repo }.same(self.pane_project());
         let from = from.filter(|_| other);
         self.entry = Some((e.dir, e.repo, from));
+        self.by_search = false;
         self.view = if e.steps.is_empty() {
             View::Result {
                 label: e.label,
@@ -3889,6 +3973,7 @@ impl App {
         if let Some((e, from)) = picked {
             self.leave_box();
             self.open_entry(e, from);
+            self.by_search = commands::search(&self.draft).is_some();
         }
     }
 
@@ -4188,6 +4273,10 @@ impl App {
             ),
             Do::Ask => ("Ask about this screen", "What happens here, and what is next.".into()),
             Do::Back => ("Back", "No paid call.".into()),
+            Do::Open if matches!(view, View::Waiting { .. }) => match self.waits_on() {
+                Some(Err(name)) => ("Open", gone(&name)),
+                _ => ("Open", "No paid call.".into()),
+            },
             Do::Open => match (self.commands(), &self.found) {
                 (Some((sel, all)), _) => match all[sel] {
                     Row::Command(c) => ("Open", c.line.into()),
@@ -4600,7 +4689,8 @@ impl App {
                 None => &[],
             },
             View::Entry { .. } => &[Do::Use],
-            View::Doing => &[Do::Back],
+            View::Waiting { .. } if self.waits_on().is_some() => &[Do::Open],
+            View::Doing | View::Waiting { .. } => &[Do::Back],
             View::Busy => &[Do::Cancel],
             View::Input { .. } => &[Do::Say],
             View::Answer { .. } if self.run.as_ref().is_some_and(|r| r.ready.is_some()) => &[Do::Put, Do::Send, Do::Follow, Do::More],
@@ -4897,6 +4987,12 @@ impl App {
             Do::Cancel => self.cancel(),
             Do::Retry => self.retry(),
             Do::Return => self.no_answer(),
+            Do::Open if matches!(self.view, View::Waiting { .. }) => {
+                if let Some(Ok(p)) = self.waits_on() {
+                    self.opens = Some(Box::new(p.clone()));
+                    self.exit();
+                }
+            }
             Do::Open => {
                 let row = self.commands().map(|(sel, all)| all[sel]);
                 match row {
@@ -4904,10 +5000,14 @@ impl App {
                     Some(Row::AsIs) => self.goes(self.draft.clone(), false, View::Compose),
                     Some(Row::Command(c)) => match c.runs {
                         Runs::Last => self.open_last(),
-                        Runs::Doing => {
+                        Runs::Doing | Runs::Waiting => {
                             self.leave_box();
-                            self.view = View::Doing;
-                            self.doing = self.live.then(|| Doing::of(&self.pane));
+                            self.view = if matches!(c.runs, Runs::Doing) {
+                                View::Doing
+                            } else {
+                                View::Waiting { sel: 0 }
+                            };
+                            self.agents = self.live.then(Agents::start);
                         }
                         Runs::History => {
                             self.draft = commands::to_search();
@@ -5110,7 +5210,7 @@ impl App {
             _ => None,
         };
         // a search is done with once what it found is used
-        let searched = self.found.is_some() && commands::search(&self.draft).is_some();
+        let searched = self.entry.is_some() && self.by_search && commands::search(&self.draft).is_some();
         !searched && !self.kept_draft().trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
     }
 
@@ -5483,11 +5583,11 @@ impl App {
         if self.found.as_ref().is_some_and(|l| l.waits) && self.git_ended() {
             self.look_in_earlier();
         }
-        if self.view != View::Doing {
-            self.doing = None;
+        if !matches!(self.view, View::Doing | View::Waiting { .. }) {
+            (self.agents, self.waiting) = (None, None);
         }
-        if let Some(d) = &mut self.doing {
-            d.poll();
+        if self.agents.as_mut().is_some_and(Agents::poll) {
+            self.hears();
         }
         // Explain's list, collected on its own thread (#1000): taken before the frame draws
         if let Some(l) = self.changes.as_mut() {
@@ -6571,6 +6671,11 @@ pub fn bracketed_ok(cmd: &str) -> bool {
 /// refused send's (#2875).
 fn line_hazard(n: usize, cmd: &str) -> bool {
     n > 1 && !bracketed_ok(cmd)
+}
+
+/// What is said of the agent `name` whose row is still there.
+fn gone(name: &str) -> String {
+    format!("{name} is gone. Pick another one.")
 }
 
 /// What to do about a failure the panel knows; claude's own words stay on the line above. None at a limit:

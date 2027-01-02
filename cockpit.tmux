@@ -227,7 +227,7 @@ for h in window-pane-changed session-window-changed client-session-changed \
 done
 # When someone opens the pane of an agent that ended its turn with something still running: its circle stops blinking
 # then (CALLS in tui/src/panestate.rs for the tab, `calls` in tui/src/board.rs for the board). A window that no client
-# shows is not opened. The jump of scripts/cockpit-board runs the same, as no hook fires where that pane was in front
+# shows is not opened. go_to in scripts/lib/pane.sh runs the same, as no hook fires where that pane was in front
 # already. run-shell's -t is only for its formats, so they name the pane. The recount writes the tab's sums. Index 14.
 tmux set-option -g @cockpit_opened_mark "if-shell -F '#{&&:#{&&:#{pane_active},#{window_active}},#{&&:#{session_attached},#{==:#{@panestate},behind}}}' { \
     set-option -pqF -t #{pane_id} @cockpit_opened '##{T:@cockpit_now}' ; \
@@ -237,8 +237,8 @@ for h in window-pane-changed session-window-changed client-session-changed; do
 done
 # When someone looks at a pane with an answer they have not seen (#3482, tui/src/hook/plugins/unseen.rs): the mark goes,
 # so the board keeps that agent under its done line. They open it, or come back to a terminal that has it in front.
-# scripts/cockpit-board runs the same for a jump, and where the board closes over the pane, as no hook fires then. A pane also
-# comes in front when the one before it ends by itself, so the hooks ask for a key in the last 10 minutes too, AT_KEYS there:
+# go_to in scripts/lib/pane.sh runs the same, and scripts/cockpit-board where the board closes over the pane, as no hook
+# fires then. A pane also comes in front when the one before it ends by itself, so the hooks ask for a key in the last 10 minutes too, AT_KEYS there:
 # session_activity moves with keys and the focus, and not with what a pane prints. Index 15.
 tmux set-option -g @cockpit_seen_mark "if-shell -F '#{&&:#{&&:#{pane_active},#{window_active}},#{&&:#{session_attached},#{!=:#{@cockpit_unseen},}}}' { \
     set-option -pqu -t #{pane_id} @cockpit_unseen }"

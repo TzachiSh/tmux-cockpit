@@ -76,6 +76,11 @@ pub fn write_action(path: &Path, pane: &str, cmd: &str, of: Option<&Of>, a: &Act
     fresh(path, &format!("{} {pane}{}\n", a.verb, if stay { " stay" } else { "" }))
 }
 
+/// The action line that has cockpit-panel go to the agent in `pane`, which gets no text.
+pub fn write_open(path: &Path, pane: &str) -> std::io::Result<()> {
+    fresh(path, &format!("open {pane}\n"))
+}
+
 /// The panel's action for cockpit-panel at `f`, the action line last, and beside it what the action does
 /// not take along ([`left`]). The text comes before that: there a step is marked, and a panel killed before the
 /// action line leaves the text for a tmux buffer. An error leaves none of it, so the panel can go on and try again.
@@ -228,13 +233,15 @@ pub struct Hidden {
     /// The work folder and the repo of the earlier prompt that the text is, and the name of its project when
     /// that is another one than the pane's.
     pub entry: Option<(String, Option<String>, Option<String>)>,
+    /// That prompt is what the line in the box looked for.
+    pub by_search: bool,
 }
 
 /// The screen that a panel left on `v` opens on again: `v`, but for what lies over another screen, and for
 /// the lists, which hold nothing and are read again from their folders.
 fn screen(v: &View) -> View {
     match under(v) {
-        View::Saved | View::Entry { .. } | View::Doing => View::Compose,
+        View::Saved | View::Entry { .. } | View::Doing | View::Waiting { .. } => View::Compose,
         // a call that is out or failed has no screen of its own: [`held`] takes the one it went out from
         View::Busy | View::Error { .. } => View::Compose,
         // the file of that name is read again by the next Save
@@ -270,6 +277,7 @@ pub fn held(app: &App) -> Hidden {
     Hidden {
         cmd: app.cap.cmd.clone(),
         entry: app.entry.clone().filter(|_| !home && run.is_none()),
+        by_search: app.by_search,
         draft: app.kept_draft().into(),
         cur: app.cur.min(app.kept_draft().len()),
         out: app.out,
@@ -366,6 +374,7 @@ impl Hidden {
             asides: self.asides,
             gone: self.gone,
             entry: None,
+            by_search: false,
         }
     }
 
@@ -400,6 +409,7 @@ impl Hidden {
             gone,
             // settings and where its text is from, no work
             entry: _,
+            by_search: _,
             cmd: _,
             cur: _,
             out: _,
@@ -434,6 +444,7 @@ impl Hidden {
             | View::Saved
             | View::Entry { .. }
             | View::Doing
+            | View::Waiting { .. }
             | View::Basket { .. }
             | View::Error { .. } => None,
         };
@@ -535,6 +546,7 @@ impl Hidden {
             asides,
             gone,
             entry,
+            by_search,
         } = self;
         let mut j = json!({
             "pane": pane,
@@ -553,6 +565,9 @@ impl Hidden {
         });
         if !gone.is_empty() {
             j["gone"] = json!(gone);
+        }
+        if *by_search && entry.is_some() {
+            j["by_search"] = json!(true);
         }
         if let Some(b) = before {
             j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
@@ -792,7 +807,8 @@ fn view_out(v: &View) -> Option<Value> {
         | View::Words { .. }
         | View::Saved
         | View::Entry { .. }
-        | View::Doing => {
+        | View::Doing
+        | View::Waiting { .. } => {
             return None;
         }
         View::Fill => json!({"v": "fill"}),
@@ -1278,6 +1294,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
             Some((text(dir)?, some(repo)?, some(from)?))
         }
     };
+    let by_search = o.may("by_search").is_some();
     let asides = asides_in(o.list("asides")?)?;
     // only its conversation leads back to such a box
     if run.is_none() && asides.iter().any(|a| a.kind != InputKind::Explain) {
@@ -1376,5 +1393,6 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         asides,
         gone,
         entry,
+        by_search,
     })
 }

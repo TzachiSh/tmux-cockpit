@@ -21,6 +21,8 @@ pub enum Runs {
     History,
     /// What the agent of the pane does.
     Doing,
+    /// The agents that need the person.
+    Waiting,
 }
 
 /// A row of the list.
@@ -33,7 +35,7 @@ pub enum Row {
 
 const HISTORY: &str = "/history";
 
-const ALL: [Command; 5] = [
+const ALL: [Command; 6] = [
     Command {
         name: "/explain",
         what: "Ask about this screen",
@@ -57,6 +59,12 @@ const ALL: [Command; 5] = [
         what: "What the agent does now",
         line: "Shows what it does now and what you asked last. No paid call.",
         runs: Runs::Doing,
+    },
+    Command {
+        name: "/waiting",
+        what: "Who needs you",
+        line: "Lists the agents that need you. No paid call.",
+        runs: Runs::Waiting,
     },
     Command {
         name: HISTORY,

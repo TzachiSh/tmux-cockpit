@@ -30,8 +30,10 @@ pub mod both;
 mod live;
 pub mod message;
 mod top;
+mod waiting;
 use live::{Back, Shot, Wants, screen_lines};
 pub(crate) use top::tells;
+pub(crate) use waiting::{Waiting, same_talk};
 
 /// The narrowest tile whose two header lines still carry the meaning.
 const MIN_TILE_W: u16 = 48;
@@ -148,6 +150,11 @@ fn part_of(p: &Pane, calls: bool) -> Part {
     }
 }
 
+/// Whether `p` stands on top of the board though it asks nothing and did not fail.
+fn raised(p: &Pane, now: u64) -> bool {
+    stuck(p, now) || p.calls_back(now)
+}
+
 /// #3281: the agents as the board opens on them: who waits for you, then who failed,
 /// then who is [`stuck`], then whose answer you have not seen, then who runs, then the rest, each part by session and window. The first nine get a digit, and
 /// those that are done only once the tiles show them ([`number_done`]).
@@ -182,6 +189,21 @@ struct Sessions {
     names: Vec<String>,
 }
 
+impl Sessions {
+    /// Takes in the sessions of the panes read, which the list `sorts` now or not.
+    fn meet(&mut self, ps: &[Pane], sorts: bool) {
+        let mut new: Vec<&str> = ps.iter().map(session).filter(|s| !self.names.iter().any(|n| n == s)).collect();
+        new.sort_unstable();
+        new.dedup();
+        self.names.extend(new.into_iter().map(String::from));
+        if sorts {
+            let one = ps.iter().all(|p| session(p) == session(&ps[0]));
+            let longest = ps.iter().map(|p| session(p).width()).max().unwrap_or(0);
+            self.w = if one { 0 } else { longest };
+        }
+    }
+}
+
 /// The agents that are done get their digits when the tiles first draw them: the ones after `last`, as a new agent does
 /// ([`arrange`]). None gets one while a sort is due, as the sort gives them all.
 pub fn number_done(ps: &mut [Pane], last: &mut Option<u8>) {
@@ -209,7 +231,7 @@ fn next_digit(last: &mut Option<u8>) -> u8 {
 /// digit of an agent that is gone goes to nobody else, as a finger may remember it.
 pub fn arrange(was: &[Pane], mut ps: Vec<Pane>, last: &mut Option<u8>, now: u64) -> Vec<Pane> {
     if last.is_none() {
-        let ps = sorted(ps, |p| stuck(p, now) || p.calls_back(now));
+        let ps = sorted(ps, |p| raised(p, now));
         *last = (!ps.is_empty()).then(|| ps.iter().map(|p| p.num).max().unwrap_or(0));
         return ps;
     }
@@ -2022,6 +2044,24 @@ impl Shown {
         (room > 1 && up && (room >= EDGES_MIN || !down), room > 1 && down)
     }
 
+    /// The lines at its top and at its foot, where it has them: `beyond` gets their arrow and the rows of the list that lie there.
+    fn lines(&self, rows: &[Row], room: usize, th: &Theme, beyond: impl Fn(&str, &[Row]) -> Line<'static>) -> [Option<Line<'static>>; 2] {
+        let (up, down, both) = if th.g.ascii { ("^", "v", "^ v") } else { ("↑", "↓", "↑ ↓") };
+        let (over, under) = self.edges(rows.len(), room);
+        let (above, below) = (&rows[..self.top], &rows[self.last..]);
+        let foot = || match self.one(rows.len(), room) {
+            true => beyond(both, &[above, below].concat()),
+            false => beyond(down, below),
+        };
+        [over.then(|| beyond(up, above)), under.then(foot)]
+    }
+
+    /// Whether the line at the foot speaks for both ends.
+    fn one(&self, len: usize, room: usize) -> bool {
+        let (over, under) = self.edges(len, room);
+        under && !over && self.top > 0
+    }
+
     /// [`Shown::at`] the row of the list nearest `top`, never past the top that shows the last row.
     fn from(rows: &[Row], top: usize, room: usize) -> Shown {
         let edge = usize::from(room > 1);
@@ -2459,21 +2499,9 @@ impl Nav {
         rows
     }
 
-    /// Takes in the sessions of the panes read, which the board `sorts` now or not.
+    /// [`Sessions::meet`] for its list.
     pub fn meet(&mut self, ps: &[Pane], sorts: bool) {
-        let mut new: Vec<&str> = ps
-            .iter()
-            .map(session)
-            .filter(|s| !self.sessions.names.iter().any(|n| n == s))
-            .collect();
-        new.sort_unstable();
-        new.dedup();
-        self.sessions.names.extend(new.into_iter().map(String::from));
-        if sorts {
-            let one = ps.iter().all(|p| session(p) == session(&ps[0]));
-            let longest = ps.iter().map(|p| session(p).width()).max().unwrap_or(0);
-            self.sessions.w = if one { 0 } else { longest };
-        }
+        self.sessions.meet(ps, sorts);
     }
 
     /// Works out the room of the list and whether it has its gaps.
@@ -2854,6 +2882,13 @@ fn account(p: &Pane) -> Option<String> {
     p.account.as_deref().map(crate::data::accounts::shown)
 }
 
+/// The cells of the longest account of `ps`, 0 with none to tell.
+fn account_w(ps: &[Pane]) -> usize {
+    // a new agent is `account ?` until its first hook, and no row moves when its account is known
+    let unseen = crate::data::accounts::shown(crate::data::accounts::UNSEEN).width();
+    ps.iter().filter_map(account).map(|a| a.width().max(unseen)).max().unwrap_or(0)
+}
+
 /// What tells agent `p` from the others of `ps` with its name `name`, `""` for nothing. That is its session where another has the same
 /// name, unless a `column` has it. With two of one name in one session it is the first words of its project that no other of
 /// them starts with, such as `tmux` for tmux-tools beside blueprint.
@@ -3011,6 +3046,8 @@ const SIGN_W: usize = 2;
 /// The name's column, a space behind it counted, in a list of at least the width before it: with a column for the session,
 /// and with none.
 const NAME_W: [(usize, usize, usize); 4] = [(FULL_FROM, 26, 34), (WIDE_FROM, 20, 26), (TEXT_FROM, 17, 20), (0, 15, 16)];
+/// The same column in [`Look::brief`].
+const BRIEF_NAME_W: usize = 13;
 /// From this width, that of the list in a window of 120 columns, a session has more room, and a row its pull request.
 const FULL_FROM: usize = 106;
 /// The most of a session's name that a row has, from [`FULL_FROM`] on and under it.
@@ -3048,6 +3085,10 @@ struct Look<'a> {
     account_w: usize,
     /// each session's text in its column
     sessions: HashMap<&'a str, String>,
+    /// the names that would look the same in the column, and what each row has in their place
+    names: HashMap<String, String>,
+    /// the rows have no word, no act and no messages
+    brief: bool,
     /// the epoch seconds of the read
     now: u64,
     th: &'a Theme,
@@ -3078,8 +3119,30 @@ impl<'a> Look<'a> {
             session_w,
             account_w,
             sessions,
+            names: HashMap::new(),
+            brief: false,
             now,
             th,
+        }
+    }
+
+    /// The short rows of a list with what the lit agent says under it (#3313): the sign, the name, what the agent works on and
+    /// the time. The sign's colour says what the red word would. No two names of `rows` look the same.
+    fn brief(self, rows: &[Pane]) -> Self {
+        let g = &self.th.g;
+        let here = rows.iter().any(|p| p.here).then(|| 1 + here_mark(self.th).width());
+        let w = BRIEF_NAME_W - 1 - here.unwrap_or(0);
+        let whole: BTreeSet<String> = rows.iter().map(|p| p.full_label().name(g)).collect();
+        let whole: Vec<&str> = whole.iter().map(String::as_str).collect();
+        let cut = cut_apart(&whole, w, g).into_iter().filter(|(name, cut)| *cut != g.trunc(name, w));
+        let names = cut.map(|(name, cut)| (name.to_string(), cut)).collect();
+        Self {
+            names,
+            name_w: BRIEF_NAME_W,
+            session_w: 0,
+            sessions: HashMap::new(),
+            brief: true,
+            ..self
         }
     }
 
@@ -3090,8 +3153,8 @@ impl<'a> Look<'a> {
 }
 
 /// The agent's line: `● Builder14   main   Draws the new board   The board shows a long question   >_   4m`. Every column stands
-/// at the same place in each row, whatever is in it.
-fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
+/// at the same place in each row, whatever is in it. One whose agent is `gone` says that.
+fn agent_row(p: &Pane, sel: bool, gone: bool, look: &Look) -> Line<'static> {
     let (th, g, w) = (look.th, &look.th.g, look.w);
     let (sign, sign_c) = row_sign(th, p, look.now);
     let (name_w, session_w, account_w) = (look.name_w, look.session_w, look.account_w);
@@ -3106,6 +3169,13 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let here = if p.here { vec![Span::raw(" "), here_mark(th)] } else { vec![] };
     let here_w: usize = here.iter().map(Span::width).sum();
     let label = row_label(p, look.ps, g, session_w > 0, name_w.saturating_sub(1 + here_w));
+    // one with its project or session behind it is told by that
+    let whole = p.full_label().name(g);
+    let cut = look
+        .names
+        .get(&whole)
+        .filter(|_| told_by(p, &whole, look.ps, g, session_w > 0).is_empty());
+    let label = cut.cloned().unwrap_or(label);
     let rest = name_w.saturating_sub(label.width() + here_w);
     let name_c = if p.ended { th.quote } else { th.value };
     spans.extend(label_spans(label.clone(), sel, Style::new().fg(name_c).add_modifier(dim), th));
@@ -3144,13 +3214,14 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
         Span::styled(word, Style::new().fg(word_c)),
         Span::styled(format!("{gap}{sign}"), Style::new().fg(th.meta)),
     ];
+    let ends = if look.brief { Default::default() } else { ends };
     let time_w = TIME_W.max(time.width() + 1);
     let ends_w = ends.iter().map(Span::width).sum::<usize>() + time_w;
     let left = w.saturating_sub(SIGN_W + name_w + session_w + account_w + ends_w);
     // its description in every state, else its title, else its folder. An agent with no name has that in the name's place,
     // and where it stands there whole it is said once
     let about = Some(p.label()).filter(|a| label != *a && !label.starts_with(&format!("{a} {} ", g.dot)));
-    let about = about.filter(|_| !look.bare()).unwrap_or_default();
+    let about = if gone { Some("gone") } else { about.filter(|_| !look.bare()) }.unwrap_or_default();
     // a number that agents share tells none of them apart
     let pull = top::open_pull(p).filter(|_| w >= FULL_FROM && !top::shares(p, look.ps));
     let pull = pull
@@ -3165,6 +3236,8 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
             spans.push(col(about, task_w, text_c));
             spans.push(col(&subject, left.saturating_sub(task_w), th.meta));
         }
+        // the time has its own space before it
+        None if look.brief => spans.push(Span::styled(pad(g.trunc(about, left), left), Style::new().fg(text_c))),
         None => spans.push(col(about, left, text_c)),
     }
     spans.extend(ends);
@@ -3373,12 +3446,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         f.render_widget(Paragraph::new(no_match(th, nav, inner.width as usize)), inner);
     } else {
         let w = inner.width as usize;
-        let account_w = (v.panes.iter().filter_map(account))
-            // a new agent is `account ?` until its first hook, and no row moves when its account is known
-            .map(|a| a.width().max(crate::data::accounts::shown(crate::data::accounts::UNSEEN).width()))
-            .max()
-            .unwrap_or(0);
-        let look = Look::new(v.panes, (lead, w - lead), &nav.sessions, account_w, nav.clock, th);
+        let look = Look::new(v.panes, (lead, w - lead), &nav.sessions, account_w(v.panes), nav.clock, th);
         let lines: Vec<Line> = rows[top..last]
             .iter()
             .enumerate()
@@ -3389,7 +3457,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
                         let agents: Vec<&Pane> = kept.iter().map(|&i| &v.panes[i]).filter(|p| p.part == Part::Done).collect();
                         rest_row(&agents, (!nav.filtering()).then_some(nav.open()), lead, w - lead, th)
                     }
-                    Row::Agent(i) => agent_row(&v.panes[*i], sel, &look),
+                    Row::Agent(i) => agent_row(&v.panes[*i], sel, false, &look),
                     Row::Gap => Line::default(),
                 }
             })
@@ -3405,16 +3473,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             .map(|&i| &v.panes[i])
             .filter(|p| hidden && p.part == Part::Done)
             .collect();
-        let (up, down, both) = if th.g.ascii { ("^", "v", "^ v") } else { ("↑", "↓", "↑ ↓") };
-        // one line alone speaks for both ends
-        let one = more_down && !more_up && top > 0;
-        let foot = if one {
-            [&rows[..top], &rows[last..]].concat()
-        } else {
-            rows[last..].to_vec()
-        };
-        let down = if one { both } else { down };
-        if one && !v.lost {
+        let lines = shown.lines(&rows, room, th, |arrow, gone| beyond(arrow, gone, v.panes, &rest, w, nav.clock, th));
+        if shown.one(rows.len(), room) && !v.lost {
             // `beyond` starts with a space, the arrow up and a space: they scroll up, the rest of the line scrolls down
             let up = Rect {
                 width: below.width.min(3),
@@ -3422,12 +3482,16 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             };
             drawn.add(up, Hit::Row(ABOVE));
         }
-        for (on, at, arrow, gone, hit) in [(more_up, above, up, &rows[..top], ABOVE), (more_down, below, down, &foot, BELOW)] {
-            if on {
-                f.render_widget(beyond(arrow, gone, v.panes, &rest, w, nav.clock, th), at);
-                if !v.lost {
-                    drawn.add(at, Hit::Row(hit));
-                }
+        for (line, at, hit) in lines
+            .into_iter()
+            .zip([above, below])
+            .zip([ABOVE, BELOW])
+            .map(|((l, at), hit)| (l, at, hit))
+        {
+            let Some(line) = line else { continue };
+            f.render_widget(line, at);
+            if !v.lost {
+                drawn.add(at, Hit::Row(hit));
             }
         }
         // after a scroll other rows stand there, which the second half of a double tap is not for
