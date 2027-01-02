@@ -3780,7 +3780,7 @@ until_out 'words for a closed one' mb list-buffers -F '#{buffer_sample}'   # the
 is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
     "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
 # #3428: tmux restarts. A pane's number comes again, so the words belong to the conversation: the pane that runs it
-# gets them back, not sent, and the pane that has the old number gets none.
+# gets them back, not sent, and the pane that has the old number gets none. Until it runs, the board names it.
 mb kill-pane -t "$MBW"
 mb_open again
 mb send-keys -t "$MBW" Tab
@@ -3789,11 +3789,16 @@ mbf() { grep -l 'words across a restart' "$MBD"/state/tmux-cockpit/panel/*.messa
 until_out '2.message ' mbf >/dev/null
 HOME=$MBD fresh_server -L "$MB" -f /dev/null -- -d -s t -x 160 -y 40 -c "$MBD" 'exec sleep 3600'
 mb set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$MBD/state" >/dev/null 2>&1
+MBP=(); mb_agent 3
+MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "env -u COCKPIT_TUI_BIN $(tq "$DIR/scripts/cockpit-board")")
+MBL=none; until_cap "$MB" "$MBW" "*Words wait for 1 agent that doesn't run: agent2*" >/dev/null && MBL=named
+mb kill-pane -t "$MBW"
+mb kill-pane -t "${MBP[0]}"
 MBP=(); mb_agent 2; mb_agent 3
 MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "env -u COCKPIT_TUI_BIN $(tq "$DIR/scripts/cockpit-board")")
 until_cap "$MB" "$MBW" '*words across a restart*' >/dev/null
-is "after tmux restarts, words typed and not sent are in the box of the pane that runs their conversation, and nowhere else" \
-    "%1 %2|1.message |0-0" "${MBP[*]}|$(mbf)|$(mb_got 2 restart)-$(mb_got 3 restart)"
+is "after tmux restarts, words typed and not sent wait for their conversation, which the board names, and come back into the box of the pane that runs it, and nowhere else" \
+    "named|%3 %4|3.message |0-0" "$MBL|${MBP[*]}|$(mbf)|$(mb_got 2 restart)-$(mb_got 3 restart)"
 mb kill-server >/dev/null 2>&1
 unset -f mb mb_open mb_got mb_agent mbf
 fi

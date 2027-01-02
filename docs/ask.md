@@ -221,10 +221,11 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
   own, since a box changes its line count, as a `Tile { lines, head }`: the first `head` lines are
   its name and its warning.
 
-The panel keeps its taps, boxing, rounds line and footer. The question window passes no mark, as
-nothing is picked there: a pick goes in `mark`. It passes the description's text without its tags as
-`note`, `Recommended` as `fact`, a high risk and no undo as `warning`, and the qty's name, bar and
-number as `bar`.
+The panel keeps its taps, boxing, rounds line and footer. Where several answers
+may be picked, the question window passes `[x]` or `[ ]` as `mark` while it takes an answer. After the
+send the marks show what was sent, until the question has ended. It passes the description's text
+without its tags as `note`, `Recommended` as `fact`, a high risk and no undo as `warning`, and the
+qty's name, bar and number as `bar`.
 
 ## Defaults
 
