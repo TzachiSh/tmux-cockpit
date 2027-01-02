@@ -328,6 +328,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | panel | `Backspace deletes what a drag marked in the panel's box` | tests/run.sh, the same block |
 | panel | `a click on a button of the panel presses it, with no touch mode` | tests/run.sh, the same block |
 | panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
+| panel | `a_command_line_opens_its_list_and_never_a_paid_write` | tui/tests/panel_hide.rs |
 | panel | `a_key_is_judged_by_when_it_came` | tui/src/panel/input.rs |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/saved.rs |
 | panel | `a_prompt_of_another_project_is_listed_and_found_by_its_window` | tui/tests/panel_hide.rs |

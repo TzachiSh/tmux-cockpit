@@ -60,6 +60,15 @@ file and the answer to a private temp file for the paste.
   `esc` on, with the answers you gave before it. A new paid call that brings a question takes its place.
   What you typed for the old one, also an answer you gave, is then in a tmux buffer that the panel names, each
   under its question when there are more. Options you picked are gone. "Last answer" is a row in More meanwhile.
+- **Commands**: `/` in the empty box opens a list of them under the line. `/explain` opens the questions about this
+  screen, and `/templates` the saved prompts. Opening one is free. What you type after the `/` leaves the commands that
+  begin so, and with none left the line is text.
+  - `↑` and `↓` light a row, and `Enter` or "Open" runs it. A tap on another row only lights it, and a second tap on it runs it.
+  - `esc` empties the line, and `^Z` brings it back as text. A panel that ends while you look for a command does not keep that line.
+  - A paste opens no list. `Enter` on a line that begins with a command opens its list, and never starts a paid write.
+  - Words after the command stay in the box, also when the command has opened. "Write prompt" stands beside "Open" then,
+    for a prompt that begins so. A blank before the `/` makes the line text too.
+  - A box over an answer has no commands. The pane's last lines close while the list is open.
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `⇥` reaches both words after the last button, and
@@ -599,7 +608,7 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
 - The box keeps the cursor's line on screen. A note never scrolls away behind it: when the head
   has to scroll with the body, the note stays on top (cut with an ellipsis
   when only one row is left), so the cap note is always read.
-- An empty Compose shows a dim `type what you want…`. It is drawn, never typed.
+- An empty Compose shows a dim `Type a prompt, / to ask cockpit`. It is drawn, never typed.
 - Over 6000 characters the head counts `N/8000`, the cap. At the cap a typed
   or pasted character is turned away and a note says how many.
 

@@ -270,8 +270,8 @@ pub fn held(app: &App) -> Hidden {
     Hidden {
         cmd: app.cap.cmd.clone(),
         entry: app.entry.clone().filter(|_| !home && run.is_none()),
-        draft: app.draft.clone(),
-        cur: app.cur,
+        draft: app.kept_draft().into(),
+        cur: app.cur.min(app.kept_draft().len()),
         out: app.out,
         picked: app.picked,
         explore: app.explore,
