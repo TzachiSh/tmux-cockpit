@@ -461,23 +461,26 @@ fn the_list_never_moves_by_itself() {
     assert_eq!(nav.list_room(&ps, under), 3);
 }
 
-/// What still runs behind a turn has a full circle, from 3 hours on a half one and from 5 an empty one. The half one dims for
+/// An agent whose turn ended with an old watcher left has a full circle, from 3 hours after that on a half one and from 5 an
+/// empty one. The frame names the newest task with its own time, and the age of an old one beside it. The half circle dims for
 /// one second of six and the empty one for every other, until someone opens the pane. One opened at 4 hours calls again at 5.
 #[test]
 fn a_circle_is_half_from_3_hours_and_empty_from_5() {
-    const START: u64 = 1_800_000_000;
+    const END: u64 = 1_800_000_000;
     let (h, th) = (3600, cockpit_tui::theme::Theme::fixed());
     // the sign of the agent's row, and in how many of the six seconds from that age on it is dim
     let drawn = |age: u64, opened: Option<u64>| {
         let mut p = pane("%1", "w:0", "server", "behind");
-        p.behind = cockpit_tui::behind::parse(&format!("shell {START} b1 The dev server"));
-        p.opened = opened.map(|o| START + o);
+        let (old, new) = (END - 20 * h, END - 60);
+        p.behind = cockpit_tui::behind::newest(&format!("monitor {old} b1 The mail|shell {new} b2 The dev server"));
+        p.turn = (None, Some(END));
+        p.opened = opened.map(|o| END + o);
         let ps = [p];
         let signs: Vec<_> = (0..6)
             .map(|s| {
                 let mut nav = board::Nav::new("%1".into());
                 nav.settle(&ps, Rect::new(0, 0, 97, 30));
-                nav.clock = START + age + s;
+                nav.clock = END + age + s;
                 let v = board::View {
                     panes: &ps,
                     pvs: &[],
@@ -501,6 +504,9 @@ fn a_circle_is_half_from_3_hours_and_empty_from_5() {
                     board::render(f, f.area(), &v);
                 })
                 .unwrap();
+                let text: String = t.backend().buffer().content().iter().map(ratatui::buffer::Cell::symbol).collect();
+                let shown = ["Runs in the background", "The dev server", "1 more, oldest ", "1 in background"];
+                assert!(shown.iter().all(|w| text.contains(w)), "{text}");
                 let circle = |c: &&ratatui::buffer::Cell| ["●", "◑", "○"].contains(&c.symbol());
                 let c = t.backend().buffer().content().iter().rfind(circle).expect("a circle").clone();
                 (c.symbol().to_string(), c.fg)

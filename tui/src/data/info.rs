@@ -65,7 +65,7 @@ pub struct Facts {
     /// the branch `work` is on ([`branch_at`](super::fleet::branch_at)), none on a detached HEAD
     pub branch: Option<String>,
     pub state: String,
-    /// The oldest start of what still runs behind the turn, for its sign.
+    /// The second from which an agent that left something running counts ([`super::Pane::began`]), for its sign.
     pub began: Option<u64>,
     pub msg: String,
     /// the names of the choices, for `msg` that is an open AskUserQuestion's
