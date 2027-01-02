@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// How the note of a save that failed begins.
-pub const NOT_SAVED: &str = "Not saved while you type";
+const NOT_SAVED: &str = "Not saved while you type";
 
 /// How long nothing must happen in the panel before what changed is written.
 pub const PAUSE_MS: u64 = 300;
@@ -134,8 +134,8 @@ pub struct Saver {
     waits: Option<(u64, u64)>,
     /// what was handed to the thread last, by its text with no time in it. The outer none: nothing yet
     wrote: Option<Option<String>>,
-    /// it said once that it can't save
-    said: bool,
+    /// the note that said once that it can't save, until a save works again
+    said: Option<String>,
 }
 
 impl Saver {
@@ -162,7 +162,7 @@ impl Saver {
             out: (0, 0),
             waits: None,
             wrote: None,
-            said: false,
+            said: None,
         }
     }
 
@@ -192,9 +192,14 @@ impl Saver {
     /// Hands the thread a write when one is due at `now` and the file would change. `of` gives the file's text
     /// for a time in seconds, none with nothing to keep, and an error for work that no file can keep: then
     /// nothing is written and the file of before stays. What a person is to be told comes back, once: an error
-    /// with the note, and `Ok` when a write worked after such a note, so the note goes and a later fault says so
-    /// again.
-    pub fn save(&mut self, of: impl Fn(u64) -> Result<Option<String>, &'static str>, now: u64, clock: u64) -> Option<Result<(), String>> {
+    /// with the note, and `Ok` with that note when a write worked after it, so its text goes and a later fault
+    /// says so again.
+    pub fn save(
+        &mut self,
+        of: impl Fn(u64) -> Result<Option<String>, &'static str>,
+        now: u64,
+        clock: u64,
+    ) -> Option<Result<String, String>> {
         let (mut failed, mut well) = (None, false);
         while let Ok(went) = self.went.try_recv() {
             self.out.0 = self.out.0.saturating_sub(1);
@@ -225,10 +230,12 @@ impl Saver {
             }
         }
         match failed {
-            Some(why) if !std::mem::replace(&mut self.said, true) => {
-                Some(Err(format!("{NOT_SAVED}: {why}. esc puts yours in tmux's paste list")))
+            Some(why) if self.said.is_none() => {
+                let note = format!("{NOT_SAVED}: {why}. esc puts yours in tmux's paste list");
+                self.said = Some(note.clone());
+                Some(Err(note))
             }
-            None if well && std::mem::take(&mut self.said) => Some(Ok(())),
+            None if well => self.said.take().map(Ok),
             _ => None,
         }
     }

@@ -2593,13 +2593,12 @@ pub fn run(app: &mut App) -> bool {
                 Some(k) => k.file(at).map(Some).ok_or("it is more than a file keeps"),
                 None => Ok(None),
             };
-            match saver.save(of, ms(), super::action::clock()).filter(|_| !app.quit) {
+            // not while the panel closes: a note then would be used up unseen
+            match (!app.quit).then(|| saver.save(of, ms(), super::action::clock())).flatten() {
                 Some(Err(why)) => app.say_too(super::app::Level::Error, why),
-                // saved again: the note that said otherwise goes
-                Some(Ok(())) if app.note.as_ref().is_some_and(|n| n.text.contains(super::save::NOT_SAVED)) => {
-                    app.note = None;
-                }
-                _ => {}
+                // saved again: what said otherwise goes, and a note that it was joined to stays
+                Some(Ok(was)) => app.unsay(&was),
+                None => {}
             }
         }
         ticked = ticks;
