@@ -637,7 +637,7 @@ impl Glyphs {
 
 /// Longest prefix whose display width fits `w`, measured on the whole prefix:
 /// `⌨` is 1 and U+FE0F is 0, but the pair is 2. O(w²), fine for a title.
-fn head(s: &str, w: usize) -> String {
+pub(crate) fn head(s: &str, w: usize) -> String {
     let mut end = 0;
     for (i, c) in s.char_indices() {
         let next = i + c.len_utf8();

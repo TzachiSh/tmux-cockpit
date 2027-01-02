@@ -1298,7 +1298,7 @@ impl Drop for ReadPass {
 /// A part of the board (#3281), in the order they stand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Part {
-    /// who waits for you, or failed
+    /// who waits for you, who failed, and whose empty circle blinks
     Needs,
     #[default]
     Running,
