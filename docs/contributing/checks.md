@@ -25,7 +25,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
 | 1 | Panel text reaches only its own pane, and Put in pane submits nothing when Enter is pressed again or held | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | Send now submits no words that somebody else typed in Claude's box | `Send now sends nothing while words are typed in Claude's box, until a yes, and a suggestion there is no such words` | tests/run.sh, the cockpit-panel block |
-| 1 | An answer from the board reaches its own ask, and one for an older ask is not sent | `a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not` | tui/tests/ask.rs |
+| 1 | An answer from the board reaches its own ask, a finished plan too, and one for an older ask is not sent | `a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not` | tui/tests/ask.rs |
 | 1 | A message from the board goes once and only to the agent it names, and its words are kept when that agent's pane closes | `a message goes once, to the agent the box names, also when the board closes right after the Enter, and its keys are text` | tests/run.sh |
 | 1 | Words put in a pane run nothing, also with a line end after them | `#3215: words with a line end after them go into a shell that brackets no paste, and are not run` | tests/run.sh, the cockpit-panel block |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
@@ -282,10 +282,13 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | board | `the_live_screen_leaves_the_list_and_gives_its_rows_back` | tui/tests/board.rs |
 | board | `the_list_never_moves_by_itself` | tui/tests/board.rs |
+| board shows what GitHub says | `a_branch_never_has_the_pull_request_of_a_fork_or_of_another_branch_with_its_name` | tui/src/data/github.rs |
+| board shows what GitHub says | `one_call_is_made_in_two_minutes_and_an_unknown_number_costs_no_other_its_state` | tui/src/data/github.rs |
+| board shows what GitHub says | `two boards make one call, both answer keys while gh hangs, and a branch that was never pushed is not named to GitHub` | tests/run.sh |
 | board shows the branch's pull request | `a_branch_has_the_open_pull_request_that_the_newest_status_line_names` | tui/src/data/pull.rs |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
 | messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |
-| messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once` | tests/run.sh |
+| messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once, and again when that line did not get in` | tests/run.sh |
 | messages between claudes | `the_sweep_takes_a_message_a_week_after_it_was_read_or_a_month_after_it_was_sent` | tui/src/msg.rs |
 | messages between claudes | `a body of 16384 bytes arrives whole, one byte more stores nothing, and messages sent right after each other are listed in that order` | tests/run.sh |
 | messages between claudes | `message: a send hands the board its text on stdin and wakes the agent at its address` | mods/cockpit-events/tests/message.test.ts |
@@ -294,8 +297,12 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `message: the third wake in a row tells the board that the agent takes no more` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: two wakes for one message wake the agent once and count once` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent that comes back gets one line for all that waited, and it counts as one wake` | mods/cockpit-events/tests/wakes.test.ts |
-| messages between claudes | `message: a line dropped after Esc comes after the next prompt the person sends` | mods/cockpit-events/tests/wakes.test.ts |
-| messages between claudes | `message: an agent that is closed wakes its writers, and notices that wait together wake their writer once` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a line dropped after Esc counts as not told and comes with the next prompt` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: what waits goes along with the prompt of its person, told once, and with nothing there no program runs` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: only the answer of the turn that began with its own prompt takes a line` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a prompt waits for the line one second at most, and the line then counts as not told` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a command and a prompt sent during a turn take no line, and the end of the turn tells` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: the end of a turn tells of a notice alone, below the limit, and never in a session with no person` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody` | tests/run.sh |
 | messages between claudes | `message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |

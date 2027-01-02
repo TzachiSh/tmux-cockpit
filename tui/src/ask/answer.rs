@@ -1,9 +1,9 @@
-//! An answer from the board to an open AskUserQuestion (#1507): the board's send ([`put`]) and the PermissionRequest hook's
-//! wait. The ask plugin plans a [`Wait`], and the dispatcher runs it last, once the pane's state is
+//! An answer from the board to an open AskUserQuestion (#1507) or a finished plan (#3467): the board's send ([`put`]) and
+//! the PermissionRequest hook's wait. The ask plugin plans a [`Wait`], and the dispatcher runs it last, once the pane's state is
 //! written ([`crate::hook`]). While it waits, Claude Code's own dialog stays on the pane, and an
 //! answer given there wins. docs/contributing/ask.md, "The answer channel", holds the store keys
 //! and what was measured.
-use crate::ask::model::Ask;
+use crate::ask::model::{self, Ask};
 use crate::data::transcript::{AskState, ask_state, open_ask};
 use crate::store::{Key, LocalStore, PutError, Revision, Store};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,9 @@ pub struct Reply {
     pub picks: Vec<usize>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub own: String,
+    /// the yes to a plan, in the words that the person saw
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub yes: String,
 }
 
 /// `answers` for `replies`, one per question, in order: each question's text to its picked label, or to the person's own
@@ -69,7 +72,18 @@ pub struct Reply {
 /// last. `None` for replies that do not fit: another count of questions, an index past the options, a single-select
 /// question without exactly one of a pick and own words, a multiSelect one with nothing or its picks out of ascending
 /// order. `None` too when two questions have one text, as the map cannot hold both.
+/// For a plan what its transcript says after the reply ([`crate::data::transcript::answers`]).
 pub fn answers(ask: &Ask, replies: &[Reply]) -> Option<Map<String, Value>> {
+    if ask.plan {
+        let [r] = replies else { return None };
+        let said = match (r.yes.as_str(), r.own.trim()) {
+            _ if !r.picks.is_empty() => return None,
+            ("", no) if !no.is_empty() => ("no", no),
+            (yes, "") if model::mode(yes).is_some() => ("yes", ""),
+            _ => return None,
+        };
+        return Some(Map::from_iter([(said.0.into(), said.1.into())]));
+    }
     if replies.len() != ask.questions.len() {
         return None;
     }
@@ -185,11 +199,11 @@ impl Wait {
             if let Some(id) = mine.as_deref()
                 && let Some((v, r)) = store.get(answer)
                 && Some(r) > before
-                && let Some(map) = replies(&v, id).and_then(|r| answers(&self.ask, &r))
+                && let Some(said) = replies(&v, id).and_then(|r| decision(&self.ask, &self.input, &r))
             {
                 // the pane may have answered since this look's read
                 let open = matches!(ask_state(&self.transcript, &self.input), AskState::Open { use_id } if use_id == id);
-                return Ok(open.then(|| decision(&self.input, map)));
+                return Ok(open.then_some(said));
             }
             looks += 1;
             if beat.elapsed() >= BEAT {
@@ -213,11 +227,25 @@ impl Wait {
 
 /// Claude Code's hook JSON that answers the ask: the whole `tool_input` with `answers` in it, as
 /// `updatedInput` replaces the input (<https://code.claude.com/docs/en/hooks>, "PermissionRequest
-/// decision control").
-fn decision(input: &Value, answers: Map<String, Value>) -> Value {
-    let mut input = input.clone();
-    input["answers"] = Value::Object(answers);
-    json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow", "updatedInput": input}}})
+/// decision control"). A plan's has the mode of the yes that the person saw, and a no has their words as its reason.
+/// `None` for `replies` that do not fit.
+fn decision(ask: &Ask, input: &Value, replies: &[Reply]) -> Option<Value> {
+    let answers = answers(ask, replies)?;
+    let said = match replies {
+        [r] if ask.plan => match model::mode(&r.yes) {
+            Some(mode) => {
+                let to = json!({"type": "setMode", "mode": mode, "destination": "session"});
+                json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": [to]})
+            }
+            None => json!({"behavior": "deny", "message": r.own.trim()}),
+        },
+        _ => {
+            let mut input = input.clone();
+            input["answers"] = Value::Object(answers);
+            json!({"behavior": "allow", "updatedInput": input})
+        }
+    };
+    Some(json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": said}}))
 }
 
 /// Until when `.wait` holds, written now by a hook that began at `start`.
@@ -293,6 +321,10 @@ pub fn open(store: &LocalStore, transcript: &Path, use_id: &str) -> Open {
 pub enum Refused {
     /// the ask is answered, or a newer one took its place
     MovedOn,
+    /// the plan is open, and its window in the pane has other answers now
+    Changed,
+    /// the plan is open, and its window does not show in the pane
+    Hidden,
     /// no hook waits any more
     TooLate,
     /// another answer went out already, as from a second board. The first one counts

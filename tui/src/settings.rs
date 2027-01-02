@@ -177,7 +177,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 91] = [
+pub static ALL: [Setting; 92] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -202,6 +202,7 @@ pub static ALL: [Setting; 91] = [
     row("@cockpit_popup_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
+    row("@cockpit_board_github", "GitHub on the board", "An open board asks GitHub every 2 minutes, with your gh login, for the state of the pull requests and issues it shows. Off, it asks nothing.", ON_OFF, "on", When::Now).of(WINDOWS),
     row("@cockpit_review_window", "Window, second key", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
     row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
@@ -235,7 +236,7 @@ pub static ALL: [Setting; 91] = [
     row("@cockpit_plugin_review-gate", "Hook: review", "Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_writes", "Hook: files", "Keeps the list of files a session wrote, so that ◆ leaves out the files of another session.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_used", "Hook: skills", "Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows.", SWITCH, "on", HOOK).of(BACKGROUND),
-    row("@cockpit_plugin_ask", "Hook: questions", "Waits up to an hour for your answer from the board, while the question stands in the agent's pane too. Off, you answer in the pane alone.", SWITCH, "on", HOOK).of(BACKGROUND),
+    row("@cockpit_plugin_ask", "Hook: questions", "Waits up to an hour for your answer from the board, while the question or the finished plan stands in the agent's pane too. Off, you answer in the pane alone.", SWITCH, "on", HOOK).of(BACKGROUND),
 
     row("@cockpit_tui_fetch", "Download at a load", "At each load, downloads cockpit's program when it is missing, old or not the chosen version. When no download fits, it builds it.", ON_OFF, "off", When::Reload).of(DOWNLOAD).change(Change::Never),
     row("@cockpit_tui_version", "Version to download", "The release to download. Unset, it is the one this cockpit needs.", Allowed::Rule("a release tag, as cockpit-tui-v1.2.3", tag, "nothing is downloaded"), "", When::Next("download")).of(DOWNLOAD).change(Change::Never),
@@ -1297,6 +1298,7 @@ mod tests {
             held.push(o);
         };
         same("@cockpit_layout_interval", &|v| format!("{:?}", crate::layout::every(v)));
+        same("@cockpit_board_github", &|v| format!("{:?}", crate::data::github::on(v)));
         same("@cockpit_trace", &|v| format!("{:?}", crate::hook::trace::named(v)));
         same("@cockpit_switch", &|v| format!("{:?}", crate::data::accounts::is_auto(v)));
         same("@cockpit_panel_effort", &|v| format!("{:?}", Effort::read(v)));

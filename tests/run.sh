@@ -3811,6 +3811,58 @@ mb kill-server >/dev/null 2>&1
 unset -f mb mb_open mb_got mb_agent mbf
 fi
 
+echo "== cockpit-board: one call to GitHub for two boards, and no wait for it (#3439) =="
+# Two real boards on one server, and a gh that logs its call and hangs, then one that answers. One agent's branch was pushed
+# and ended as 14, the other's was never pushed, and the first agent named 12.
+if need_tmux "the board's call to GitHub"; then :; else
+GB="cockpit-gb-$$"; SOCKS="$SOCKS $GB"; GBD=$(mktmpd); mkdir -p "$GBD/state" "$GBD/bin" "$GBD/shop"
+gb() { "$TMUX_REAL" -L "$GB" "$@"; }
+( cd "$GBD/shop" && git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one &&
+    git branch -M pay && git remote add origin https://github.com/acme/shop.git && git update-ref refs/remotes/origin/pay HEAD && git branch -q -u origin/pay &&
+    git worktree add -q -b secret-plan ../other ) >/dev/null 2>&1
+GBH=$(git -C "$GBD/shop" rev-parse HEAD)
+printf '#!/bin/sh\necho "$*" >> %s/calls\nsleep 300\n' "$(tq "$GBD")" > "$GBD/bin/gh"; chmod +x "$GBD/bin/gh"
+HOME=$GBD gb -f /dev/null new-session -d -s t -x 160 -y 40 -c "$GBD" 'exec sleep 3600' >/dev/null 2>&1
+gb set-environment -g XDG_STATE_HOME "$GBD/state" \; set-environment -g XDG_CACHE_HOME "$GBD/cache" >/dev/null 2>&1
+GBS=0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c51
+gb_agent() { gb new-window -d -P -F '#{pane_id}' -t t: -c "$1" 'exec -a claude sleep 3600'; }
+GBA=$(gb_agent "$GBD/shop"); GBO=$(gb_agent "$GBD/other")
+gb set -p -t "$GBA" @panestate running \; set -p -t "$GBA" @cockpit_role Payer \; set -p -t "$GBA" @cockpit_session "$GBS" \; \
+    set -p -t "$GBA" @cockpit_numbers "$GBS acme/shop 12" \; set -p -t "$GBO" @panestate running \; \
+    set -p -t "$GBO" @cockpit_role Planner >/dev/null 2>&1
+gb_open() { gb new-window -d -P -F '#{pane_id}' -t t: "PATH=$(tq "$GBD/bin"):\$PATH exec $(tq "$COCKPIT_TUI_BIN") board"; }
+gb_calls() { grep -c graphql "$GBD/calls" 2>/dev/null; }
+GB1=$(gb_open); GB2=$(gb_open)
+until_out 1 gb_calls
+GBK=
+for p in "$GB1" "$GB2"; do
+    until_cap "$GB" "$p" '*Board  2 working*' && gb send-keys -t "$p" / Payer Enter
+    until_cap "$GB" "$p" '*Find: Payer*' && pgrep -f "$GBD/bin/gh" >/dev/null && GBK="$GBK answered"
+done
+gb send-keys -t "$GB1" i
+until_cap "$GB" "$GB1" '*GitHub *not reached*' && GBK="$GBK, then not reached"
+is "two boards make one call, both answer keys while gh hangs, and a branch that was never pushed is not named to GitHub" \
+    " answered answered, then not reached|1|b0=pay|0" \
+    "$GBK|$(gb_calls)|$(grep -o 'b[0-9]=.*' "$GBD/calls")|$(grep -c secret-plan "$GBD/calls")"
+# the next call answers, and both boards show it
+cat > "$GBD/bin/gh" <<GH
+#!/bin/sh
+cat <<'R'
+{"data":{"r0":{"isFork":false,"i12":{"number":12,"state":"OPEN"},"o0":{"totalCount":0,"nodes":[]},
+"e0":{"totalCount":1,"nodes":[{"number":14,"state":"MERGED","isCrossRepository":false,"headRefName":"pay","headRefOid":"$GBH"}]}}}}
+R
+GH
+rm -f "$GBD/cache/tmux-cockpit/github/state.json"
+gb send-keys -t "$GB1" Escape
+GBK=
+for p in "$GB1" "$GB2"; do until_cap "$GB" "$p" '*pay #14 merged*#12 open*' && GBK="$GBK shown"; done
+gb set -g @cockpit_board_github off
+until_out '' eval "gb capture-pane -p -t $GB1 | grep -e merged -e open | grep -v Enter" && GBK="$GBK, off"
+is "a branch gets its pull request and its state from GitHub on both boards, and off takes them away" " shown shown, off" "$GBK"
+gb kill-server >/dev/null 2>&1
+unset -f gb gb_agent gb_open gb_calls
+fi
+
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
 # The real binary in a real window, with COCKPIT_ACTION as the wrapper sets it.
 if need_tmux "the board's confirm"; then :; else
@@ -6552,22 +6604,22 @@ is "a prompt reminds a claude once of a description that is 30 minutes old or ha
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work sells) $(ow_names)"
 OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; : > "$OWD/j"
-ow_msg() { ow_say "$1" "msg ${*:2}" >/dev/null; sed -E "s/,?\"closing\":\"[^\"]*\",?//; s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$OWD/said.$1"; }
+ow_msg() { ow_say "$1" "msg ${*:2}" >/dev/null; sed -E "s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$OWD/said.$1"; }
 ow_send() { printf '{"action":"send","to":"%s","summary":"%s","body":"%s"}' "$2" "${3:-hi}" "${4:-body}" > "$OWD/j"; ow_msg "$1" call; }
 ow_tool() { printf '{"action":"%s","id":"%s"}' "$2" "${3:-}" > "$OWD/j"; ow_msg "$1" call; }
 ow_files() { find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' '; }
 ow_wait() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_unread}'; }
-ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back)|"; ow_id=$(grep -o '"ids":\["[0-9a-f]*' "$OWD/said.0"); ow_id=${ow_id##*'"'}
-ow_got2="$ow_got2$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back | grep -c text) $(ow_msg 0 told "$ow_id")$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back)"
-is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once" \
-   '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list","ids":["ID"]}|{} 1 {"isTold":true} {}' "$ow_got2"
+ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back notices) $(ow_msg 0 back)|"; ow_id=$(grep -o '"ids":\["[0-9a-f]*' "$OWD/said.0"); ow_id=${ow_id##*'"'}
+ow_got2="$ow_got2$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back)|$(ow_msg 0 untold "$ow_id")$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back | grep -c text)$(ow_msg 0 back)"
+is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once, and again when that line did not get in" \
+   '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {} {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list","ids":["ID"]}|{"isTold":true} {}|{} 1{}' "$ow_got2"
 # one that ran before cockpit kept its address has it from its next prompt
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_socket
 ow_got2="$(ow_msg 0 back) "; ow_say 0 ask >/dev/null; ow_got2="$ow_got2$(ow_send 1 Builder 'Tests `pass` $(touch ran) </x>')"
 ow_id=$(grep -o 'read [0-9a-f]*' "$OWD/said.1"); ow_id=${ow_id#read }
 ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 seen "$ow_id") $(ow_msg 0 told "$ow_id")$(ow_msg 0 seen "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"
 is "a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it" \
-   '{"isEarly":true} {"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran) (/x). Read it: message read ID"}|2 {} {"isTold":true}|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
+   '{} {"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran) (/x). Read it: message read ID"}|2 {} {"isTold":true}|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
 ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
 ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
 ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
@@ -6670,11 +6722,10 @@ for ow_i in Painter Painter Tailor; do ow_send 0 "$ow_i" >/dev/null; done
 ow_got2="$ow_got2$(ow_end 4 end clear)"; ow_up 4 w
 "$TMUX_REAL" -L "$OWN" set-option -pF -t %4 @cockpit_restarted '#{pane_pid}'; ow_got2="$ow_got2$(ow_end 4 end)"
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %4 @cockpit_restarted; ow_up 4 w; ow_got2="$ow_got2$(ow_end 4 end)$(ow_end 4 end)$(sleep 1; ow_end 5 end)"
-ow_p=$(echo "$OWD"/state/tmux-cockpit/msg/*4/closing.json); ow_id=$(grep -o 'message [0-9a-f]\{32\}' "$ow_p"); ow_id=${ow_id#message }
-ow_got2="$ow_got2|$(sed -E "s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$ow_p")|$(ow_msg 0 seen "$ow_id")|"
-ow_i=$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | tr '\n' ' '); ow_got2="$ow_got2$(ow_msg 0 told "$ow_i")$(ow_wait 0) $(ow_msg 0 told "$ow_i")$(ow_msg 0 back) $(ow_msg 0 heard "$ow_i")$(ow_wait 0)"
+ow_got2="$ow_got2|$(ow_msg 0 back notices)|"; ow_i=$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | sort -u | tr '\n' ' ')
+ow_got2="$ow_got2$(ow_wait 0) $(ow_msg 0 back) $(ow_msg 0 heard "$ow_i")$(ow_wait 0)"
 is "message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody" \
-   ', , ,asked 1,asked 1,asked 2,asked |[{"to":"uds:D/s.0","text":"Cockpit, not the user: shop/Painter was closed with 2 of your messages unread. It gets them when that conversation is resumed. (message ID)"}]|{"text":"Cockpit, not the user: these agents were closed with messages of yours unread: shop/Painter (2), shop/Tailor (1). Each gets them when its conversation is resumed.","ids":["ID","ID"]}|2 {"notices":["ID","ID"]} ' \
+   ', , ,asked 1,asked 1,asked 2,asked |{"notices":["ID","ID"],"text":"Cockpit, not the user: these agents were closed with messages of yours unread: shop/Painter (2), shop/Tailor (1). Each gets them when its conversation is resumed.","ids":["ID","ID"]}|2 {"notices":["ID","ID"]} ' \
    "$ow_got2"
 ow_up 5 Tailor; ow_send 0 Tailor >/dev/null; "$TMUX_REAL" -L "$OWN" set-option -p -t %5 remain-on-exit on
 "$TMUX_REAL" -L "$OWN" respawn-pane -k -t %5 'exec sleep 600'; : > "$OWD/j"

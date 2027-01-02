@@ -1,5 +1,5 @@
 //! The transcript reader: `file` and `doing`. Every failure is `None`. `open_ask` reads the open
-//! AskUserQuestion whole (#1504).
+//! AskUserQuestion (#1504) or the plan that waits for a yes (#3467) whole.
 use super::TreeClaude;
 use super::words::{Call, End, line, safe};
 use crate::ask::model::{self, Ask};
@@ -907,7 +907,7 @@ fn newest_use(t: &[Value]) -> Option<(&Value, &Value, bool)> {
     Some((i, r, open))
 }
 
-/// What the transcript says of the AskUserQuestion a hook was called for ([`ask_state`]).
+/// What the transcript says of the ask a hook was called for ([`ask_state`]).
 #[derive(Debug, PartialEq)]
 pub enum AskState {
     /// No such call in it yet.
@@ -918,13 +918,13 @@ pub enum AskState {
     Closed { at: Option<SystemTime> },
 }
 
-/// The newest AskUserQuestion call whose input is `input`, the whole match a PermissionRequest
+/// The newest ask ([`model::read`]) whose input is `input`, the whole match a PermissionRequest
 /// allows, as its payload has no `tool_use_id` (#1507).
 pub fn ask_state(path: &Path, input: &Value) -> AskState {
     let t = turns(path).unwrap_or_default();
     let blocks = |of: &'static str| t.iter().filter(move |r| kind(r) == of).flat_map(|r| items(r).map(move |i| (i, r)));
     let Some(id) = blocks("assistant")
-        .filter(|(i, _)| kind(i) == "tool_use" && i["name"] == "AskUserQuestion" && i["input"] == *input)
+        .filter(|(i, _)| kind(i) == "tool_use" && i["input"] == *input && read(i).is_some())
         .filter_map(|(i, _)| i["id"].as_str())
         .last()
     else {
@@ -939,14 +939,30 @@ pub fn ask_state(path: &Path, input: &Value) -> AskState {
 }
 
 /// The answers that Claude Code took for the AskUserQuestion `use_id`, each question's text to its answer, wherever they
-/// were given. `None` while it has none, and for one that was dismissed.
+/// were given. `None` while it has none, and for one that was dismissed. For a plan `yes`, or `no` with the reason.
 pub fn answers(path: &Path, use_id: &str) -> Option<Map<String, Value>> {
     let t = turns(path)?;
-    let of = |r: &&Value| kind(r) == "user" && items(r).any(|i| kind(i) == "tool_result" && i["tool_use_id"] == use_id);
-    t.iter().rfind(of)?["toolUseResult"]["answers"].as_object().cloned()
+    let results = t.iter().filter(|r| kind(r) == "user").flat_map(|r| items(r).map(move |i| (i, r)));
+    let (i, r) = results
+        .filter(|(i, _)| kind(i) == "tool_result" && i["tool_use_id"] == use_id)
+        .last()?;
+    let mut calls = t.iter().filter(|r| kind(r) == "assistant").flat_map(items);
+    if !calls.any(|c| c["id"] == use_id && c["name"] == model::PLAN) {
+        return r["toolUseResult"]["answers"].as_object().cloned();
+    }
+    let said = match i["is_error"] == true {
+        true => ("no", i["content"].as_str().unwrap_or("")),
+        false => ("yes", ""),
+    };
+    Some(Map::from_iter([(said.0.into(), said.1.into())]))
 }
 
-/// The open AskUserQuestion, read whole (#1504): the newest tool_use, while no
+/// The ask that the tool_use `i` makes.
+fn read(i: &Value) -> Option<Ask> {
+    model::read(i["name"].as_str()?, i["id"].as_str()?, &i["input"])
+}
+
+/// The open ask, read whole (#1504): the newest tool_use, while no
 /// tool_result has closed it and no prompt was typed after it, the fold's rule.
 /// `None` too when its id is not a string or its input does not parse.
 pub fn open_ask(path: &Path) -> Option<Ask> {
@@ -955,10 +971,10 @@ pub fn open_ask(path: &Path) -> Option<Ask> {
     // a prompt typed after the ask means the human moved on from it
     let at = t.iter().position(|x| std::ptr::eq(x, r));
     let typed_after = t.iter().enumerate().any(|(k, x)| Some(k) > at && typed_prompt(x).is_some());
-    if i["name"] != "AskUserQuestion" || !open || typed_after {
+    if !open || typed_after {
         return None;
     }
-    model::parse(i["id"].as_str()?, &i["input"])
+    read(i)
 }
 
 /// `doing\t<label>\t<secs>`, `said\t<text>`, `asked\t<prompt>\t<secs>`, each left
@@ -990,7 +1006,7 @@ pub fn doing(path: &Path) -> Option<String> {
     if let Some((p, r)) = asked {
         out += &format!("asked\t{p}\t{}\n", secs(r, now));
     }
-    if let Some(q) = open_ask(path).as_ref().and_then(super::words::Asked::of) {
+    if let Some(q) = open_ask(path).filter(|a| !a.plan).as_ref().and_then(super::words::Asked::of) {
         out += &format!("ask\t{}\t{}\n", q.text, q.choices.join("\t"));
     }
     (!out.is_empty()).then_some(out)

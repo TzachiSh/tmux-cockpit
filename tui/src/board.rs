@@ -2932,7 +2932,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let about = Some(p.label()).filter(|a| label != *a && !label.starts_with(&format!("{a} {} ", g.dot)));
     let about = about.unwrap_or_default();
     // a number that agents share tells none of them apart
-    let pull = top::pull(p, look.ps).filter(|_| sessions && !top::shares(p, look.ps));
+    let pull = top::open_pull(p).filter(|_| sessions && !top::shares(p, look.ps));
     let pull = pull
         .map(|n| n.name() + " ")
         .filter(|n| n.width() + TEXT_MIN <= left)
@@ -5109,7 +5109,10 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             // the board waits for no git scan: they start under this, and the next read takes what lands
             // its subagents are the subagent thread's to read ([`sub_reader`], #2876)
             match list_fleet(Duration::ZERO, false) {
-                Ok(got) => (parts, fleet, fail) = (got.parts, got, None),
+                Ok(mut got) => {
+                    crate::data::github::fill(&mut got.panes, got.github);
+                    (parts, fleet, fail) = (got.parts, got, None);
+                }
                 Err(e) => (parts.list, fail) = (t0.elapsed(), Some(e)),
             }
         }
@@ -5143,6 +5146,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         }
         crate::data::start_git();
         crate::data::tasks::start();
+        crate::data::github::start();
         sent
     });
 }
@@ -5927,6 +5931,16 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             Some(Input::Mouse(m)) => {
                 let down = m.kind == MouseEventKind::ScrollDown;
+                let up = m.kind == MouseEventKind::ScrollUp;
+                if let Some(a) = nav
+                    .ask
+                    .as_mut()
+                    .filter(|a| a.on && a.scrolls() && (down || up) && confirm.is_none())
+                {
+                    a.scroll(&th, screen(here), up, WHEEL);
+                    dirty = true;
+                    continue;
+                }
                 let covered = confirm.is_some()
                     || help.is_some()
                     || overlay.is_some()

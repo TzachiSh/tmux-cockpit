@@ -6,8 +6,9 @@
 use super::{act, count, dimmed, helped, left_running, needs, pane_word, row_sign, runs, task_time, time_of, urgent_word};
 use crate::behind::{Behind, Kind};
 use crate::data::agentid::claude_cmd;
+use crate::data::github::{Known, State as Is};
 use crate::data::gitsafe::Changes;
-use crate::data::pull::{self, Place, Pull};
+use crate::data::pull::Pull;
 use crate::data::subagents::{Sub, SubState};
 use crate::data::words::Command;
 use crate::data::{Pane, State, fleet, fmt_age};
@@ -328,11 +329,20 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, shown
     }
     out.push(Line::from([vec![name("Session")], session(p, room, th)].concat()));
     if !dir(p).is_empty() {
-        // the path is cut first, then the numbers go from the last on
-        let least = folder(p, room, th).iter().map(Span::width).sum::<usize>().min(FOLDER_MIN);
-        let all = numbers(p, shown);
-        let some = (1..=all.len()).rev().map(|n| format!("  {}", all[..n].join(" ")));
-        let some = some.into_iter().find(|s| least + s.width() <= room).unwrap_or_default();
+        // the issues go first, then the word of the open ones, then the path is cut, and then the numbers go from the last on
+        let whole = folder(p, room, th).iter().map(Span::width).sum::<usize>();
+        let forms = numbers(p, shown, now);
+        let some = forms
+            .iter()
+            .map(|all| (whole, all))
+            .find(|(f, all)| f + all.concat().width() <= room);
+        let some = some.map(|(_, all)| all.concat()).unwrap_or_else(|| {
+            let all = &forms[forms.len() - 1];
+            let some = (1..=all.len()).rev().map(|n| all[..n].concat());
+            some.into_iter()
+                .find(|s| whole.min(FOLDER_MIN) + s.width() <= room)
+                .unwrap_or_default()
+        });
         let folder = folder(p, room - some.width(), th);
         out.push(Line::from([vec![name("Folder")], folder, vec![Span::styled(some, meta)]].concat()));
     }
@@ -437,7 +447,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
     let h = text.len() as u16 + 2;
     // what the text leaves of the facts. A row that has nothing true to say stands empty over the first line
     let room = plan.facts + 3 - h;
-    let (line, shown) = first(p, ps, now, usize::from(at.width), None, th);
+    let (line, shown) = first(p, now, usize::from(at.width), None, th);
     let mut rows = facts(p, ps, plan, now, usize::from(inside(at).width), bare || s.word == "Said", shown, th);
     rows.truncate(room.into());
     let facts_h = rows.len() as u16;
@@ -478,21 +488,58 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
     f.render_widget(line, row(who, 1));
 }
 
-/// The open pull request of the branch agent `p` is on, by what the agents of `ps` in its folder know. Theirs is its
-/// own too: it is the branch's.
-pub(super) fn pull<'a>(p: &Pane, ps: &'a [Pane]) -> Option<&'a Pull> {
-    let place = Place::new(&p.root, fleet::branch(&p.loc))?;
-    pull::of(&place, ps.iter().filter_map(|o| o.pr.as_ref()))
+/// The pull request of the branch agent `p` is on, unless GitHub says that it is no more open.
+pub(super) fn open_pull(p: &Pane) -> Option<&Pull> {
+    let (pull, known) = p.github.pull.as_ref()?;
+    known.as_ref().is_none_or(|k| k.state == Is::Open).then_some(pull)
 }
 
-/// The PR and issue numbers that agent `p` named itself, without the pull request that is `shown` beside them.
-fn numbers(p: &Pane, shown: Option<&Pull>) -> Vec<String> {
-    p.numbers.as_ref().map(|n| n.names(shown)).unwrap_or_default()
+/// The number `name` with what is known of it, the longest form first: `#12 open, closes #3`, `#12 open`, `#12`. A merged or
+/// closed one keeps its word, so that it never looks open.
+fn states(name: &str, known: Option<&Known>) -> Vec<String> {
+    let Some(k) = known else { return vec![name.into()] };
+    let word = format!("{name} {}", k.state.word());
+    match k.state {
+        Is::Open if k.closes.is_empty() => vec![word, name.into()],
+        Is::Open => vec![format!("{word}, closes {}", k.closes.join(" ")), word, name.into()],
+        _ => vec![word],
+    }
+}
+
+/// What is known of the number that agent `p` gave as `word`.
+fn own<'a>(p: &'a Pane, word: &str) -> Option<&'a Known> {
+    p.github.own.iter().find(|(w, _)| w == word).map(|(_, k)| k)
+}
+
+/// How old what is known of agent `p`'s numbers is, when GitHub gave no new answer.
+fn age(p: &Pane, known: Option<&Known>, now: u64) -> Option<String> {
+    let k = known.filter(|_| p.github.silent.is_some())?;
+    Some(format!(", as of {} ago", fmt_age(now.saturating_sub(k.at))))
+}
+
+/// The PR and issue numbers that agent `p` named itself, without the pull request that is `shown` beside them, in the forms
+/// of [`states`], the longest first. An old `open` stands with its age or not at all.
+fn numbers(p: &Pane, shown: Option<&Pull>, now: u64) -> Vec<Vec<String>> {
+    let all = p.numbers.as_ref().map(|n| n.names(shown)).unwrap_or_default();
+    let Some(oldest) = all.iter().filter_map(|(_, w)| own(p, w)).min_by_key(|k| k.at) else {
+        let gap = |i: usize| if i == 0 { "  " } else { " " };
+        return vec![all.iter().enumerate().map(|(i, (name, _))| format!("{}{name}", gap(i))).collect()];
+    };
+    let forms: Vec<Vec<String>> = all.iter().map(|(name, w)| states(name, own(p, w))).collect();
+    let form = |i: usize| -> Vec<String> { forms.iter().map(|f| format!("  {}", f[i.min(f.len() - 1)])).collect() };
+    match age(p, Some(oldest), now) {
+        Some(age) => {
+            let mut old = form(0);
+            old.extend([age]);
+            vec![old, form(2)]
+        }
+        None => vec![form(0), form(1), form(2)],
+    }
 }
 
 /// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch with
 /// its pull request, and that pull request where it has room. The branch is cut first, then the pull request goes.
-pub(super) fn first<'a>(p: &Pane, ps: &'a [Pane], now: u64, w: usize, word: Option<&str>, th: &Theme) -> (Line<'static>, Option<&'a Pull>) {
+pub(super) fn first<'a>(p: &'a Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> (Line<'static>, Option<&'a Pull>) {
     let g = &th.g;
     let (sign, sign_c) = row_sign(th, p, now);
     let waits = if needs(p) {
@@ -511,10 +558,21 @@ pub(super) fn first<'a>(p: &Pane, ps: &'a [Pane], now: u64, w: usize, word: Opti
     } else {
         let name = word.unwrap_or(fleet::branch(&p.loc));
         let least = name.width().min(super::BRANCH_MIN);
-        let end = |n: &Pull| format!(" {}", n.name());
-        shown = pull(p, ps).filter(|n| word.is_none() && least + end(n).width() <= left);
-        let pull = shown.map(end).unwrap_or_default();
-        g.trunc_middle(name, left - pull.width()) + &pull
+        let pull = p.github.pull.as_ref().filter(|_| word.is_none());
+        let end = pull.and_then(|(n, known)| {
+            let mut forms = states(&n.name(), known.as_ref());
+            if let Some(age) = age(p, known.as_ref(), now) {
+                forms = vec![format!("{}{age}", forms[0]), forms[forms.len() - 1].clone()];
+            }
+            // the branch is cut before the number goes, and not for what is known of an open one
+            let last = forms.len() - 1;
+            let fits = |i: usize, f: &str| if i < last { name.width() } else { least } + 1 + f.width() <= left;
+            let (_, end) = forms.into_iter().enumerate().find(|(i, f)| fits(*i, f))?;
+            shown = Some(n);
+            Some(format!(" {end}"))
+        });
+        let end = end.unwrap_or_default();
+        g.trunc_middle(name, left - end.width()) + &end
     };
     let branch = match (account.as_str(), branch.as_str()) {
         ("", _) | (_, "") => account + &branch,
@@ -658,7 +716,8 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     out.push(Line::default());
     let branch = crate::pick::clean(fleet::branch(&p.loc));
     if !branch.is_empty() {
-        let pull = pull(p, ps).map_or(String::new(), |n| format!(" {}", n.name()));
+        let pull = p.github.pull.as_ref();
+        let pull = pull.map_or(String::new(), |(n, known)| format!(" {}", states(&n.name(), known.as_ref())[0]));
         part(&mut out, head("Branch", meta), text(&(branch + &pull), value));
     }
     part(&mut out, head("Session", meta), vec![Line::from(session(p, room, th))]);
@@ -669,9 +728,19 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
         }
         part(&mut out, head("Folder", meta), rows);
     }
-    let all = numbers(p, None).join(" ");
-    if !all.is_empty() {
-        part(&mut out, head("Numbers", meta), text(&all, value));
+    let all = p.numbers.as_ref().map(|n| n.names(None)).unwrap_or_default();
+    if all.iter().any(|(_, w)| own(p, w).is_some()) {
+        let rows = all.iter().flat_map(|(name, w)| text(&states(name, own(p, w))[0], value));
+        part(&mut out, head("Numbers", meta), rows.collect());
+    } else if !all.is_empty() {
+        let all: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
+        part(&mut out, head("Numbers", meta), text(&all.join(" "), value));
+    }
+    if let Some(why) = p.github.silent.filter(|_| !all.is_empty() || p.github.pull.is_some()) {
+        let known = p.github.own.iter().map(|(_, k)| k);
+        let known = known.chain(p.github.pull.as_ref().and_then(|(_, k)| k.as_ref()));
+        let age = age(p, known.min_by_key(|k| k.at), now).unwrap_or_default();
+        part(&mut out, head("GitHub", meta), text(&format!("{}{age}", why.words()), meta));
     }
     let work = p.work.as_ref().filter(|_| !shares(p, ps));
     if shares(p, ps) {

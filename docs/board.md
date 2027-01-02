@@ -109,14 +109,14 @@ the part over the list names it. Where nobody can tell, it says `account ?`, nev
 account's email. [accounts.md](accounts.md) says what cockpit goes by.
 
 **The branch's pull request.** Behind the branch stands its open pull request, as `pay #12`, or `pay !12` for a merge request of
-GitLab. Claude Code names it in its status line, so this needs [cockpit's status line](install.md), and cockpit asks nobody and
-tells no agent. Claude Code finds it only with a GitHub token, as `gh auth login` saves one
+GitLab. Claude Code names it in its status line, so this needs [cockpit's status line](install.md), and cockpit tells no agent. Claude Code finds it only with a GitHub token, as `gh auth login` saves one
 ([its page](https://code.claude.com/docs/en/interactive-mode#pr-review-status)), and only for the folder its session is in. So an agent
-that was started in the main checkout and works in a worktree through `cd` in its commands has that worktree's branch here, and no number.
+that was started in the main checkout and works in a worktree through `cd` in its commands has that worktree's branch here, and the number
+only from GitHub, as the next part says.
 
 Each pane keeps what its own line said last until its Claude ends, and the newest one in a folder and on its branch counts for all agents
 there. That a branch has none counts only from a pane that named one before, as a Claude that just started has not looked yet. So
-when only an idle agent named it, a merged one stays until that agent's status line is drawn again. A number that a pane holds for one
+when only an idle agent named it, a merged one stays until GitHub says so or that agent's status line is drawn again. A number that a pane holds for one
 branch is not taken for another, as a line right after a switch can still have the old one. So after `git branch -m`, or when a branch moves
 to another folder, that pane shows no number there until a line has none or its Claude ends.
 
@@ -125,9 +125,35 @@ number stands in the list too, before the description, for an agent that shares 
 
 **An agent's own numbers.** Up to 4 pull requests or issues that the agent named with its description stand after its folder, as
 `~/api  #12 #7`, or `acme/web#7` for one of another project ([states.md](reference/states.md#a-pane-an-agent-named)). Cockpit checks
-their form and asks nobody about them. In a project that is not on github.com they have no `#`. The one that the first
+their form when they are named. In a project that is not on github.com they have no `#`. The one that the first
 line shows as its branch's pull request is left out here. In a narrow window the path is cut to 12 columns, and then the last
 numbers go. `i` has all of them, and the list has none.
+
+**What GitHub says.** An open board asks GitHub for the state of the numbers it shows, with your `gh` login. Each then has `open`,
+`merged` or `closed` behind it, and an open pull request the issues it closes, as `pay #12 open, closes #7`. A draft counts as open. In a
+narrow window the issues go first and then `open`. A merged or closed number has its word or doesn't stand there, and it is not in the list.
+A bare number in a fork has no state, as it can be one of the main project.
+
+A branch that no status line has a number for gets its pull request from GitHub too, when the branch was pushed to the remote
+`origin` on github.com. Only a pull request counts whose head is that branch of that project, not of a fork. An open one wins. When
+two fit, or the name has over 20 of them, there is no number. git keeps `origin/<branch>` after the branch is deleted on GitHub, so
+the name alone proves nothing, and the commits have to fit:
+
+| The branch here | An open one shows | A merged or closed one shows |
+|---|---|---|
+| its upstream is `origin/<branch>`, as after `git push -u` | always | until the branch has a new commit. If GitHub's branch is ahead, only after a `git fetch` |
+| pushed without `-u`, with no upstream or `origin`'s default branch | while GitHub has the commit of `origin/<branch>` here, so after another person's push from the next `git fetch` on | never |
+| another upstream, as after `git switch -c pay origin/develop` | never, until `git push -u` | never, until `git push -u` |
+| pushed without `-u` and then rebased, or a clone with no `origin/HEAD` | never, until `git push -u` | never, until `git push -u` |
+
+A merged or closed one that the status line named shows while the branch is at the commit it ended at.
+
+All boards of a computer share one answer and one call in 2 minutes, also after a board was closed. A board asks for the agents of
+its own tmux server only, so with boards open on two servers the numbers of one can wait for a later turn and have no state until
+then. The answer is in `tmux-cockpit/github/` of your cache folder (`$XDG_CACHE_HOME`, else `~/.cache`). Only the board reads it, and
+no agent is told. The board never waits for GitHub. What goes out are the projects' names, the numbers, and the names of branches
+that were pushed. When a call fails, what was known last stands with its age, as `#12 open, as of 14m ago`, and `i` says why.
+`@cockpit_board_github off` stops the calls and takes away all of this.
 
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
@@ -583,7 +609,7 @@ In the tiles (`v`):
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `!` agent, ask any other. The footer says which. On a `!` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `!`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
+| `a` | answer a `!` agent, ask any other. The footer says which. On a `!` whose open AskUserQuestion or finished plan the board read, it opens [the question window](#the-question-window). On another `!`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone, and so is one after `/clear` or `/resume`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone too, each with `✕ cockpit: <name> changed meanwhile, so nothing was done. Look, then try again` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude that left something else running after its turn, and on one whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or subagent running`, and nothing exits |
@@ -956,7 +982,7 @@ lane's `ux.md` §2.
 
 ## The question window
 
-`a` on a `!` agent whose transcript holds an open AskUserQuestion of its main thread shows that
+`a` on a `!` agent whose transcript holds an open AskUserQuestion or a finished plan of its main thread shows that
 question in place of the board (#1506) and takes the answer (#1507). Beside the agent's screen (`w`) the answers stand in
 the box at its bottom instead, where they fit: one question, one answer to pick, no preview. The same keys work in both.
 
@@ -964,7 +990,8 @@ The question is open in the agent's pane all the time. The first answer counts, 
 an answer for up to an hour, while the agent's hook waits for it ([ask.md](ask.md#the-flow)). When none waits, the window is
 to read and `Enter` opens the pane: with `@cockpit_plugin_ask` off, after the hour (`Too late to answer here. Enter opens it`),
 and after ten minutes in a Claude Code whose settings still have the hook without its `timeout`, until `install.sh --hooks`
-brings it. A permission takes no answer on the board, and its box says `It asks for your OK. Enter opens it`.
+brings it. A permission other than a finished plan takes no answer on the board, and its box says
+`It asks for your OK. Enter opens it`.
 
 Two boards, as on a computer and a phone, show and change the same answer, as they do a message. The one that did not make
 the change says `Another board changed your answer`, and its cursor goes to what the other chose. When the change comes just
@@ -980,6 +1007,21 @@ An answer by number alone closes by itself. What you type is in
 it. After tmux restarts the question is gone, so what the agent does not have of it goes to tmux's paste list. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
 ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
 place. When the question goes without your words, its pane closes, or you leave it with `esc` when it is too late, they are in tmux's paste list.
+
+**A finished plan** (#3467) has the same window, titled `Plan · from Lead`. The plan scrolls with `↑ ↓`, `PgUp`, `PgDn` and the
+wheel, and its answers stay in sight under it. They are the ones that Claude Code's own window in the pane has at that moment:
+
+| answer | the agent goes on |
+|--------|-------------------|
+| `Yes, and use auto mode`, or `Yes, auto-accept edits` where auto mode is not allowed | in the mode it names |
+| `Yes, manually approve edits` | and asks before each edit |
+| words that you type | with no yes: it gets them as the reason, and plans again |
+
+No answer is lit when the window opens, so an `Enter` by habit gives no yes. The board looks at the pane's window again as it
+sends. When your answer is not there any more it says `Its answers changed, so nothing was sent`, or `Its answers don't show in its pane now, so nothing was sent` when
+another view covers them. A plan that quotes Claude Code's question to you gets no answers on the board either. Other answers, as the one that turns on bypass permissions,
+are in the pane alone. Where the board can't read the window, or Code Mode is on, it shows the plan with no answers, and `Enter`
+opens the pane. The box beside the agent's screen has the plan's first line, and `a` shows the rest.
 
 The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
 questions the first row has the header of each, and the one on screen is blue and bold. Below

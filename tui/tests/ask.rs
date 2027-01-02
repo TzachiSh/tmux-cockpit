@@ -2,7 +2,7 @@
 //! store, with a transcript the test writes in Claude Code's place. And that its letters never are keys of the board.
 mod fake;
 
-use cockpit_tui::ask::answer::{Open, Refused, Reply, Wait, open, put};
+use cockpit_tui::ask::answer::{Open, Refused, Reply, Wait, answers, open, put};
 use cockpit_tui::ask::model;
 use cockpit_tui::ask::popup::{Popup, Step};
 use cockpit_tui::store::{Key, LocalStore, Store};
@@ -40,6 +40,7 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     let reply = |picks: &[usize], own: &str| Reply {
         picks: picks.to_vec(),
         own: own.into(),
+        ..Reply::default()
     };
     let replies = [reply(&[], " $(id) "), reply(&[0, 2], "Fig")];
     let store = LocalStore::new(&root).unwrap();
@@ -94,6 +95,69 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     assert_eq!(open(&store, &file, "toolu_new"), Open::Over, "the hook ended its wait");
     let left = store.get(&Key::new("ask.11111111222243338444555555555555").unwrap()).unwrap().0;
     assert_eq!(left["replies"], json!([]), "own words stay in the store");
+
+    // a finished plan (#3467): its yeses are the ones in its window, and none while an agent's text stands there in its place
+    let window = " Would you like to proceed?\n\n ❯ 1. Yes, and use auto mode\n   2. Yes, manually approve edits\n   3. Tell Claude what to change\n      shift+tab to approve with this feedback\n\n ctrl+g to edit in Vim · p.md · esc to cancel\n";
+    let labels = |plan: &str, screen: &str| model::offered(plan, screen).into_iter().map(|o| o.label).collect::<Vec<_>>();
+    let both = ["Yes, and use auto mode", "Yes, manually approve edits"];
+    assert_eq!(labels("Paint", &format!("{window}─── shop ─\n\n")), both);
+    for over in [
+        "  Showing detailed transcript",
+        " Which?\n ❯ 1. Red\n Enter to select · esc to cancel",
+    ] {
+        assert!(labels("Paint", &format!("{window}\n{over}\n")).is_empty(), "{over}");
+    }
+    assert!(labels(&format!("# Would **you** like to\nproceed?\n{window}"), window).is_empty());
+
+    // a yes carries the mode of the words that the person saw, a no their own words, and a plan
+    // that came after the one they saw gets neither
+    let yes = |words: &str| Reply {
+        yes: words.into(),
+        ..Reply::default()
+    };
+    let modes = [
+        (yes("Yes, and use auto mode"), Some("auto")),
+        (yes("Yes, auto-accept edits"), Some("acceptEdits")),
+        (yes("Yes, manually approve edits"), Some("default")),
+        (reply(&[], " keep $(id) "), None),
+    ];
+    for (n, (said, mode)) in modes.into_iter().enumerate() {
+        let input = json!({"plan": format!("# Plan {n}\n\n$(id) #(id)"), "planFilePath": "/p.md"});
+        let id = format!("toolu_plan{n}");
+        row(
+            "assistant",
+            json!({"type": "tool_use", "id": id, "name": "ExitPlanMode", "input": input}),
+        );
+        let wait = Wait {
+            store: d.join("tmux-cockpit/store"),
+            pane: "%none".into(),
+            session: "11111111222243338444555555555555".into(),
+            transcript: file.clone(),
+            ask: model::read("ExitPlanMode", "", &input).unwrap(),
+            input: input.clone(),
+        };
+        let none = answers(&wait.ask, &[yes("Yes, and switch to BYPASS PERMISSIONS")]);
+        assert_eq!(none, None, "a yes that the board does not give");
+        let hook = std::thread::spawn(move || wait.run());
+        let end = Instant::now() + Duration::from_secs(10);
+        while open(&store, &file, &id) != Open::Yes {
+            assert!(Instant::now() < end, "the hook never named its plan");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(put(&store, &file, "toolu_new", std::slice::from_ref(&said)), Err(Refused::MovedOn));
+        put(&store, &file, &id, &[said]).unwrap();
+        let told = hook.join().unwrap().unwrap().expect("a decision");
+        let d1 = &told["hookSpecificOutput"]["decision"];
+        match mode {
+            Some(mode) => {
+                assert_eq!((&d1["behavior"], &d1["updatedInput"]), (&json!("allow"), &input));
+                let to = json!([{"type": "setMode", "mode": mode, "destination": "session"}]);
+                assert_eq!(d1["updatedPermissions"], to);
+            }
+            None => assert_eq!(*d1, json!({"behavior": "deny", "message": "keep $(id)"})),
+        }
+        row("user", json!({"type": "tool_result", "tool_use_id": id}));
+    }
     std::fs::remove_dir_all(&d).unwrap();
 }
 

@@ -293,6 +293,7 @@ mod tests {
                 faulted: false,
                 claude_pid: None,
                 socket: None,
+                code_mode: false,
             };
             let r = PaneState.on(&ev, &cx).unwrap().state.unwrap();
             let own = Own {

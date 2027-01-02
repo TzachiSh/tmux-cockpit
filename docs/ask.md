@@ -27,6 +27,9 @@ amends this page in its own PR and says so in the PR body.
      exits with no output (see
      [contributing/ask.md](contributing/ask.md#a-pane-answer-while-the-hook-waits)).
 
+A finished plan (ExitPlanMode, #3467) goes the same way, with its own window ([board.md](board.md#the-question-window)). The
+hook's decision is an `allow` with the mode of the yes you saw, or a `deny` with your words.
+
 A subagent's ask has no popup. The board's transcript reader skips subagent rows
 (tui/src/data/fold.rs:74-77), and the hook passes at once on a payload that names an agent.
 Tool permission prompts such as Bash and Edit approvals are out of scope (R13), and `a` on
