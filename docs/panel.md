@@ -68,6 +68,11 @@ file and the answer to a private temp file for the paste.
   - `/doing` shows what the agent of this pane does now, in the words of the board: a command, what it said last while it
     thinks, its question, or why it failed, then what runs in the background and what you asked last. It reads again each
     second until you leave it. When tmux does not answer, the reason stands there. A pane with no agent has no `/doing`.
+  - `/waiting` lists the agents that need you, the same ones as the top of the board and in its order. Under the list stands
+    what the lit one asks, or said last. `Enter` or "Open" goes to its pane, closes the panel and marks a finished agent as
+    seen. What you typed stays with the agent it is for. The rows keep their places while the list is open: one you
+    answered stays with its new sign, and one that begins to ask comes in last. When the agent's pane has closed, or another
+    conversation runs in it, the panel stays and says so.
   - Any other word is a command of Claude's. On a Claude pane its list has one row, "Put my words in as they are", which
     puts the line in Claude's box and does not send it. File references stay in the basket. After a whole command
     of cockpit's that row stands second. A first word with a second `/` in it is a path, so the line is text, and on

@@ -3,7 +3,7 @@
 //! from the agent: a longer text takes the rows of the facts, from the last one up. So the list stays where it is while
 //! the agent's words change and while the selection moves.
 
-use super::{act, count, dimmed, helped, left_running, needs, oldest, pane_word, row_sign, runs, task_time, time_of, urgent_word};
+use super::{act, count, dimmed, helped, left_running, needs, oldest, pane_word, row_sign, runs, task_time, time_of, urgent, urgent_word};
 use crate::behind::{Behind, Kind};
 use crate::data::agentid::claude_cmd;
 use crate::data::github::{Known, State as Is};
@@ -127,13 +127,13 @@ pub(crate) fn tells(p: &Pane, now: u64, w: usize, th: &Theme) -> Tells {
     let word = Span::styled(s.word.clone(), Style::new().fg(s.color).add_modifier(Modifier::BOLD));
     let n = match s.also {
         0 => None,
-        n if s.color == th.needs => Some(waits(n)),
+        n if urgent(p) => Some(waits(n)),
         n => Some(also(n, s.oldest.clone())),
     };
     let beside = beside(p).map(|first| {
         let mut row = vec![Span::styled(format!("{:<NAMES$}", "Runs"), meta)];
         row.extend(in_turn(p, first, now, w.saturating_sub(NAMES), "", th));
-        if s.color == th.needs {
+        if urgent(p) {
             // nothing is as bright as what waits for the person
             row.iter_mut().for_each(|s| s.style = meta);
         }
@@ -142,11 +142,11 @@ pub(crate) fn tells(p: &Pane, now: u64, w: usize, th: &Theme) -> Tells {
     Tells {
         head: ends(
             vec![word],
-            vec![Span::styled(s.time.clone(), Style::new().fg(time_color(&s, th)))],
+            vec![Span::styled(s.time.clone(), Style::new().fg(time_color(p, th)))],
             w,
         ),
         text: rows_of(&s, usize::MAX, w, th),
-        needs: (s.color == th.needs).then(|| wrap(&s.text, w).len()),
+        needs: urgent(p).then(|| wrap(&s.text, w).len()),
         more: n.map(|n| Line::styled(n, meta)).into_iter().chain(beside).collect(),
     }
 }
@@ -162,8 +162,8 @@ fn frame(p: &Pane, now: u64, th: &Theme) -> (Says, bool) {
     (s, bare)
 }
 
-fn time_color(s: &Says, th: &Theme) -> Color {
-    if s.color == th.needs { s.color } else { th.meta }
+fn time_color(p: &Pane, th: &Theme) -> Color {
+    if urgent(p) { th.needs } else { th.meta }
 }
 
 /// That `n` more asks wait.
@@ -546,7 +546,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
     f.render_widget(Paragraph::new(rows), inside(row(frame.bottom(), facts_h)));
 
     let color = Style::new().fg(s.color);
-    let time_c = time_color(&s, th);
+    let time_c = time_color(p, th);
     let mut block = Block::bordered()
         .border_set(th.g.round)
         .border_style(color)
@@ -558,7 +558,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         let choices = |n: usize| format!("{n} choice{}, ", if n == 1 { "" } else { "s" });
         let n = match s.also {
             0 => choices(s.choices),
-            n if s.color == th.needs => {
+            n if urgent(p) => {
                 let waits = waits(n) + ", ";
                 let both = if counted { choices(s.choices) + &waits } else { waits.clone() };
                 // the corners, and a space at each end with the key
@@ -806,7 +806,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             part(&mut out, head(word, Style::new().fg(s.color).add_modifier(Modifier::BOLD)), rows);
         }
     } else if !rests && s.word != "Said" {
-        let time = Span::styled(s.time.clone(), if s.color == th.needs { Style::new().fg(s.color) } else { meta });
+        let time = Span::styled(s.time.clone(), Style::new().fg(time_color(p, th)));
         let mut rows = wrap(&s.text, room.saturating_sub(time.width() + 2)).into_iter();
         let first = Span::styled(rows.next().unwrap_or_default(), value);
         let mut rows: Vec<Line> = rows.map(|r| Line::from(Span::styled(r, value))).collect();

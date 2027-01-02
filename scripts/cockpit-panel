@@ -319,6 +319,13 @@ act() {
     [ -n "$verb" ] || return 1
     stay=$rest
     case $stay in '' | stay) ;; *) bad=1 ;; esac
+    # /waiting (#3313): the panel ends and the client that pressed Enter goes to another agent, which gets no text. That may
+    # not be the client that opened the panel. The binary checked just now that the agent still runs there.
+    if [ "$verb" = open ] && [ -z "$rest" ] && is_pane "$target"; then
+        [ -z "${COCKPIT_READONLY:-}" ] || return 1
+        x=$(pane_client "$TMUX_PANE") && go_to "$x" "$target" || log "no client shows the panel, so none went to $target"
+        return 1
+    fi
     case "$verb" in
         paste|send) ;;
         anyway|copy) [ -n "$kept_txt" ] && [ -s "$kept_txt" ] || bad=1 ;;

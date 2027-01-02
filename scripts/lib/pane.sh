@@ -23,6 +23,16 @@ is_window() {
 # tui/src/hook/env.rs), and docs/reference/states.md (Hooks) writes the shape once.
 pane_refusal() { printf '%s: %s is no pane id, so %s\n' "$1" "${2//[[:cntrl:]]/ }" "$3"; }   # <who> <value> <lost>
 
+# Takes <client> to <pane>, which counts as opened and as seen by the person then: no hook fires where that pane was in front
+# already. Its caller has a client, as a bare switch-client would move the most recently active one (#296).
+go_to() {                     # <client> <pane>
+    tmux switch-client -c "$1" -t "$2" 2>/dev/null || true
+    tmux select-window -t "$2" 2>/dev/null
+    tmux select-pane   -t "$2" 2>/dev/null
+    tmux run-shell -C -t "$2" '#{E:@cockpit_opened_mark}' 2>/dev/null
+    tmux run-shell -C -t "$2" '#{E:@cockpit_seen_mark}' 2>/dev/null
+}
+
 # Prints the client a popup for <pane> opens on: the most recently active client attached to the
 # pane's session that is not in control mode (#2630). Nothing is stored, and no other session's
 # client is taken. tmux 3.8's list-clients -t takes the pane's session (cmd-list-clients.c:47) and

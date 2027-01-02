@@ -1,30 +1,30 @@
-//! What the agent of the panel's pane does (#3312), for `/doing`. It is the board's own read of the agents, on a thread of
-//! its own, so a slow tmux holds up no key. The thread reads again each second while this is held, and ends with it.
-use crate::data::{self, Pane, Reads, agents};
+//! What the agents do, for `/doing` (#3312) and `/waiting` (#3313). It is the board's own read of them, on a thread of its own,
+//! so a slow tmux holds up no key. The thread reads again each second while this is held, and ends with it.
+use crate::data::{self, Pane, Reads, agents::Background};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 /// How long after one read the next one starts.
 const AGAIN: Duration = Duration::from_secs(1);
 
-/// The agent, `None` for a pane that has none, or why nobody can say.
-pub type Told = Result<Option<Box<Pane>>, String>;
+/// All agents, or why nobody can say.
+pub type Told = Result<Vec<Pane>, String>;
 
-pub struct Doing {
+pub struct Agents {
     reads: Receiver<Told>,
     /// Nothing is sent: the thread ends once this is dropped.
     _held: Sender<()>,
     /// No read waits for claude's list of its sessions, which comes in for a later one.
-    _agents: agents::Background,
+    _agents: Background,
     told: Option<Told>,
 }
 
-impl Doing {
-    pub fn of(pane: &str) -> Doing {
+impl Agents {
+    pub fn start() -> Agents {
         let ((tx, reads), (held, ends)) = (channel(), channel::<()>());
-        let (pane, agents) = (pane.to_string(), agents::Background::start());
+        let agents = Background::start();
         std::thread::spawn(move || {
-            while tx.send(read(&pane)).is_ok() {
+            while tx.send(read()).is_ok() {
                 // the commands whose start the read did not find, for the next one
                 data::tasks::start();
                 if ends.recv_timeout(AGAIN) != Err(RecvTimeoutError::Timeout) {
@@ -32,7 +32,7 @@ impl Doing {
                 }
             }
         });
-        Doing {
+        Agents {
             reads,
             _held: held,
             _agents: agents,
@@ -40,15 +40,19 @@ impl Doing {
         }
     }
 
-    /// Takes the newest read. Never waits.
-    pub fn poll(&mut self) {
+    /// Takes the newest read, and says whether there was one. Never waits.
+    pub fn poll(&mut self) -> bool {
+        let mut new = false;
         loop {
-            match self.reads.try_recv() {
-                Ok(t) => self.told = Some(t),
-                Err(TryRecvError::Empty) => return,
+            self.told = Some(match self.reads.try_recv() {
+                Ok(t) => t,
                 // what stands there would look as if it were so now
-                Err(TryRecvError::Disconnected) => return self.told = Some(Err("the read of the agents ended".into())),
-            }
+                Err(TryRecvError::Disconnected) if !self.told.as_ref().is_some_and(Result::is_err) => {
+                    Err("the read of the agents ended".into())
+                }
+                Err(_) => return new,
+            });
+            new = true;
         }
     }
 
@@ -58,7 +62,7 @@ impl Doing {
     }
 }
 
-fn read(pane: &str) -> Told {
+fn read() -> Told {
     let fleet = data::list_fleet(Duration::ZERO, Reads { subs: true, said: true }).map_err(|e| e.to_string())?;
-    Ok(fleet.panes.into_iter().find(|p| p.id == pane).map(Box::new))
+    Ok(fleet.panes)
 }
