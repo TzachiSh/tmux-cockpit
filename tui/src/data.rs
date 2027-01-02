@@ -1380,6 +1380,8 @@ pub struct Pane {
     pub title: String,
     pub msg: String,
     pub sess: String,
+    /// The conversation that the pane's claude runs, also behind another program ([`conversation`]). Empty with none.
+    pub holds: String,
     /// `@cockpit_claude_pid`, the claude its hooks named ([`agents::named_now`])
     pub claude: String,
     /// `@cockpit_agent_cmd`, the command tmux named the pane by when the hooks named that claude
@@ -1812,6 +1814,8 @@ impl Hash for Pane {
             title,
             msg,
             sess,
+            // nothing on a row shows it: the message box reads it at its own pace
+            holds: _,
             claude,
             claude_cmd: _,
             path,
@@ -3422,6 +3426,25 @@ fn name_messages(ps: &mut [Pane]) {
     }
 }
 
+/// The conversation that the claude which the hooks of FIELDS row `f` named still runs: the pane's
+/// @cockpit_session while that claude has not ended ([`agents::claude_ended`]), also when another program is in
+/// front of it. SessionEnd keeps the id and unsets the claude, so such a pane runs none. The one rule for words
+/// that wait for a conversation ([`crate::kept::aged`]): the board's ([`Pane::holds`]) and the panel's
+/// ([`conversations`]).
+fn conversation(f: &[&str]) -> Option<String> {
+    let (id, named) = (unsentinel(f[Field::Sess.i()]), f[Field::ClaudePid.i()]);
+    let runs = !named.is_empty() && !agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]);
+    (runs && crate::board::is_session_id(&id)).then_some(id)
+}
+
+/// The conversations that run in any pane ([`conversation`]), off the one pane listing, which reads a cut answer
+/// again. None, with a log line, when tmux gave no whole listing: nobody can say then what runs.
+pub(crate) fn conversations() -> Option<Vec<String>> {
+    let rows = pane_listing("conversations", FIELDS, SEP).map_err(|e| log(&listing_why(e))).ok()?;
+    let rows = rows.iter().map(|l| l.split(SEP).collect::<Vec<_>>());
+    Some(rows.filter(|f| f.len() >= FIELDS_N).filter_map(|f| conversation(&f)).collect())
+}
+
 /// What [`row_pane`] returns: the Pane and what found the agent.
 type RowPane = Option<(Pane, &'static str)>;
 
@@ -3490,6 +3513,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             s if s.is_empty() => f[Field::JobSess.i()].to_string(),
             s => s,
         },
+        holds: conversation(f).unwrap_or_default(),
         claude: agents::named_now(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]).into(),
         claude_cmd: f[Field::AgentCmd.i()].into(),
         path: f[Field::Path.i()].into(),

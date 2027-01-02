@@ -174,6 +174,11 @@ enum Went {
     Doubt(&'static str),
 }
 
+/// The conversations that run in `ps`, the board's own read of the panes ([`Pane::holds`]).
+fn holds(ps: &[Pane]) -> Vec<String> {
+    ps.iter().filter(|p| !p.holds.is_empty()).map(|p| p.holds.clone()).collect()
+}
+
 /// The file that a sender keeps beside the message file `of`, whose name ends in `end`.
 fn beside(of: &Path, end: &str) -> PathBuf {
     let mut path = of.as_os_str().to_owned();
@@ -320,7 +325,7 @@ impl Message {
             None => self.gone = !self.kept.pane.is_empty(),
         }
         self.closed(ps);
-        self.look();
+        self.look(ps);
         // what `told` holds may wait behind another note, and the board draws when it takes it
         self.note.is_some()
             || was
@@ -338,7 +343,7 @@ impl Message {
         &self.waits.0
     }
 
-    fn look(&mut self) {
+    fn look(&mut self, ps: &[Pane]) {
         if self.waits.1.is_some_and(|t| t.elapsed() < LOOKS) {
             return;
         }
@@ -349,9 +354,7 @@ impl Message {
             let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
             (!k.left(&said).is_empty()).then_some((id, k.name))
         };
-        // when tmux did not say what runs, the line stays as it was
-        let waits = crate::kept::waiting(dir, server, named).unwrap_or_else(|| std::mem::take(&mut self.waits.0));
-        self.waits = (waits, Some(Instant::now()));
+        self.waits = (crate::kept::waiting(dir, server, &holds(ps), named), Some(Instant::now()));
     }
 
     /// The words that were typed for the conversation of `p` under a server that is gone come back into its box
@@ -538,8 +541,7 @@ impl Message {
             };
             let closed = all.iter().filter(|(id, _)| panes.lines().all(|p| p != id)).map(|f| (f, false));
             let mut aged: Vec<String> = Vec::new();
-            // asked once, and only when words of before a restart are there
-            let runs = if left.is_empty() { None } else { crate::kept::running() };
+            let runs = holds(ps);
             for ((id, path), before) in closed.chain(left.iter().map(|f| (f, true))) {
                 let Some(_lock) = lock(&dir, Duration::ZERO) else {
                     return;
@@ -561,7 +563,7 @@ impl Message {
                 let (name, words, at) = match Kept::of(&text) {
                     Some(kept) if before && crate::kept::conversation(&kept.who.claude).is_some() => {
                         let id = crate::kept::conversation(&kept.who.claude).unwrap_or_default();
-                        if !crate::kept::aged(path, id, runs.as_deref()) {
+                        if !crate::kept::aged(path, id, Some(&runs[..])) {
                             continue;
                         }
                         waited = true;

@@ -86,21 +86,14 @@ pub fn aged(path: &Path, id: &str, runs: Option<&[String]>) -> bool {
     runs.is_some_and(|runs| runs.iter().all(|r| r != id)) && waited_out(path)
 }
 
-/// The conversations that run, as each pane's hook wrote them. None when tmux did not say. The one list for
-/// [`aged`] and [`waiting`], so the board and the panel never take one conversation for two things.
-pub fn running() -> Option<Vec<String>> {
-    let all = crate::data::tmux(&["list-panes", "-a", "-F", "#{@cockpit_session}"])?;
-    Some(all.lines().filter(|l| !l.is_empty()).map(String::from).collect())
-}
-
 /// What the board calls an agent that words wait for when their file has no name for it.
 const UNNAMED: &str = "an agent with no name";
 
-/// The agents that left-over words in `dir` wait for: one name for each conversation that does not run
-/// ([`running`], asked only when words are left), so two agents with one name are two. None when tmux did not say. `named` reads the conversation and the agent's name from a message's file, and none
+/// The agents that left-over words in `dir` wait for: one name for each conversation that none of `runs` is, so two
+/// agents with one name are two. `named` reads the conversation and the agent's name from a message's file, and none
 /// when the agent has its words. A hidden panel's file has no name, so its agent is called by the last part of its
 /// folder, and one with no folder is "an agent with no name". It only reads, under no lock.
-pub fn waiting(dir: &Path, mine: &str, named: impl Fn(&Path, &str) -> Option<(String, String)>) -> Option<Vec<String>> {
+pub fn waiting(dir: &Path, mine: &str, runs: &[String], named: impl Fn(&Path, &str) -> Option<(String, String)>) -> Vec<String> {
     let mut all = std::collections::BTreeMap::new();
     for f in left_over(dir, mine) {
         let Ok(text) = std::fs::read_to_string(&f.path) else { continue };
@@ -115,17 +108,13 @@ pub fn waiting(dir: &Path, mine: &str, named: impl Fn(&Path, &str) -> Option<(St
             all.entry(id).or_insert(name.unwrap_or_default());
         }
     }
-    if all.is_empty() {
-        return Some(Vec::new());
-    }
-    let runs = running()?;
     let mut names: Vec<String> = all
         .into_iter()
         .filter(|(id, _)| !runs.contains(id))
         .map(|(_, name)| if name.trim().is_empty() { UNNAMED.into() } else { name })
         .collect();
     names.sort();
-    Some(names)
+    names
 }
 
 /// The conversation in a claude's line, `<pid>:<start> <pane pid>/<conversation>`, as the board and the panel keep it.
@@ -331,7 +320,7 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
         note = Some(PASTED.to_string());
     }
     // after the pane took what is its own: the conversations that run, for the files that wait for another
-    let runs = running();
+    let runs = crate::data::conversations();
     for f in left_over(dir, mine) {
         if f.pane("kept").is_none() && !f.rest.ends_with(".unsent") {
             continue;
