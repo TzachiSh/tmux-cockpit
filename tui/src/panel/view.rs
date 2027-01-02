@@ -2610,6 +2610,9 @@ pub fn run(app: &mut App) -> bool {
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());
             if !app.quit {
                 super::save::go();
+                if let Some(saver) = &mut saver {
+                    saver.again(ms());
+                }
             }
             if app.quit {
                 break;

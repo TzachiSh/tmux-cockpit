@@ -104,8 +104,8 @@ pub fn go() {
 /// disk holds back neither a key nor the screen.
 pub struct Saver {
     jobs: Sender<Option<String>>,
-    /// how each write went, in their order
-    went: Receiver<Result<(), String>>,
+    /// how each write went, in their order. An error says whether the same write may work later
+    went: Receiver<Result<(), (bool, String)>>,
     /// writes that the thread has not answered for, and when the loop looks for the answer next
     out: (usize, u64),
     /// the first and the last thing that happened since the last write, in the loop's milliseconds
@@ -126,7 +126,8 @@ impl Saver {
                 let _writing = WRITING.lock();
                 let stopped = STOPPED.load(Ordering::SeqCst);
                 let went = if stopped { Ok(()) } else { put(&to, text.as_deref()).map(drop) };
-                let _ = says.send(went.map_err(|e| e.to_string()));
+                // what the module's rule refuses stays refused, and the disk's own error may pass
+                let _ = says.send(went.map_err(|e| (e.kind() != std::io::ErrorKind::Other, e.to_string())));
             }
         });
         Self {
@@ -142,6 +143,13 @@ impl Saver {
     /// Something happened at `now` that may have changed what the panel holds.
     pub fn touch(&mut self, now: u64) {
         self.waits = Some((self.waits.map_or(now, |w| w.0), now));
+    }
+
+    /// What the panel holds is written once more, at the latest time: the write of before failed, or a way out
+    /// that had begun skipped it and the panel stays.
+    pub fn again(&mut self, now: u64) {
+        self.wrote = None;
+        self.waits = Some((now, now + LATEST_MS));
     }
 
     /// When the next write is due.
@@ -162,7 +170,12 @@ impl Saver {
         let mut failed = None;
         while let Ok(went) = self.went.try_recv() {
             self.out.0 = self.out.0.saturating_sub(1);
-            failed = failed.or(went.err());
+            if let Err((later, why)) = went {
+                if later {
+                    self.again(now);
+                }
+                failed = failed.or(Some(why));
+            }
         }
         // a slow disk answers later: the loop looks again, a few times a second
         self.out.1 = now + PAUSE_MS;

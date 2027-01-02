@@ -734,25 +734,30 @@ pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// #2900: writes what [`keep_set`] holds, once. The exit
-/// with no action and the terminal's hangup watch both call it; the second waits at most a second
-/// for the first, then returns `None`, as does a call with nothing to keep.
+/// with no action and the terminal's hangup watch both call it; the second waits until the first is done, so
+/// the process never ends in the middle of the write, then returns `None`, as does a call with nothing to keep.
+/// A write flushes to the disk, and a flush can't be given up: on a disk that never answers both wait, until the
+/// disk answers or the process is killed.
 pub fn keep_once() -> Option<std::io::Result<()>> {
+    /// Says that the write is over, also when it panicked.
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            KEPT.store(true, Ordering::SeqCst);
+        }
+    }
     if KEEPING.swap(true, Ordering::SeqCst) {
-        for _ in 0..100 {
-            if KEPT.load(Ordering::SeqCst) {
-                break;
-            }
+        while !KEPT.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         return None;
     }
+    let _done = Done;
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
     if k.is_none() && HOLDS_NONE.load(Ordering::SeqCst) {
         keep_none();
     }
-    let r = k.map(Keep::write);
-    KEPT.store(true, Ordering::SeqCst);
-    r
+    k.map(Keep::write)
 }
 
 fn kind_out(k: InputKind) -> &'static str {
