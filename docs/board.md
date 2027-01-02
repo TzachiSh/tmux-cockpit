@@ -134,18 +134,26 @@ numbers go. `i` has all of them, and the list has none.
 narrow window the issues go first and then `open`. A merged or closed number has its word or doesn't stand there, and it is not in the list.
 A bare number in a fork has no state, as it can be one of the main project.
 
-A branch that no status line has a number for gets its pull request from GitHub too, when the branch was pushed to the remote `origin`
-on github.com. `origin/<branch>` has to be this branch's own: it is the upstream, or its commit is in the branch and not in the default
-branch of `origin` (`origin/HEAD`). One left from an older branch of that name, or another person's, gives no number, and neither does a
-case where git can't tell. Only a pull request counts whose head is that branch of that project, not of a fork. An open one wins. A merged or closed one counts only when
-it ended at the commit the branch has here or had on GitHub last, so an old one doesn't come back with a branch name that is used again. When
-two fit, or the name has over 20 of them, there is no number.
+A branch that no status line has a number for gets its pull request from GitHub too, when the branch was pushed to the remote
+`origin` on github.com. Only a pull request counts whose head is that branch of that project, not of a fork. An open one wins. When
+two fit, or the name has over 20 of them, there is no number. git keeps `origin/<branch>` after the branch is deleted on GitHub, so
+the name alone proves nothing, and the commits have to fit:
 
-All boards of a computer share one answer and one call in 2 minutes, also after a board was closed. A board asks for the agents of its own tmux server only, so with boards open on two servers
-the numbers of one can wait for a later turn and have no state until then. The answer is in
-`tmux-cockpit/github/` of your cache folder (`$XDG_CACHE_HOME`, else `~/.cache`). Only the board reads it, and no agent is told.
-The board never waits for GitHub. What goes out are the projects' names, the numbers, and the names of branches that were pushed. When a call fails, what
-was known last stands with its age, as `#12 open, as of 14m ago`, and `i` says why. `@cockpit_board_github off` stops the calls and takes away all of this.
+| The branch here | An open one shows | A merged or closed one shows |
+|---|---|---|
+| its upstream is `origin/<branch>`, as after `git push -u` | always | until the branch has a new commit |
+| pushed without `-u`, with no upstream or `origin`'s default branch | while GitHub has the commit of `origin/<branch>` here, so after another person's push from the next `git fetch` on | never |
+| another upstream, as after `git switch -c pay origin/develop` | never, until `git push -u` | never, until `git push -u` |
+| pushed without `-u` and then rebased, or a clone with no `origin/HEAD` | never, until `git push -u` | never, until `git push -u` |
+
+A merged or closed one that the status line named shows while the branch is at the commit it ended at.
+
+All boards of a computer share one answer and one call in 2 minutes, also after a board was closed. A board asks for the agents of
+its own tmux server only, so with boards open on two servers the numbers of one can wait for a later turn and have no state until
+then. The answer is in `tmux-cockpit/github/` of your cache folder (`$XDG_CACHE_HOME`, else `~/.cache`). Only the board reads it, and
+no agent is told. The board never waits for GitHub. What goes out are the projects' names, the numbers, and the names of branches
+that were pushed. When a call fails, what was known last stands with its age, as `#12 open, as of 14m ago`, and `i` says why.
+`@cockpit_board_github off` stops the calls and takes away all of this.
 
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
