@@ -86,7 +86,7 @@ pub(super) struct Fold {
     open: Vec<Open>,
     /// By id, the background tasks that began or ended here, and those [`tasks`] looked for. No window hides one.
     tasks: HashMap<String, Task>,
-    /// #453, #1506: the newest tool_use's id, its words and, for an AskUserQuestion, the ask read
+    /// #453, #1506: the newest tool_use's id, its words and, for a question or a finished plan, the ask read
     /// whole: the pane's open ask only while that ask is the one still open
     last_use: At<(String, words::Raw<words::Call>, Option<Question>)>,
     /// when the call of `last_use` was made
@@ -191,7 +191,6 @@ impl Fold {
                         Some("tool_use") => {
                             let name = b["name"].as_str().unwrap_or("");
                             let id = b["id"].as_str().unwrap_or_default().to_string();
-                            let ask = name == "AskUserQuestion";
                             let call = words::Raw::call(name, &b["input"]);
                             if !id.is_empty() {
                                 self.open.retain(|o| o.id != id);
@@ -202,7 +201,7 @@ impl Fold {
                                     at: ts,
                                 });
                             }
-                            let q = ask.then(|| crate::ask::model::parse(&id, &b["input"])).flatten();
+                            let q = crate::ask::model::read(name, &id, &b["input"]);
                             let q = q.map(|a| (a.clone(), words::Raw::asked(&a)));
                             self.last_use = Some((off, (id, call, q)));
                             self.used_at = ts;
@@ -253,7 +252,7 @@ impl Fold {
     /// The facts of the rows that start at or after `ws`.
     pub(super) fn view(&self, ws: u64) -> Facts {
         let open: Vec<&Open> = self.open.iter().filter(|o| o.off >= ws).collect();
-        let asks: Vec<&str> = open.iter().filter(|o| o.call.shown().asks()).map(|o| o.id.as_str()).collect();
+        let asks = open.iter().any(|o| o.call.shown().asks());
         let (text, said) = since(&self.text, ws)
             .map(|(t, all)| (t.clone(), all.shown().clone()))
             .unwrap_or_default();
@@ -261,7 +260,7 @@ impl Fold {
         let saw = self.saw.is_some_and(|o| o >= ws);
         let over = since(&self.turn_over, ws).copied().unwrap_or_default();
         let last = since(&self.last_use, ws);
-        let ask = last.filter(|(id, _, _)| asks.contains(&id.as_str()));
+        let ask = last.filter(|(id, _, _)| open.iter().any(|o| o.id == *id));
         let over_of = |u: &str| since(&self.over, ws).filter(|(o, _)| o == u).map(|(_, end)| *end);
         let call_end = last.and_then(|(u, _, _)| over_of(u)).unwrap_or_default();
         Facts {
@@ -281,7 +280,7 @@ impl Fold {
             // An open question outranks a finished turn: the interrupt that ended the
             // turn left the picker's tool_use open, and the human still owes an answer.
             state: match () {
-                _ if !asks.is_empty() => State::NeedsInput,
+                _ if asks => State::NeedsInput,
                 // an unknown state is unknown, never idle
                 _ if !saw => State::Unknown,
                 _ if over != Over::No => State::Done,
@@ -289,7 +288,10 @@ impl Fold {
             },
             cwd: since(&self.cwd, ws).cloned().unwrap_or_default(),
             ask: ask.and_then(|(_, _, q)| q.as_ref()).map(|(a, _)| a.clone()),
-            question: ask.and_then(|(_, _, q)| q.as_ref()).and_then(|(_, q)| q.shown().clone()),
+            question: ask
+                .and_then(|(_, _, q)| q.as_ref())
+                .filter(|(a, _)| !a.plan)
+                .and_then(|(_, q)| q.shown().clone()),
             interrupted: over == Over::Interrupted,
             model: since(&self.usage, ws).map(|(m, _)| m.clone()).unwrap_or_default(),
             ctx: since(&self.usage, ws).map(|(_, n)| *n),

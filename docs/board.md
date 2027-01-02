@@ -583,7 +583,7 @@ In the tiles (`v`):
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `!` agent, ask any other. The footer says which. On a `!` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `!`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
+| `a` | answer a `!` agent, ask any other. The footer says which. On a `!` whose open AskUserQuestion or finished plan the board read, it opens [the question window](#the-question-window). On another `!`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone, and so is one after `/clear` or `/resume`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone too, each with `✕ cockpit: <name> changed meanwhile, so nothing was done. Look, then try again` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude that left something else running after its turn, and on one whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or subagent running`, and nothing exits |
@@ -956,7 +956,7 @@ lane's `ux.md` §2.
 
 ## The question window
 
-`a` on a `!` agent whose transcript holds an open AskUserQuestion of its main thread shows that
+`a` on a `!` agent whose transcript holds an open AskUserQuestion or a finished plan of its main thread shows that
 question in place of the board (#1506) and takes the answer (#1507). Beside the agent's screen (`w`) the answers stand in
 the box at its bottom instead, where they fit: one question, one answer to pick, no preview. The same keys work in both.
 
@@ -964,7 +964,8 @@ The question is open in the agent's pane all the time. The first answer counts, 
 an answer for up to an hour, while the agent's hook waits for it ([ask.md](ask.md#the-flow)). When none waits, the window is
 to read and `Enter` opens the pane: with `@cockpit_plugin_ask` off, after the hour (`Too late to answer here. Enter opens it`),
 and after ten minutes in a Claude Code whose settings still have the hook without its `timeout`, until `install.sh --hooks`
-brings it. A permission takes no answer on the board, and its box says `It asks for your OK. Enter opens it`.
+brings it. A permission other than a finished plan takes no answer on the board, and its box says
+`It asks for your OK. Enter opens it`.
 
 Two boards, as on a computer and a phone, show and change the same answer, as they do a message. The one that did not make
 the change says `Another board changed your answer`, and its cursor goes to what the other chose. When the change comes just
@@ -980,6 +981,21 @@ An answer by number alone closes by itself. What you type is in
 it. After tmux restarts the question is gone, so what the agent does not have of it goes to tmux's paste list. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
 ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
 place. When the question goes without your words, its pane closes, or you leave it with `esc` when it is too late, they are in tmux's paste list.
+
+**A finished plan** (#3467) has the same window, titled `Plan · from Lead`. The plan scrolls with `↑ ↓`, `PgUp`, `PgDn` and the
+wheel, and its answers stay in sight under it. They are the ones that Claude Code's own window in the pane has at that moment:
+
+| answer | the agent goes on |
+|--------|-------------------|
+| `Yes, and use auto mode`, or `Yes, auto-accept edits` where auto mode is not allowed | in the mode it names |
+| `Yes, manually approve edits` | and asks before each edit |
+| words that you type | with no yes: it gets them as the reason, and plans again |
+
+No answer is lit when the window opens, so an `Enter` by habit gives no yes. The board looks at the pane's window again as it
+sends. When your answer is not there any more it says `Its answers changed, so nothing was sent`, or `Its answers don't show in its pane now, so nothing was sent` when
+another view covers them. A plan that quotes Claude Code's question to you gets no answers on the board either. Other answers, as the one that turns on bypass permissions,
+are in the pane alone. Where the board can't read the window, or Code Mode is on, it shows the plan with no answers, and `Enter`
+opens the pane. The box beside the agent's screen has the plan's first line, and `a` shows the rest.
 
 The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
 questions the first row has the header of each, and the one on screen is blue and bold. Below

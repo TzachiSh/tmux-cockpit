@@ -1,9 +1,10 @@
-//! Giving the answer (#1507): what a person chose or typed for each question of a [`Popup`], in the window and in the box
-//! beside the agent's screen alike, its send with [`answer::put`], and what became of it. Typed words are in a file from the
-//! first letter on, so they outlive the board, and go to tmux's paste list when their question went without them.
+//! Giving the answer (#1507, #3467): what a person chose or typed for each question of a [`Popup`], or for a plan, in the
+//! window and in the box beside the agent's screen alike, its send with [`answer::put`], and what became of it. Typed
+//! words are in a file from the first letter on, so they outlive the board, and go to tmux's paste list when their question
+//! went without them.
 use super::answer::{self, Open, Refused, Reply};
-use super::model::Ask;
-use super::popup::{Popup, Step};
+use super::model::{Ask, Choice};
+use super::popup::{Popup, Step, UNLIT};
 use crate::board::both::{Both, LOCK_WAIT, Shared, lock, moved};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::vertical;
@@ -186,7 +187,7 @@ impl Popup {
             _ if self.lines() || self.sending() => Enters::Nothing,
             _ if self.ended.is_some() => Enters::Back,
             _ if !self.takes() => Enters::Opens,
-            _ if self.risks.is_some() => Enters::Nothing,
+            _ if self.risks.is_some() || self.row() == UNLIT => Enters::Nothing,
             _ => Enters::Gives,
         }
     }
@@ -201,9 +202,37 @@ impl Popup {
         self.ask.questions[self.step].options.len() + usize::from(self.writes())
     }
 
-    /// The row the cursor is on, the only place that says so: when its row goes, the last one that is left.
+    /// The row the cursor is on, the only place that says so: when its row goes, the last one that is left. [`UNLIT`] while it
+    /// is on none.
     pub(super) fn row(&self) -> usize {
-        self.cur[self.step].min(self.rows().saturating_sub(1))
+        match self.cur[self.step] {
+            UNLIT => UNLIT,
+            c => c.min(self.rows().saturating_sub(1)),
+        }
+    }
+
+    /// The row of question `i` that gave the reply `r`.
+    fn row_of(&self, i: usize, r: &Reply) -> usize {
+        let options = &self.ask.questions[i].options;
+        let yes = options.iter().position(|o| o.label == r.yes);
+        let pick = yes.or(r.picks.first().copied()).filter(|_| r.own.is_empty());
+        pick.map_or(options.len(), |p| p.min(options.len()))
+    }
+
+    /// Takes the answers to the plan that stand in its window `now`. The cursor stays on its words, and is on none once those
+    /// are gone.
+    fn offer(&mut self, now: &[Choice]) {
+        let had = &self.ask.questions[0].options;
+        if !self.ask.plan || had == now {
+            return;
+        }
+        let c = self.cur[0];
+        self.cur[0] = match had.get(c) {
+            Some(lit) => now.iter().position(|o| o == lit).unwrap_or(UNLIT),
+            None if c == UNLIT => UNLIT,
+            None => now.len(),
+        };
+        self.ask.questions[0].options = now.to_vec();
     }
 
     /// Whether an Enter now gives the last answer that is missing.
@@ -216,6 +245,8 @@ impl Popup {
     pub(super) fn look(&mut self) {
         let store = LocalStore::at_default_root();
         self.open = match (&store, &self.at) {
+            // a plan whose window in the pane has no answer that the board knows gets none here
+            _ if self.ask.plan && self.ask.questions[0].options.is_empty() => Open::No,
             (Some(s), Some(at)) => answer::open(s, at, &self.ask.use_id),
             _ => Open::No,
         };
@@ -232,7 +263,8 @@ impl Popup {
         if self.ended.is_some() {
             return None;
         }
-        if now.is_some_and(|a| a.use_id == self.ask.use_id) {
+        if let Some(now) = now.filter(|a| a.use_id == self.ask.use_id) {
+            self.offer(&now.questions[0].options);
             if self.both.unsaved {
                 self.with(|_| ());
             } else {
@@ -271,6 +303,7 @@ impl Popup {
             _ if !there => format!("{who} is gone"),
             _ if self.sent.is_some() && took.is_some() => format!("{who} had another answer first, so yours did not count"),
             _ if took.is_some() => format!("{who} has an answer, from its pane or another board"),
+            _ if self.ask.plan => format!("{who} has moved on: the plan is no longer open"),
             _ if now.is_some() => format!("{who} has moved on to another question"),
             _ => format!("{who} has moved on: the question is no longer open"),
         };
@@ -405,13 +438,18 @@ impl Popup {
                 let own = &self.given.own[self.step];
                 let to = vertical(own, self.caret, w, k.code == KeyCode::Up);
                 if to == self.caret || own.is_empty() {
-                    return (k.code == KeyCode::Down).then_some(Step::Stay);
+                    // the keys go on to the plan
+                    return (k.code == KeyCode::Down && !self.ask.plan).then_some(Step::Stay);
                 }
                 self.caret = to;
             }
             _ if self.past() && !self.on_own() => return None,
             _ if self.on_own() => {
                 self.change(|text, cur| edit(text, cur, k, ctrl, true));
+                // the arrows scroll a plan, so the numbers are the way back to its answers
+                if self.ask.plan && self.given.own[self.step].is_empty() && !self.past() {
+                    self.point(UNLIT);
+                }
                 return Some(Step::Chose);
             }
             KeyCode::Char(c @ '1'..='9') if !ctrl => {
@@ -459,11 +497,16 @@ impl Popup {
             (true, _) => Reply {
                 picks: self.given.picked[s].clone(),
                 own,
+                ..Reply::default()
             },
-            (false, true) => Reply { picks: vec![], own },
+            (false, true) => Reply { own, ..Reply::default() },
+            (false, false) if self.ask.plan => Reply {
+                yes: q.options.get(self.row()).map(|o| o.label.clone()).unwrap_or_default(),
+                ..Reply::default()
+            },
             (false, false) => Reply {
                 picks: vec![self.row()],
-                own: String::new(),
+                ..Reply::default()
             },
         };
         if reply == Reply::default() {
@@ -491,7 +534,10 @@ impl Popup {
         let store = LocalStore::at_default_root();
         let done = match (&sent, &store, &self.at) {
             _ if crate::data::readonly() => Err(Refused::Failed("COCKPIT_READONLY is set".into())),
-            (Some(_), Some(store), Some(at)) => answer::put(store, at, &self.ask.use_id, &replies),
+            (Some(_), Some(store), Some(at)) => match self.refuses(at, &replies) {
+                Some(why) => Err(why),
+                None => answer::put(store, at, &self.ask.use_id, &replies),
+            },
             (None, ..) => Err(Refused::Failed(
                 "two of its questions have the same text. Answer in the pane".into(),
             )),
@@ -505,12 +551,30 @@ impl Popup {
             }
             Err(Refused::Answered) => Went::Not("Another answer went out first, so this one did not".into()),
             Err(Refused::MovedOn) => Went::Not("It has moved on, so nothing was sent".into()),
+            Err(Refused::Changed) => Went::Not("Its answers changed, so nothing was sent".into()),
+            Err(Refused::Hidden) => Went::Not("Its answers don't show in its pane now, so nothing was sent".into()),
             Err(Refused::TooLate) => {
                 self.open = Open::Over;
                 Went::None
             }
             Err(Refused::Failed(why)) => Went::Not(format!("Not sent: {why}")),
         };
+    }
+
+    /// Why the plan's window in the pane does not take `replies`: the yes that the person saw is not there, or no answer is. A plan that is not open any more is for [`answer::put`] to say.
+    fn refuses(&self, at: &Path, replies: &[Reply]) -> Option<Refused> {
+        if !self.ask.plan || crate::data::transcript::open_ask(at).is_none_or(|o| o.use_id != self.ask.use_id) {
+            return None;
+        }
+        let Some(now) = crate::data::plan_answers(&self.pane, &self.ask.questions[0].text) else {
+            return Some(Refused::Failed("tmux didn't answer. Try again".into()));
+        };
+        let yes = replies.first().map_or("", |r| &r.yes);
+        match now.iter().any(|o| yes.is_empty() || o.label == yes) {
+            true => None,
+            false if now.is_empty() => Some(Refused::Hidden),
+            false => Some(Refused::Changed),
+        }
     }
 
     /// What stands under the answers, and whether it is bad news.
@@ -576,9 +640,8 @@ impl Shared for Popup {
         self.caret = moved(&was.own[self.step], &self.given.own[self.step], self.caret);
         // Enter takes the row the cursor is on, so it goes to what the other board chose
         for (i, now) in self.given.chosen.iter().enumerate().filter(|(i, now)| was.chosen[*i] != **now) {
-            let own = self.ask.questions[i].options.len();
             if let Some(r) = now {
-                self.cur[i] = r.picks.first().filter(|_| r.own.is_empty()).map_or(own, |&p| p.min(own));
+                self.cur[i] = self.row_of(i, r);
             }
         }
         if !self.on {
