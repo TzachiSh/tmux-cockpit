@@ -135,10 +135,11 @@ fn pane_num(id: &str) -> u64 {
     id.trim_start_matches('%').parse().unwrap_or(u64::MAX)
 }
 
-/// Where an agent stands on a board that is sorted now (#3281), `stuck` or not ([`stuck`]). One that ended waits on nobody.
-fn part_of(p: &Pane, stuck: bool) -> Part {
+/// Where an agent stands on a board that is sorted now (#3281), `calls` when it is [`stuck`] or [`Pane::calls_back`]. One
+/// that ended waits on nobody.
+fn part_of(p: &Pane, calls: bool) -> Part {
     match p.state {
-        _ if urgent(p) || stuck => Part::Needs,
+        _ if urgent(p) || calls => Part::Needs,
         _ if p.works() => Part::Running,
         State::Behind if !p.ended => Part::Behind,
         _ if p.here => Part::Here,
@@ -147,18 +148,19 @@ fn part_of(p: &Pane, stuck: bool) -> Part {
 }
 
 /// #3281: the agents as the board opens on them: who waits for you, then who failed,
-/// then who is [`stuck`], then who runs, then the rest, each part by session and window. The first nine get a digit, and
+/// then who is [`stuck`], then whose answer you have not seen, then who runs, then the rest, each part by session and window. The first nine get a digit, and
 /// those that are done only once the tiles show them ([`number_done`]).
-fn sorted(mut ps: Vec<Pane>, stuck: impl Fn(&Pane) -> bool) -> Vec<Pane> {
+fn sorted(mut ps: Vec<Pane>, calls: impl Fn(&Pane) -> bool) -> Vec<Pane> {
     for p in &mut ps {
-        p.part = part_of(p, stuck(p));
+        p.part = part_of(p, calls(p));
     }
     ps.sort_by_cached_key(|p| {
         let need = match p.state {
             _ if p.part != Part::Needs => 0,
             State::NeedsInput => 0,
             State::Error => 1,
-            _ => 2,
+            State::Behind => 2,
+            _ => 3,
         };
         let window = window(p).parse().unwrap_or(u64::MAX);
         (p.part, need, session(p).to_string(), window, pane_num(&p.id))
@@ -206,7 +208,7 @@ fn next_digit(last: &mut Option<u8>) -> u8 {
 /// digit of an agent that is gone goes to nobody else, as a finger may remember it.
 pub fn arrange(was: &[Pane], mut ps: Vec<Pane>, last: &mut Option<u8>, now: u64) -> Vec<Pane> {
     if last.is_none() {
-        let ps = sorted(ps, |p| stuck(p, now));
+        let ps = sorted(ps, |p| stuck(p, now) || p.calls_back(now));
         *last = (!ps.is_empty()).then(|| ps.iter().map(|p| p.num).max().unwrap_or(0));
         return ps;
     }
@@ -633,7 +635,11 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
         Some(_) if p.is_none() => vec![],
         Some(nav) => chrome::pairs(&[
             ("Enter", "open"),
-            if p.is_some_and(needs) { ("a", "answer") } else { ("", "") },
+            match p {
+                Some(p) if needs(p) => ("a", "answer"),
+                Some(p) if p.calls_back(nav.clock) => ("s", "seen"),
+                _ => ("", ""),
+            },
             ("i", "all details"),
             ("r", "changes"),
             ("w", if nav.live { "hide live" } else { "live" }),
@@ -647,8 +653,12 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
     } else if v.list.is_some_and(|n| n.live) && p.is_some() {
         ks.extend(chrome::pairs(&[(v.th.g.key_tab, "message"), ("esc", "close")]));
     } else if v.list.is_some() {
-        // short beside an answer, so that both fit 44 columns
-        let help = if p.is_some_and(needs) { "keys" } else { "signs and keys" };
+        // short beside a key for the agent, so that both fit 44 columns
+        let help = if ks.iter().any(|(k, _)| k == "a" || k == "s") {
+            "keys"
+        } else {
+            "signs and keys"
+        };
         ks.extend(chrome::pairs(&[("?", help), ("esc", "close")]));
     }
     // a kept filter: esc clears it before it closes anything (7.1)
@@ -1470,6 +1480,10 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
             "the same for 5 hours or more. It blinks like the ! until you open the pane, in the tabs and borders too",
         ),
         state(State::Done),
+        (
+            Span::styled(th.g.done, Style::new().fg(th.running)),
+            "in green: done for 5 hours or more, and you have not seen its answer",
+        ),
         state(State::Unknown),
         // the tabs alone show it
         (
@@ -1560,6 +1574,9 @@ pub enum Act {
     Done,
     /// `w`: show or hide the agent's screen (#3281)
     Live,
+    /// `s`, and `S` for all: you have seen the answer of a finished agent (#3482)
+    Seen,
+    AllSeen,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1753,6 +1770,22 @@ pub const KEYS: &[Key] = &[
         on: On::List,
     },
     Key {
+        keys: "s",
+        desc: "mark this finished agent as seen",
+        grp: Grp::Act,
+        acts: &[Act::Seen],
+        hint: "",
+        on: On::Both,
+    },
+    Key {
+        keys: "S",
+        desc: "mark all finished agents as seen",
+        grp: Grp::Act,
+        acts: &[Act::AllSeen],
+        hint: "",
+        on: On::Both,
+    },
+    Key {
         keys: "n p",
         desc: "next / previous session",
         grp: Grp::Move,
@@ -1845,6 +1878,8 @@ pub fn action(k: KeyEvent, list: bool) -> Option<Act> {
         C::Char('i') => Act::Info,
         C::Char('v') => Act::Layout,
         C::Char('L') => Act::Layouts,
+        C::Char('s') => Act::Seen,
+        C::Char('S') => Act::AllSeen,
         C::Char('?') => Act::Help,
         C::Char('q') | C::Esc => Act::Quit,
         C::Char(c) if extra(c).is_some() => Act::Extra(c),
@@ -3198,8 +3233,8 @@ fn rest_words(agents: &[&Pane], w: usize, th: &Theme) -> Vec<Span<'static>> {
 }
 
 /// The line at an edge of the list, for the rows `gone` that lie beyond it: `↓ 1 waits for you · 2 more · ✓ 4 done`. Who
-/// waits comes first, then who failed and who is [`stuck`]. In `w` cells these three are never cut: the done ones go first,
-/// then the count of the others, then words of the three. The done ones are named when their line is beyond too: those of
+/// waits comes first, then who failed, who is [`stuck`] and whose answer you have not seen. In `w` cells the first three are
+/// never cut: the done ones go first, then the count of the others, then words of the four, then the answers. The done ones are named when their line is beyond too: those of
 /// `gone`, or `rest`, all of them, while they are hidden.
 fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, now: u64, th: &Theme) -> Line<'static> {
     let line = gone.iter().any(|r| matches!(r, Row::Rest));
@@ -3208,14 +3243,16 @@ fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, now:
     let rest = if rest.is_empty() { its.as_slice() } else { rest };
     let many = |f: &dyn Fn(&Pane) -> bool| others.iter().filter(|p| f(p)).count();
     let (wait, failed, still) = (many(&needs), many(&|p| urgent(p) && !needs(p)), many(&|p| stuck(p, now)));
-    let more = others.len() - wait - failed - still;
+    let unseen = many(&|p| p.calls_back(now));
+    let more = others.len() - wait - failed - still - unseen;
     let dim = Style::new().fg(th.meta);
     let hours = fmt_age(SINCE[1]);
-    let calls = |waits: &str, quiet: &str| -> Vec<Span<'static>> {
+    let calls = |waits: &str, quiet: &str, not_seen: &str| -> Vec<Span<'static>> {
         let all = [
             (wait, format!("{wait} {waits}"), th.needs),
             (failed, format!("{failed} failed"), th.needs),
             (still, format!("{still} {quiet} {hours}"), th.behind),
+            (unseen, format!("{unseen} {not_seen}"), th.running),
         ];
         let shown = all.into_iter().filter(|(n, ..)| *n > 0);
         shown.map(|(_, text, color)| Span::styled(text, Style::new().fg(color))).collect()
@@ -3223,12 +3260,15 @@ fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, now:
     let sep = Span::styled(format!(" {} ", th.g.dot), dim);
     let head = Span::styled(format!(" {arrow} "), dim);
     let used = |parts: &[Span]| head.width() + parts.iter().map(|p| p.width() + sep.width()).sum::<usize>();
-    let whole = calls(waits(wait), "quiet for");
+    let whole = calls(waits(wait), "quiet for", "not seen");
     let mut parts = if used(&whole) <= w + sep.width() {
         whole
     } else {
-        calls(waits(wait).split(' ').next().unwrap_or_default(), "quiet")
+        calls(waits(wait).split(' ').next().unwrap_or_default(), "quiet", th.g.done)
     };
+    if unseen > 0 && parts.len() > 1 && used(&parts) > w + sep.width() {
+        parts.pop();
+    }
     let more = (more > 0).then(|| vec![Span::styled(format!("{more} more"), dim)]);
     let done = (line && !rest.is_empty()).then(|| {
         rest_words(
@@ -3861,6 +3901,69 @@ fn info(_id: &str) -> Option<String> {
 }
 
 // ------------------------------------------------ extra actions and the confirm (D8, D18)
+
+/// What `s` and `S` say where nothing is left to mark.
+const NONE_UNSEEN: &str = "nothing here that you have not seen";
+
+/// How long the board shows an agent's screen (`w`) before that counts as a look at its answer, so that a walk through
+/// the list marks none.
+const LOOK: Duration = Duration::from_secs(2);
+
+/// The answers that the person looked at on this board (#3482).
+#[derive(Default)]
+struct Looked {
+    /// each pane and its mark, so that a read from before the write doesn't bring the mark back
+    marks: Vec<(String, u64)>,
+    /// the agent whose screen shows, and since when
+    screen: Option<(String, Instant)>,
+}
+
+impl Looked {
+    /// The person looked at the agents `ids`: their marks go, here at once and in tmux. Only the mark the board showed goes
+    /// there, as a newer one is of an answer that came since.
+    fn at(&mut self, ps: &mut [Pane], ids: &[String]) {
+        let mut call: Vec<String> = Vec::new();
+        for p in ps.iter_mut().filter(|p| ids.contains(&p.id)) {
+            let Some(mark) = p.unseen.take() else { continue };
+            let opt = crate::hook::plugins::unseen::UNSEEN;
+            let when = format!("#{{==:#{{{opt}}},{mark}}}");
+            let unset = format!("set-option -pqu -t {} {opt}", p.id);
+            call.extend(["if-shell", "-F", "-t", &p.id, &when, &unset, ";"].map(String::from));
+            self.marks.push((p.id.clone(), mark));
+        }
+        if call.pop().is_none() {
+            return;
+        }
+        // beside the board, as tmux can take its time. A mark that stays comes up on the next board
+        std::thread::spawn(move || {
+            let call: Vec<&str> = call.iter().map(String::as_str).collect();
+            if let Err(e) = crate::data::tmux_write_said(&call) {
+                log(&format!("board could not mark an answer as seen: {e}"));
+            }
+        });
+    }
+
+    /// The panes of a new read, without the marks that are on their way out.
+    fn keep(&self, ps: &mut [Pane]) {
+        for p in ps {
+            if p.unseen
+                .is_some_and(|m| self.marks.iter().any(|(id, mark)| *id == p.id && *mark == m))
+            {
+                p.unseen = None;
+            }
+        }
+    }
+
+    /// The screen of agent `id` is on the board at `now`, or none is: whether it has been for [`LOOK`], with someone there, by
+    /// their last key or tap on this board at `key`.
+    fn shows(&mut self, id: Option<&str>, now: Instant, key: Instant) -> bool {
+        if self.screen.as_ref().map(|(s, _)| s.as_str()) != id {
+            self.screen = id.map(|id| (id.to_string(), now));
+        }
+        let there = now.duration_since(key).as_secs() < crate::hook::plugins::unseen::AT_KEYS;
+        there && self.screen.as_ref().is_some_and(|(_, at)| now.duration_since(*at) >= LOOK)
+    }
+}
 
 /// One board action beyond the key table: a key on an agent that exits with
 /// `<verb> %N` for the wrapper to run, or for a whole session where [`Extra::all`] is set.
@@ -5713,6 +5816,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // previews survive between snapshots, so a tile scrolled into view shows
     // its last capture instead of a false "capture failed"
     let mut seen: HashMap<String, Option<String>> = HashMap::new();
+    let mut looked = Looked::default();
+    // when someone last pressed a key or tapped here. They opened the board with one
+    let mut pressed = Instant::now();
     let (mut sel, mut top, mut loaded) = (0usize, 0usize, false);
     // a read of the panes worked once: before that nobody can say which conversations run
     let mut read_well = false;
@@ -5840,6 +5946,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let was_named = nav.page.and_then(|_| nav.pane(&panes)).map(|p| p.full_label().name(&th.g));
                 let was = std::mem::take(&mut panes);
                 s.panes.iter_mut().for_each(|p| p.here = p.id == active);
+                looked.keep(&mut s.panes);
                 let sorts = last_num.is_none();
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &was, &s.panes)) {
@@ -5948,6 +6055,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if read_well && list {
             let shown = nav.watched(&panes).filter(|_| nav.live).map(|p| p.id.clone());
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
+            let read = shown.filter(|id| matches!(seen.get(id), Some(Some(_))));
+            if looked.shows(read.as_deref(), Instant::now(), pressed)
+                && let Some(id) = read.filter(|id| panes.iter().any(|p| p.id == *id && p.not_seen()))
+            {
+                looked.at(&mut panes, &[id]);
+                dirty = true;
+            }
             if let Some(said) = nav.msg.note() {
                 note = Some(Note::failed(said, Instant::now()));
             // one that says what went wrong stays until it is read, and so does the one told before: this one
@@ -6080,6 +6194,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
         };
         if got.is_none() && !(wait.over() && wait.takes_tap()) {
             wait.no_input(ms(), crate::backend::wake_unread());
+        }
+        if !matches!(got, None | Some(Input::Nothing)) {
+            pressed = Instant::now();
         }
         // a push only pulls the next fetch forward, so a missed wake costs one
         // second and never a hang; a resize to a new size recaptures now
@@ -6406,6 +6523,18 @@ pub fn run(o: &Opts) -> Option<Exit> {
             (Act::Done, _) if nav.page.is_some() => {}
             (Act::Done, _) => nav.toggle_done(&panes),
             (Act::Next, Some(p)) if list && nav.live && nav.page.is_none() && !needs(p) => nav.msg.enter(),
+            (Act::Seen | Act::AllSeen, _) => {
+                let all = a == Act::AllSeen;
+                let ids: Vec<String> = panes
+                    .iter()
+                    .filter(|p| p.not_seen() && (all || p.id == id))
+                    .map(|p| p.id.clone())
+                    .collect();
+                if ids.is_empty() {
+                    note = Some(Note::timed(NONE_UNSEEN.into(), SHORT_NOTE, Instant::now()));
+                }
+                looked.at(&mut panes, &ids);
+            }
             (Act::Live, _) => {
                 nav.toggle_live(&panes);
                 // no screen from before it was hidden shows as live

@@ -186,6 +186,32 @@ fn who_waits_is_on_top_and_no_row_moves() {
     let left = board::arrange(&[], left, &mut None, NOW);
     assert_eq!(shown(&left, false)[..6], ["%3", "%7", "%11", "%23", "%24", "Gap"]);
     assert_eq!(shown(&left, false)[12..14], ["%21", "%22"]);
+    // #3482: under those stands who finished 5 hours ago with an answer that nobody has looked at, also once its claude was
+    // restarted. A later turn of another agent's counts the hours again
+    let answer = |id: &str, state: &str, ended: u64, last: Option<u64>| {
+        let mut p = pane(id, "api:9", "night", state);
+        (p.unseen, p.turn) = (Some(NOW - ended * 3600), (None, last.map(|h| NOW - h * 3600)));
+        p
+    };
+    let mut done = fleet();
+    done.extend([
+        answer("%31", "done", 4, Some(4)),
+        answer("%32", "done", 6, Some(6)),
+        answer("%33", "done", 9, Some(1)),
+        answer("%34", "", 6, None),
+        answer("%35", "running", 9, None),
+        quiet("%36", 6, None),
+    ]);
+    let mut last_num = None;
+    let up = board::arrange(&[], done.clone(), &mut last_num, NOW);
+    assert_eq!(shown(&up, false)[..7], ["%3", "%7", "%11", "%36", "%32", "%34", "Gap"]);
+    // while the board is open nobody comes up, and one that was looked at keeps its row
+    let hour = NOW + 3600;
+    done.iter_mut().filter(|p| p.id == "%32").for_each(|p| p.unseen = None);
+    let still = board::arrange(&up, done.clone(), &mut last_num, hour);
+    assert_eq!(shown(&still, true), shown(&up, true));
+    let next = board::arrange(&[], done, &mut None, hour);
+    assert_eq!(shown(&next, false)[..7], ["%3", "%7", "%11", "%36", "%31", "%34", "Gap"]);
     // coming back to a done one shows them on this board, and the choice for the next one stays
     let mut nav = board::Nav::new(String::new());
     nav.reveal(&ps, "%9".into());

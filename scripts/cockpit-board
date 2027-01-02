@@ -314,7 +314,12 @@ while :; do
     # under set -u; no `|| exit`, as read fails on an unterminated line it did assign.
     verb='' target='' rest=''
     read -r verb target rest 2>/dev/null < "$f"
-    [ -n "$verb" ] || exit 0                 # nothing chosen: the ordinary q
+    # nothing chosen, the ordinary q: the pane under the board is in front again (#3482)
+    if [ -z "$verb" ]; then
+        under=$(tmux display-message -p -c "$CLIENT" '#{pane_id}' 2>/dev/null)
+        is_pane "$under" && tmux run-shell -C -t "$under" '#{E:@cockpit_seen_mark}' 2>/dev/null
+        exit 0
+    fi
     bad=
     # #2671: restart alone takes more targets, each a pane id, as R for a session names several
     more=()
@@ -338,6 +343,7 @@ while :; do
                 tmux select-window -t "$target" 2>/dev/null
                 tmux select-pane   -t "$target" 2>/dev/null
                 tmux run-shell -C -t "$target" '#{E:@cockpit_opened_mark}' 2>/dev/null
+                tmux run-shell -C -t "$target" '#{E:@cockpit_seen_mark}' 2>/dev/null
                 exit 0
             fi
             ;;
