@@ -114,6 +114,9 @@ pub(crate) struct Tells {
     /// The word of what it does and its time.
     pub head: Line<'static>,
     pub text: Vec<Line<'static>>,
+    /// How many of the rows of `text` hold the question or the reason of one that waits for the person, its choices not
+    /// counted. `None` for one that does not wait.
+    pub needs: Option<usize>,
     /// What waits or runs beside that.
     pub more: Vec<Line<'static>>,
 }
@@ -143,6 +146,7 @@ pub(crate) fn tells(p: &Pane, now: u64, w: usize, th: &Theme) -> Tells {
             w,
         ),
         text: rows_of(&s, usize::MAX, w, th),
+        needs: (s.color == th.needs).then(|| wrap(&s.text, w).len()),
         more: n.map(|n| Line::styled(n, meta)).into_iter().chain(beside).collect(),
     }
 }

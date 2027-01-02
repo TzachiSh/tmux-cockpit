@@ -1,6 +1,6 @@
 //! What the agent of the panel's pane does (#3312), for `/doing`. It is the board's own read of the agents, on a thread of
 //! its own, so a slow tmux holds up no key. The thread reads again each second while this is held, and ends with it.
-use crate::data::{self, Pane, Reads};
+use crate::data::{self, Pane, Reads, agents};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::Duration;
 
@@ -14,13 +14,15 @@ pub struct Doing {
     reads: Receiver<Told>,
     /// Nothing is sent: the thread ends once this is dropped.
     _held: Sender<()>,
+    /// No read waits for claude's list of its sessions, which comes in for a later one.
+    _agents: agents::Background,
     told: Option<Told>,
 }
 
 impl Doing {
     pub fn of(pane: &str) -> Doing {
         let ((tx, reads), (held, ends)) = (channel(), channel::<()>());
-        let pane = pane.to_string();
+        let (pane, agents) = (pane.to_string(), agents::Background::start());
         std::thread::spawn(move || {
             while tx.send(read(&pane)).is_ok() {
                 // the commands whose start the read did not find, for the next one
@@ -33,6 +35,7 @@ impl Doing {
         Doing {
             reads,
             _held: held,
+            _agents: agents,
             told: None,
         }
     }

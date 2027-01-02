@@ -86,7 +86,7 @@ pub fn lookups() -> usize {
 static RECENT: Mutex<Vec<(u32, Instant)>> = Mutex::new(Vec::new());
 const RECENT_FOR: Duration = Duration::from_secs(3);
 
-/// The board runs the lookup on a thread; anything else waits for it.
+/// The board and the panel's `/doing` run the lookup on a thread; anything else waits for it.
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 /// For a test: the board's mode on or off without the guard.
@@ -94,8 +94,8 @@ pub fn set_background(on: bool) {
     BACKGROUND.store(on, Ordering::Relaxed);
 }
 
-/// Held by the board for its whole run: it turns the background lookup on, and
-/// dropping it kills each lookup still running, as a quit mid-call must.
+/// Held by the board for its whole run, and by the panel's `/doing` while it is open: it turns the background lookup on, and
+/// dropping it kills each lookup still running, as a quit mid-call must. The mode stays on.
 pub struct Background;
 
 impl Background {
@@ -583,7 +583,7 @@ impl State {
 }
 
 /// The session the last answer gave for one of `lineage`'s pids, or empty. On the
-/// board it never waits: a pid the cache does not know goes on the list [`flush`]
+/// board and in `/doing` it never waits: a pid the cache does not know goes on the list [`flush`]
 /// asks about. Elsewhere it asks now, once a minute at most, and waits.
 /// `lineage` is `(pid, comm)`; the agent pids are the ones whose comm is an
 /// agent's, else the first (the pane's own).

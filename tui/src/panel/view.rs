@@ -228,8 +228,10 @@ struct Body {
     /// Where each line of the list of what changed under an answer starts, its heading first, and where the list
     /// ends. Empty with no list.
     list: Vec<usize>,
-    /// How many of the first `lines` give way, from the last one up, where the rest needs the room.
-    gives: usize,
+    /// The `lines` that give way where there are more than the room takes, the first range first: from its last row up,
+    /// until so many are left. A range that keeps none goes as a whole. Each counts the rows as they are once those
+    /// before it gave all they have.
+    gives: Vec<(Range<usize>, usize)>,
     /// Line ranges a tap selects or picks.
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
@@ -863,7 +865,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         count: false,
         more: false,
         list: vec![],
-        gives: 0,
+        gives: vec![],
         taps: vec![],
         cells: vec![],
     };
@@ -965,8 +967,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 (_, r) => r.map_or_else(Default::default, |r| (r.model.clone(), r.words())),
             };
             b.lines = own(app, g, words, w, value);
-            b.gives = b.lines.len();
+            let n = b.lines.len();
             b.lines.push(plain(""));
+            // the empty row under them goes too
+            b.gives = vec![(0..n, 1), (0..n.min(1) + 1, 0)];
             let does = match run.map(|r| &r.flow) {
                 _ if reuse.is_some() => "reading your text",
                 Some(f @ Flow::Write { .. }) if app.explores(f) => "reading the folder, then writing",
@@ -1229,13 +1233,20 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     let tells = crate::board::tells(p, crate::data::sessions::now(), w, th);
                     b.head.push(tells.head);
                     b.lines = tells.text;
-                    // a long text ends where the rest needs the room
-                    b.gives = b.lines.len();
+                    let text = b.lines.len();
                     b.lines.extend(tells.more);
                     if !p.asked.is_empty() {
+                        let at = b.lines.len();
                         b.lines.extend([plain(""), styled("You asked", meta)]);
-                        b.lines.extend(many(&p.asked, w, "", value));
+                        b.lines.extend(own(app, g, &p.asked, w, value));
+                        b.gives.push((at + 2..b.lines.len(), 1));
+                        if tells.needs.is_some() {
+                            b.gives.push((at..at + 3, 0));
+                        }
                     }
+                    // a long question leaves room for its choices
+                    let asks = tells.needs.unwrap_or(0);
+                    b.gives.extend([(0..asks, 2), (0..text - asks + asks.min(2), 1)]);
                 }
             }
             b.footer = pills(&[("Enter", &does), help, ("esc", "back")]);
@@ -2266,13 +2277,17 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if let Some(top) = app.window_at() {
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
-    let over = b.lines.len().saturating_sub(room);
-    if b.gives > 0 && over >= b.gives {
-        // the empty row under them goes too
-        b.lines.drain(..=b.gives);
-    } else if over > 0 && b.gives > 0 {
-        let keep = b.gives - over;
-        b.lines.drain(keep..b.gives);
+    for (rows, least) in std::mem::take(&mut b.gives) {
+        let over = b.lines.len().saturating_sub(room);
+        if over == 0 || rows.len() <= least {
+            continue;
+        }
+        if least == 0 {
+            b.lines.drain(rows);
+            continue;
+        }
+        let keep = rows.start + least.max(rows.len().saturating_sub(over));
+        b.lines.drain(keep..rows.end);
         let last = &mut b.lines[keep - 1];
         let t: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
         let st = last.spans.first().map_or(last.style, |s| s.style);

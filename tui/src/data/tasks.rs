@@ -80,7 +80,7 @@ pub(super) fn landed(path: &str, fold: u64) -> Landed {
     got.filter(|(of, _)| *of == fold).map(|(_, l)| l).unwrap_or_default()
 }
 
-/// Starts to look for what the last read asked. The board calls it once its rows are handed over, and no one-shot read does.
+/// Starts to look for what the last read asked. The board and the panel's `/doing` call it once what they read is handed over, and no one-shot read does.
 pub fn start() {
     let mut d = desk();
     if d.busy || d.todo.is_empty() {
