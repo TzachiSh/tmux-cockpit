@@ -3937,6 +3937,53 @@ mb kill-server >/dev/null 2>&1
 unset -f mb mb_open mb_got mb_agent mbf
 fi
 
+echo "== cockpit-board: an Enter right after an answer opens no pane (#3484) =="
+# The board opened with its key in a real client, and the hook of each ask waits for its answer. The agents are stand-ins:
+# their rows, the plan's window and the end of an ask are written here.
+if need_tmux "an Enter after an answer"; then :; else
+EI="cockpit-ei-$$"; EO="cockpit-eo-$$"; SOCKS="$SOCKS $EI $EO"; EID=$(mktmpd); mkdir -p "$EID/.claude/projects/p" "$EID/state"
+ei() { "$TMUX_REAL" -L "$EI" "$@" 2>/dev/null; }
+printf ' Would you like to proceed?\n\n ❯ 1. Yes, and use auto mode\n   2. Yes, manually approve edits\n   3. Tell Claude what to change\n\n ctrl+g to edit in Vim · p.md · esc to cancel\n' > "$EID/plan"
+HOME="$EID" XDG_STATE_HOME="$EID/state" ei -f /dev/null new-session -d -s one -x 100 -y 40 'exec sleep 3600'
+ei set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN"
+ei run-shell "$DIR/cockpit.tmux"
+"$TMUX_REAL" -L "$EO" -f /dev/null new-session -d -s o -x 100 -y 40 \
+    "exec env -u TMUX $(tq "$TMUX_REAL") -L $EI attach -t =one" >/dev/null 2>&1
+until_out '?*' ei list-clients -F x >/dev/null
+ei_at() { ei list-clients -F '#{window_index}'; }
+ei_hook() { feed "$2"$'\n' env HOME="$EID" XDG_STATE_HOME="$EID/state" TMUX="$SOCKDIR/$EI,0,0" TMUX_PANE="$EIP" \
+    CLAUDE_PID="$EIC" "$DIR/scripts/agent-state" "$1" 2>/dev/null; }
+ei_answer() {                 # <tool> <its input> <n>: where the client is after an answer and four Enters, and then after one more
+    local id="1111111$3-2222-4333-8444-555555555555" f got pay
+    f="$EID/.claude/projects/p/$id.jsonl"
+    EIP=$(ei new-window -d -P -F '#{pane_id}' -t "=one:$3" "cat $(tq "$EID/plan"); exec -a claude sleep 3600")
+    EIC=$(ei display-message -p -t "$EIP" '#{pane_pid}')
+    until_cap "$EI" "$EIP" '*esc to cancel*'
+    printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_%s","name":"%s","input":%s}]}}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$3" "$1" "$2" > "$f"
+    pay="\"session_id\":\"$id\",\"transcript_path\":\"$f\",\"cwd\":\"$EID\""
+    ei_hook session "{$pay,\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"go\"}"
+    ei_hook needs-input "{$pay,\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"$1\",\"tool_input\":$2}" > "$EID/out$3" &
+    "$TMUX_REAL" -L "$EO" send-keys -t =o: C-b w; until_cap "$EO" =o: '*Board*1 waits for you*'
+    "$TMUX_REAL" -L "$EO" send-keys -t =o: a; until_cap "$EO" =o: '*1-2 pick*'
+    sleep 1                   # an Enter right after the window opened is one still held
+    "$TMUX_REAL" -L "$EO" send-keys -t =o: 1 Enter; until_file "$EID/out$3" '*"allow"*' && got=answered
+    printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_%s","content":"ok"}]}}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$3" >> "$f"
+    ei_hook post-tool "{$pay,\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"$1\"}"
+    until_cap "$EO" =o: '*Board  1 working*' || got+=" not closed"
+    sleep 0.9                 # past the wait that every new screen has
+    "$TMUX_REAL" -L "$EO" send-keys -t =o: Enter Enter Enter Enter; sleep 0.3
+    got+=", at $(ei_at)"; sleep 1.5
+    "$TMUX_REAL" -L "$EO" send-keys -t =o: Enter; until_out "$3" ei_at >/dev/null
+    printf '%s' "$got, then at $(ei_at)"; ei select-window -t =one:0; ei kill-pane -t "$EIP"; }
+is "four Enters after an answer to a question or a plan leave the pane closed, and one 2 seconds later opens it" \
+    "answered, at 0, then at 1|answered, at 0, then at 2" \
+    "$(ei_answer AskUserQuestion '{"questions":[{"question":"Which colour?","header":"Colour","multiSelect":false,"options":[{"label":"Red","description":""},{"label":"Blue","description":""}]}]}' 1)|$(ei_answer ExitPlanMode '{"plan":"Paint it","planFilePath":"/p.md"}' 2)"
+ei kill-server; "$TMUX_REAL" -L "$EO" kill-server >/dev/null 2>&1
+unset -f ei ei_at ei_hook ei_answer
+fi
+
 echo "== cockpit-board: one call to GitHub for two boards, and no wait for it (#3439) =="
 # Two real boards on one server, and a gh that logs its call and hangs, then one that answers. One agent's branch was pushed
 # and ended as 14, the other's was never pushed, and the first agent named 12.

@@ -1382,7 +1382,8 @@ pub struct Pane {
     pub msg: String,
     pub sess: String,
     /// The conversation that the pane's claude runs, also behind another program ([`conversation`]), or with no
-    /// claude named, that of a row that has not ended (`sess`). Empty with none.
+    /// claude named, that of a row that has not ended: its job's, or the one found for an agent with none of
+    /// cockpit's hooks. Empty with none.
     pub holds: String,
     /// `@cockpit_claude_pid`, the claude its hooks named ([`agents::named_now`])
     pub claude: String,
@@ -3444,6 +3445,10 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         let named = !p.sess.is_empty();
         if !named && !p.other {
             p.sess = find_session(&p.pid, &mut procs_t);
+            // an agent with none of cockpit's hooks names no claude: the session found for it is what it runs
+            if p.holds.is_empty() && !p.ended {
+                p.holds = p.sess.clone();
+            }
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
         if !read_subs && !p.other {
@@ -3591,9 +3596,10 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             State::NeedsInput if other && !msg.is_empty() => format!("claude, stopped behind it: {msg}"),
             _ => own(msg),
         },
-        // an agent with none of cockpit's hooks names no claude, and a job is seen through its viewer: the row's
-        // own session stands for them while the row has not ended
-        holds: conversation(f).unwrap_or_else(|| if gone { String::new() } else { sess.clone() }),
+        // a job is seen through its viewer, which names no claude: the job's session stands for it while the row
+        // has not ended. Never the pane's @cockpit_session with no claude named, which an ended one left there.
+        // `list_fleet` adds the session it finds for an agent with none of cockpit's hooks
+        holds: conversation(f).unwrap_or_else(|| if gone { String::new() } else { f[Field::JobSess.i()].into() }),
         sess,
         claude: agents::named_now(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]).into(),
         claude_cmd: f[Field::AgentCmd.i()].into(),
