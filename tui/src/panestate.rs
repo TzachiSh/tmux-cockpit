@@ -867,9 +867,11 @@ const AFTER: &str = "#{?#{m:* [0-9]*,#{@cockpit_turn}},#{?#{@cockpit_behind},beh
 const ROOM: &str = "#{e|<:#{n:@cockpit_behind},2500}";
 
 /// The value of [`BEHIND`] with `line` at its end, as a format. With no [`ROOM`] the oldest entry goes for it, and the
-/// record says that it is cut.
+/// record says how many are left out.
 fn added(line: &str) -> String {
-    format!("#{{?{ROOM},#{{{BEHIND}}},#{{s/^[|]?(more [^|]*[|])?[^|]*/more - - 1/:{BEHIND}}}}}|{line}")
+    let n = format!("#{{?#{{m:more *,#{{{BEHIND}}}}},#{{s/^more - - ([0-9]+).*$/\\1/:{BEHIND}}},0}}");
+    let rest = format!("#{{s/^[|]?(more [^|]*[|])?[^|]*//:{BEHIND}}}");
+    format!("#{{?{ROOM},#{{{BEHIND}}},more - - #{{e|+:1,{n}}}{rest}}}|{line}")
 }
 
 /// `b` added to [`BEHIND`], for the Stop to find its start. Its id is plain, as it goes into a format. It ends with tmux's `;`.

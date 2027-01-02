@@ -3535,7 +3535,10 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             State::Running | State::NeedsInput => {
                 use crate::behind::Kind;
                 let mut all = crate::behind::newest(&own(f[Field::Behind.i()].into()));
-                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow));
+                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow | Kind::More));
+                if all.first().is_some_and(|b| b.kind == Kind::More) {
+                    all.clear();
+                }
                 all
             }
             _ => Vec::new(),
