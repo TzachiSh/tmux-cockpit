@@ -4,7 +4,7 @@ use super::action::{Hidden, held, sanitize, sent, under, under_box};
 use super::again::{About, Again};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, Repo, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
-use super::commands::{self, Command};
+use super::commands::{self, Row, Runs};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, Part, RefItem, Role, Turn, build_refs, parts, redact_screen, ref_items};
 use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
@@ -550,6 +550,10 @@ pub struct Of {
 
 /// What a call costs, in short and as a sentence.
 type Cost = (&'static str, &'static str);
+/// The name of what puts the box's words in the pane.
+pub const AS_IS: &str = "Put my words in as they are";
+/// What opening an earlier prompt does.
+const OPENS: &str = "Opens the text, to put in this pane, send, copy or edit.";
 const COST: Cost = ("1 paid call", "One paid call.");
 /// The same where Claude may ask with no questions left, as the panel then asks once more by itself.
 const COST_TWO: Cost = ("1 or 2 paid calls", "One paid call, or two if Claude still asks.");
@@ -1014,6 +1018,9 @@ pub struct App {
     /// The Saved prompts list, from when it opens until its way back to the box: what is opened from it
     /// goes back to it.
     pub saved: Option<List>,
+    /// The earlier prompts that the line in the box looks in, also while one of them or the last prompt is open: that
+    /// goes back to the box.
+    pub found: Option<List>,
     /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// Where the last frame drew each word that can be picked.
@@ -1128,6 +1135,7 @@ impl App {
             filled: String::new(),
             again: None,
             saved: None,
+            found: None,
             fill: None,
             unfinished: None,
             wrapped: RefCell::default(),
@@ -1613,7 +1621,13 @@ impl App {
                 let Some(l) = &mut self.saved else { return };
                 (l.sel, self.lit) = (i, 0);
             }
-            View::Compose if self.list.is_some() => (self.list, self.lit) = (Some(i), 0),
+            View::Compose if self.list.is_some() => {
+                match &mut self.found {
+                    Some(l) => l.sel = i,
+                    None => self.list = Some(i),
+                }
+                self.lit = 0;
+            }
             // the first tap picks a word, and the next one takes all up to it
             View::Words { from, tapped, .. } => {
                 let (a, more) = (*from, *tapped);
@@ -1712,7 +1726,7 @@ impl App {
         // only Tabs before an Enter are a person's on their way to a button, also beside a box, and so is
         // an Enter with no text on a list
         let alone = self.last.size() == Size::Alone;
-        let list = self.commands().is_some();
+        let list = self.lists();
         let boxed = !alone && self.types().is_some() && !(list && commands::looks(&self.draft));
         let into_box = boxed && (text || self.lit == 0 && !list && self.view != View::Saved);
         if near && !self.quit && self.presses(k) && !into_box {
@@ -1922,7 +1936,7 @@ impl App {
             tiny: self.tiny,
             tablet: self.tablet,
             last: self.last.size(),
-            list: self.commands().is_some(),
+            list: self.lists(),
         }
     }
 
@@ -1957,12 +1971,15 @@ impl App {
     /// its box made the difference.
     pub fn frame(&mut self, now: u64) {
         self.wait.frame(self.shown(), now, self.first_guard);
-        let rows = |(_, all): (usize, Vec<&Command>)| {
+        let rows = self.lists().then(|| {
             let mut h = DefaultHasher::new();
-            all.iter().for_each(|c| c.name.hash(&mut h));
+            self.found.as_ref().map(List::found).hash(&mut h);
+            for r in self.commands().map_or(vec![], |x| x.1) {
+                if let Row::Command(c) = r { c.name } else { "" }.hash(&mut h);
+            }
             h.finish()
-        };
-        self.wait.list(self.commands().map(rows), now);
+        });
+        self.wait.list(rows, now);
         // the "too small" card and the help overlay are drawn in the body's place (#1269)
         if matches!(self.view, View::Answer { .. })
             && self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain)
@@ -1981,7 +1998,12 @@ impl App {
     pub fn ticks(&self) -> bool {
         let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
         let out = self.req.is_some() || self.building.is_some() || (self.pending && self.list_wait);
-        let lists = self.view == View::Saved && self.saved.as_ref().is_some_and(|l| l.waits);
+        let list = match self.view {
+            View::Saved => &self.saved,
+            View::Compose => &self.found,
+            _ => &None,
+        };
+        let lists = list.as_ref().is_some_and(|l| l.waits);
         out || lists || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
 
@@ -2200,7 +2222,7 @@ impl App {
     fn on_picked(&self, k: &KeyEvent) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // Enter in one of these boxes, or on a button under it, acts on no row
-        let typed = self.commands().is_none()
+        let typed = !self.lists()
             && matches!(
                 self.view,
                 View::Compose | View::Input { .. } | View::Fill | View::Change | View::Name
@@ -2426,6 +2448,7 @@ impl App {
     fn settle(&mut self, was: std::mem::Discriminant<View>, said: u64) {
         // text that comes back or is pasted later opens no list
         self.list = self.list.filter(|_| self.view == View::Compose && !self.draft.is_empty());
+        self.look_in_earlier();
         if std::mem::discriminant(&self.view) != was {
             self.lit = self.first_lit();
             self.last.lit = None;
@@ -2731,6 +2754,7 @@ impl App {
         self.cap_note(dropped);
         self.keep_undo();
         self.typed();
+        self.look_in_earlier();
     }
 
     /// The last frame's body rows and line count, so a stored offset is always
@@ -2955,16 +2979,13 @@ impl App {
     /// Reads the templates and the earlier prompts and lists them. A list that is there keeps its search
     /// and its picked row, unless `select` names another.
     fn open_saved(&mut self, select: Option<&Key>) {
+        self.found = None;
         let (project, waits) = self.project_yet();
         let templates = match &self.templates {
             Some(d) => shelf::list(d, project.as_deref().ok()),
             None => Err("HOME and XDG_CONFIG_HOME name no folder".into()),
         };
-        let kept = match &self.history {
-            Some(Ok(d)) => history::list(d),
-            Some(Err(why)) => Err(why.clone()),
-            None => Ok(vec![]),
-        };
+        let kept = self.earlier();
         let unlisted = project.err().filter(|_| !waits);
         let unlisted = unlisted.map(|why| format!("only the ones for every project are here: {why}"));
         // each earlier prompt is read, so one that is not there was deleted or fell out
@@ -3628,11 +3649,17 @@ impl App {
             None => None,
         };
         let Some(e) = e else { return };
+        let from = self.saved.as_ref().and_then(List::project);
+        self.open_entry(e, from);
+    }
+
+    /// Opens the earlier prompt `e`, `from` the project of that name.
+    fn open_entry(&mut self, e: history::Entry, from: Option<String>) {
         self.end_run();
         self.last_step = None;
         let (dir, repo) = (e.dir.as_str(), e.repo.as_deref());
         let other = !Project { dir, repo }.same(self.pane_project());
-        let from = self.saved.as_ref().and_then(List::project).filter(|_| other);
+        let from = from.filter(|_| other);
         self.entry = Some((e.dir, e.repo, from));
         self.view = if e.steps.is_empty() {
             View::Result {
@@ -3738,19 +3765,106 @@ impl App {
         Some((cut_prefill(clean.trim_end()), ask_ref))
     }
 
-    /// The lit command and the rows of the list, while it is open and the typed line has any.
-    pub fn commands(&self) -> Option<(usize, Vec<&'static Command>)> {
-        let all = self.list.map(|_| self.named()).filter(|all| !all.is_empty())?;
+    /// The lit row and the rows of the list, while it is open and the typed line has any. None while it is one of
+    /// earlier prompts.
+    pub fn commands(&self) -> Option<(usize, Vec<Row>)> {
+        let all = self.list.filter(|_| self.found.is_none()).map(|_| self.named());
+        let all = all.filter(|all| !all.is_empty())?;
         Some((self.list?.min(all.len() - 1), all))
     }
 
-    /// The commands for the line in the box.
-    fn named(&self) -> Vec<&'static Command> {
+    /// Whether the line in the box has a list under it.
+    pub fn lists(&self) -> bool {
+        self.commands().is_some() || self.list.is_some() && self.found.is_some()
+    }
+
+    /// Whether the line in the box is for cockpit: its list has more than the row that puts it in the pane.
+    pub fn asks_cockpit(&self) -> bool {
+        self.lists() && !self.commands().is_some_and(|(_, all)| matches!(all[..], [Row::AsIs]))
+    }
+
+    /// The rows for the line in the box.
+    fn named(&self) -> Vec<Row> {
         if self.view == View::Compose {
-            commands::fits(&self.draft)
+            commands::rows(&self.draft, self.on_claude())
         } else {
             vec![]
         }
+    }
+
+    fn earlier(&self) -> Result<Vec<history::Kept>, String> {
+        match &self.history {
+            Some(Ok(d)) => history::list(d),
+            Some(Err(why)) => Err(why.clone()),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// The earlier prompts under the box are those with the words of its line, while its list is open.
+    fn look_in_earlier(&mut self) {
+        if self.view != View::Compose {
+            return;
+        }
+        let Some(words) = self.list.and_then(|_| commands::search(&self.draft)) else {
+            return self.found = None;
+        };
+        let waits = !self.git_ended();
+        if self.found.as_ref().is_none_or(|l| l.waits && !waits) {
+            let mut l = List::earlier(self.earlier(), self.pane_project(), crate::data::sessions::now());
+            l.waits = waits;
+            if let Some(was) = &self.found {
+                l.like(was);
+            }
+            self.found = Some(l);
+        }
+        if let Some(l) = &mut self.found {
+            l.search(words);
+        }
+    }
+
+    /// Opens the newest prompt of this project, or says why there is none.
+    fn open_last(&mut self) {
+        let mut l = List::earlier(self.earlier(), self.pane_project(), crate::data::sessions::now());
+        match l.last(self.pane_project()) {
+            Some(key) => {
+                l.pick(&key);
+                self.found = Some(l);
+                self.open_found();
+            }
+            None => {
+                let (project, waits) = self.project_yet();
+                let why = project.err().filter(|_| waits);
+                self.say(Level::Info, why.unwrap_or("No prompt was written here yet.".into()));
+            }
+        }
+    }
+
+    /// A command of the list opens something in the box's place.
+    fn leave_box(&mut self) {
+        // words that the command doesn't take stay for the prompt they may be, and a search for the way back
+        if !commands::words(&self.draft) && commands::search(&self.draft).is_none() {
+            (self.draft, self.cur) = Default::default();
+        }
+        self.list = None;
+        // nothing leads back from the command to the answer under the box, so that is the last answer now
+        if self.compose_back.take().is_some() {
+            self.end_run();
+        }
+    }
+
+    /// Opens the picked one of the earlier prompts that were found.
+    fn open_found(&mut self) {
+        let picked = self.found.as_ref().and_then(|l| Some((l.entry()?.clone(), l.project())));
+        if let Some((e, from)) = picked {
+            self.leave_box();
+            self.open_entry(e, from);
+        }
+    }
+
+    /// From an earlier prompt that the box opened back to the box, and to the list that its line has.
+    fn leave_found(&mut self) {
+        (self.entry, self.view) = (None, View::Compose);
+        self.list = commands::search(&self.draft).map(|_| 0);
     }
 
     fn open_list(&mut self) {
@@ -3765,13 +3879,20 @@ impl App {
 
     fn compose_key(&mut self, k: KeyEvent, ctrl: bool) {
         self.note = None;
-        if let Some((sel, all)) = self.commands() {
+        if self.lists() {
+            let (sel, n) = self.commands().map_or((0, 1), |(sel, all)| (sel, all.len()));
             match k.code {
+                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if self.found.is_some() => {
+                    self.lit = 0;
+                    let page = self.room;
+                    self.found.as_mut().map(|l| l.moved(k.code, page));
+                    return;
+                }
                 KeyCode::Up | KeyCode::Down => {
                     let to = if k.code == KeyCode::Up {
                         sel.saturating_sub(1)
                     } else {
-                        (sel + 1).min(all.len() - 1)
+                        (sel + 1).min(n - 1)
                     };
                     return (self.list, self.lit) = (Some(to), 0);
                 }
@@ -3841,6 +3962,15 @@ impl App {
 
     pub fn on_claude(&self) -> bool {
         usual(&self.cap) == OutType::Prompt
+    }
+
+    /// What putting the box's words in the pane does.
+    fn as_is_line(&self) -> String {
+        let place = if self.on_claude() { "Claude's box" } else { "the pane" };
+        match self.asks_first(&self.draft, false) {
+            None => format!("No model. They go into {place} and are not sent."),
+            Some(why) => format!("No model. Asks first, as {why}."),
+        }
     }
 
     /// A text on a Claude pane that is no prompt because its kind was picked from the list
@@ -3945,14 +4075,12 @@ impl App {
                 ("Fix my spelling only", paid(self.costs_of(&run)))
             }
             Do::AsIs => {
-                let place = if self.on_claude() { "Claude's box" } else { "the pane" };
-                let line = match (self.basket.len(), self.asks_first(&self.draft, false)) {
-                    (0, None) => format!("No model. They go into {place} and are not sent."),
-                    (0, Some(why)) => format!("No model. Asks first, as {why}."),
-                    (1, _) => "No model. Your file reference goes with them. Shows the text first.".into(),
-                    (n, _) => format!("No model. Your {n} file references go with them. Shows the text first."),
+                let line = match self.basket.len() {
+                    0 => self.as_is_line(),
+                    1 => "No model. Your file reference goes with them. Shows the text first.".into(),
+                    n => format!("No model. Your {n} file references go with them. Shows the text first."),
                 };
-                ("Put my words in as they are", line)
+                (AS_IS, line)
             }
             Do::Explore => {
                 now = if self.explore { "on" } else { "off" }.into();
@@ -4005,7 +4133,7 @@ impl App {
                         n => ("Fill it in", format!("Opens the {} of {title}.", saved::count(n, "question"))),
                     }
                 }
-                _ => ("Open it", "Opens the text, to put in this pane, send, copy or edit.".into()),
+                _ => ("Open it", OPENS.into()),
             },
             Do::Rework
                 if matches!(
@@ -4024,7 +4152,18 @@ impl App {
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
             Do::Ask => ("Ask about this screen", "What happens here, and what is next.".into()),
-            Do::Open => ("Open", self.commands().map_or("", |(sel, all)| all[sel].line).into()),
+            Do::Open => match (self.commands(), &self.found) {
+                (Some((sel, all)), _) => match all[sel] {
+                    Row::Command(c) => ("Open", c.line.into()),
+                    Row::AsIs => ("Put in pane", self.as_is_line()),
+                },
+                (_, Some(l)) => match l.selected() {
+                    Some(Item::Entry(k)) if k.entry.is_ok() => ("Open", OPENS.into()),
+                    Some(_) => ("Open", "It cannot be read.".into()),
+                    None => ("Open", "No earlier prompt to open.".into()),
+                },
+                _ => ("Open", String::new()),
+            },
             Do::Put => {
                 let (place, then) = if self.on_claude() {
                     ("Claude's box", "You press Enter there to send it.")
@@ -4409,8 +4548,8 @@ impl App {
             View::Result { .. } if self.fixed().is_some() => &[Do::Put, Do::Reuse, Do::Delete, Do::More],
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
-            View::Compose if self.commands().is_some() && commands::words(&self.draft) => &[Do::Open, Do::Write],
-            View::Compose if self.commands().is_some() => &[Do::Open],
+            View::Compose if self.lists() && !commands::looks(&self.draft) => &[Do::Open, Do::Write],
+            View::Compose if self.lists() => &[Do::Open],
             // a box over an answer goes back there
             View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
             View::Compose if self.asked.is_some() => &[Do::Write, Do::More, Do::Question],
@@ -4455,7 +4594,7 @@ impl App {
             ];
             let there = |a: &Do| match a {
                 Do::Refs => !self.basket.is_empty(),
-                // a box over an answer goes back there, so it starts nothing else
+                // a box over an answer goes back there. Its commands start these two
                 Do::Saved | Do::Ask => self.compose_back.is_none(),
                 // the button beside More is the question's then
                 Do::Reopen => self.compose_back.is_none() && self.asked.is_some() && self.past.is_some(),
@@ -4721,17 +4860,22 @@ impl App {
             Do::Retry => self.retry(),
             Do::Return => self.no_answer(),
             Do::Open => {
-                let Some((sel, all)) = self.commands() else { return };
-                // words that the command doesn't take stay for the prompt they may be
-                if !commands::words(&self.draft) {
-                    (self.draft, self.cur) = Default::default();
+                let row = self.commands().map(|(sel, all)| all[sel]);
+                match row {
+                    None => self.open_found(),
+                    Some(Row::AsIs) => self.goes(self.draft.clone(), false, View::Compose),
+                    Some(Row::Command(c)) => match c.runs {
+                        Runs::Last => self.open_last(),
+                        Runs::History => {
+                            self.draft = commands::to_search();
+                            self.cur = self.draft.len();
+                        }
+                        Runs::Press(act) => {
+                            self.leave_box();
+                            self.act_on(act, View::Compose);
+                        }
+                    },
                 }
-                self.list = None;
-                // nothing leads back from the command to the answer under the box, so that is the last answer now
-                if self.compose_back.take().is_some() {
-                    self.end_run();
-                }
-                self.act_on(all[sel].act, View::Compose);
             }
             // a command is not written by accident: its list offers that once more
             Do::Write if self.list.is_none() && !self.named().is_empty() => self.open_list(),
@@ -4922,7 +5066,7 @@ impl App {
             // an earlier prompt has no run: its words stay
             _ => None,
         };
-        !self.draft.trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
+        !self.kept_draft().trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
     }
 
     /// The box already holds what `text` would put there, so an edit of it loses nothing.
@@ -5291,6 +5435,9 @@ impl App {
         {
             self.open_saved(None);
         }
+        if self.found.as_ref().is_some_and(|l| l.waits) && self.git_ended() {
+            self.look_in_earlier();
+        }
         // Explain's list, collected on its own thread (#1000): taken before the frame draws
         if let Some(l) = self.changes.as_mut() {
             l.poll();
@@ -5566,7 +5713,7 @@ impl App {
             // a question is not text to paste: no Result, so no insert or send
             Reply::Question { text, .. } => self.write_now(text, carried),
             Reply::Answer { text, ready } => self.answer(out.trim().into(), text, ready),
-            Reply::Prompt(t) => self.result("Your prompt", t),
+            Reply::Prompt(t) => self.result(saved::PROMPT, t),
             Reply::Text(t) if matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Fix { .. })) => {
                 self.result("Your text, spelling fixed", t)
             }
@@ -5691,7 +5838,7 @@ impl App {
         // a prompt a later answer offers again as it was is kept once
         let offered = ready.filter(|t| self.run.as_ref().is_some_and(|r| r.ready.as_ref() != Some(t)));
         if let Some(t) = offered {
-            self.remember(&Wrote::Text("Your prompt", &t));
+            self.remember(&Wrote::Text(saved::PROMPT, &t));
             if let Some(r) = self.run.as_mut() {
                 r.ready = Some(t);
             }
@@ -5771,6 +5918,7 @@ impl App {
         }
         match self.run.as_ref().map(|r| &r.flow) {
             Some(f) if f.is_qa() && self.explain_answered() => "answer",
+            None if self.entry.is_some() && self.found.is_some() => "box",
             None if self.fixed().is_some() || self.entry.is_some() => "saved prompts",
             _ => "box",
         }
@@ -5791,6 +5939,7 @@ impl App {
                 self.view = View::Answer { scroll: usize::MAX };
             }
             "saved prompts" => self.leave_fill(),
+            _ if self.run.is_none() && self.entry.is_some() && self.found.is_some() => self.leave_found(),
             _ => {
                 self.end_run();
                 self.view = View::Compose;

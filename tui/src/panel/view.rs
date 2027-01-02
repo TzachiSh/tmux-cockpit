@@ -1,9 +1,10 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::app::{
-    App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, OWN_WORDS, QUICK, SentHidden, Tap, View, assumed,
+    AS_IS, App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, OWN_WORDS, QUICK, SentHidden, Tap, View, assumed,
     boundary, written,
 };
+use super::commands;
 use super::envelope::{Flow, OutType};
 use super::input::Input;
 use super::last::Size;
@@ -659,7 +660,8 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
     let tall = as_ == Row::Box;
     let tw = if tall { w.saturating_sub(4) } else { w };
     let meta = Style::new().fg(th.meta);
-    let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0).min(tw.saturating_sub(2));
+    let noted = all.iter().filter(|x| !x.1.is_empty());
+    let wide = noted.map(|x| x.0.width()).max().unwrap_or(0).min(tw.saturating_sub(2));
     for (i, (name, note)) in all.iter().enumerate() {
         let on = i == sel;
         let name = th.g.trunc(&format!(" {name:<wide$}"), tw.saturating_sub(1));
@@ -667,7 +669,9 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
             crate::chrome::lit(th, on),
             Span::styled(name, crate::chrome::name(th, on)),
         ])];
-        if rows[0].width() + 3 + note.width() <= tw {
+        if note.is_empty() {
+            // the name says it all
+        } else if rows[0].width() + 3 + note.width() <= tw {
             rows[0].spans.push(Span::styled(format!("   {note}"), meta));
         } else {
             rows.extend(many(note, tw, "    ", meta));
@@ -676,6 +680,19 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
         let r = push_entry(b, th, tall, on, rows, w, tap);
         if on {
             b.sel = Some(r);
+        }
+    }
+}
+
+/// The rows of the saved prompts. A tap on another row only lights it.
+fn saved_rows(b: &mut Body, l: &List, th: &Theme, w: usize) {
+    for (i, (line, row)) in l.lines(w, th).into_iter().enumerate() {
+        b.lines.push(line);
+        let Some(row) = row else { continue };
+        let on = row == l.sel;
+        b.taps.push(((i, i + 1), if on { Tap::Pick(row) } else { Tap::Select(row) }));
+        if on {
+            b.sel = Some((i, i + 1));
         }
     }
 }
@@ -885,7 +902,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 // drawn, never typed: the draft stays empty
                 let hint = th.g.trunc("Type a prompt, / to ask cockpit", w.saturating_sub(1));
                 (b.lines, at) = (vec![Line::from(vec![Span::styled(g.cursor, cursor), Span::styled(hint, meta)])], 0);
-            } else if let Some((sel, all)) = app.commands() {
+            } else if app.lists() {
                 // the line stays over its list
                 let (from, rows) = (b.head.len(), typed(g, &app.draft, app.cur, w, value, cursor).0);
                 let on = (from, from + rows.len());
@@ -895,8 +912,15 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 });
                 b.head.extend(rows);
                 gap(&mut b);
-                let rows: Vec<_> = all.iter().map(|c| (c.name, c.what.to_string())).collect();
-                choices(&mut b, th, &rows, sel, w, Row::Line);
+                if let Some((sel, all)) = app.commands() {
+                    let row = |r: &commands::Row| match r {
+                        commands::Row::Command(c) => (c.name, c.what.to_string()),
+                        commands::Row::AsIs => (AS_IS, String::new()),
+                    };
+                    choices(&mut b, th, &all.iter().map(row).collect::<Vec<_>>(), sel, w, Row::Line);
+                } else if let Some(l) = &app.found {
+                    saved_rows(&mut b, l, th, w);
+                }
                 b.count = true;
                 b.footer = pills(&[
                     ("Enter", &does),
@@ -1173,15 +1197,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ..Typing::new(0, (row, row + 1), find.len(), room)
             });
             b.head.extend([line, plain("")]);
-            for (i, (line, row)) in l.lines(w, th).into_iter().enumerate() {
-                b.lines.push(line);
-                let Some(row) = row else { continue };
-                let on = row == l.sel;
-                b.taps.push(((i, i + 1), if on { Tap::Pick(row) } else { Tap::Select(row) }));
-                if on {
-                    b.sel = Some((i, i + 1));
-                }
-            }
+            saved_rows(&mut b, l, th, w);
             b.count = true;
             b.footer = pills(&[
                 ("Enter", &does),
@@ -1390,7 +1406,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             if beside {
                 b.lines.push(plain(""));
             }
-            b.lines.push(styled("Your prompt", heading));
+            b.lines.push(styled(super::saved::PROMPT, heading));
             b.lines.extend(many(&text, w, "  ", value));
             b.count = true;
             b.footer = pills(&[
@@ -1538,7 +1554,7 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
     let edits = app.edits().map(|id| id.name.as_str());
     let form = |fact: &str| s(edits.unwrap_or("Make it reusable"), fact);
     let name = match &app.view {
-        View::Compose if app.commands().is_some() => "Ask cockpit",
+        View::Compose if app.asks_cockpit() => "Ask cockpit",
         View::Compose => return (format!("Write {}", what(app.out)), None),
         View::Kinds { .. } => "What to write",
         View::Input { kind, .. } => match kind {
@@ -1630,7 +1646,7 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
 fn esc_does(app: &App) -> &'static str {
     match app.view {
         _ if app.last.size() == Size::Alone => "back",
-        View::Compose if app.compose_back.is_none() && app.commands().is_none() => "close",
+        View::Compose if app.compose_back.is_none() && !app.lists() => "close",
         View::Busy => "cancel",
         _ => "back",
     }
@@ -1669,11 +1685,18 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let help = s("? F1", "this help");
     let scroll = s("PgUp PgDn", "scroll a page");
     let all = match &app.view {
-        View::Compose if app.commands().is_some() => vec![
-            s(ret, "press the lit button: \"Open\" runs the lit row"),
+        View::Compose if app.lists() => vec![
+            s(ret, "press the lit button, which runs the lit row"),
             s(g.key_updown, "the row above, below"),
             s("a tap", "lights a row, one more runs it"),
-            s("a letter", "only the commands that begin so"),
+            s(
+                "a letter",
+                if app.found.is_some() {
+                    "only the prompts with these words"
+                } else {
+                    "only the commands that begin so"
+                },
+            ),
             s("a blank", "before the / makes the line text"),
             s("^U", "clear the line"),
             s("F1", "this help"),
@@ -2033,7 +2056,7 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
     let mut lines = page.body.lines.len();
     let typed: usize = page.body.typing.iter().filter(|t| !t.head).map(|t| t.rows.1 - t.rows.0).sum();
     // the first box shows a hint while it is empty
-    let typed = typed.max(usize::from(app.view == View::Compose && app.commands().is_none()));
+    let typed = typed.max(usize::from(app.view == View::Compose && !app.lists()));
     if typed > 0 {
         // room for a few rows of words, then for a few more, so a letter seldom moves the window
         let room = BOX_ROWS.0 + typed.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
