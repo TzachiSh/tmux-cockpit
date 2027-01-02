@@ -106,7 +106,7 @@ reads. The lines:
   plan's, a restore's or `resume`'s pane listing), `pane dirs` (goto's and
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
-  which tmux-jump and agent-state's account-mod held read), `sessions listing`
+  which agent-state's account-mod held reads), `sessions listing`
   (the sessions picker's), `restore read %5` (a restore's read of one pane),
   `bill read %5` (accounts switch's, and R's, read back of the bill it wrote, #2774),
   `restart mod wait %5` (R's wait for the account mod in a billed pane, #2868),
@@ -215,9 +215,7 @@ are, since the next event puts each one right:
   sets again. A read error taken back so comes back at its poller's next failing tick, through
   its put-back (`err` in `tui/src/poll.rs`), which a cut skips until the tick after.
 - In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar click
-  (`MouseUp1Status`): a cut takes the wrong branch of one press. A cut in
-  the fullscreen key's walk over the session's windows (its two `#{W:...}` run-shells) leaves
-  some of their borders as they were for that press.
+  (`MouseUp1Status`): a cut takes the wrong branch of one press.
 - The sweep hooks' `@cockpit_sweep_seq` bump in `cockpit.tmux`, the sweep sequence: a cut in
   the bump's value writes an empty value or 0, or leaves the number as it was. That event's sweep
   still walks (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts
@@ -287,7 +285,7 @@ bump's delayed `run-shell`, or in its `if -F` a second later loses that save, as
 sweep's `run-shell` loses its sweep. The `NO_COLOR` block in `cockpit.tmux` sets each theme slot
 twice with `-q`, as the load hint's one-shot sets its mark: a cut name drops one copy and the
 other lands, where a plain set left that slot and every later one in colour until the next load
-(#2774). The full screen key's two `#{W:...}` run-shells set each window's `pane-border-status`
+(#2774). The full screen key's two `#{W:...}` texts set each window's `pane-border-status`
 twice with `-q` too: a plain set on a cut name dropped the later windows' sets, whose borders
 stayed until two more presses. The hook's own part (`own_part_with` in `tui/src/panestate.rs`)
 carries `-q` on the relay's agent view mark, on the `@cockpit_fg` unset of a SessionEnd and of a
@@ -337,15 +335,16 @@ buffer, as after cuts on both unsets, cannot be told either (#2774). These stay 
 - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
   again.
 - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
-- The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src` and
-  `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
-  menu still opens, and a pick moves that older window, or starts its new session in that older
-  pane's folder. A fix would need a client in its test, and the cut is rare.
+- The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src`,
+  `@cockpit_move_pane` and `@cockpit_move_client`: it runs each line alone, so a cut set keeps the
+  last move's value, the menu still opens, and a pick moves that older window, or starts its new
+  session in that older pane's folder. A fix would need a client in its test, and the cut is rare.
 - In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
   `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves
   the load hint's one-shot armed, which shows a hint with no save to offer once more at the next
-  session change.
+  session change. A key whose command is cut runs nothing and says `cockpit: tmux took
+  too long. Press the key again`.
 - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
@@ -400,6 +399,14 @@ the pane's client, held until a key, and its reason is in `tui.log`:
 
 A SessionEnd and a SessionStart off delete the copy like the pane's own buffer. A claude that
 exits with no SessionEnd while a late take left a copy leaves that buffer until the server exits.
+
+## Keys
+
+**A key says it needs `command-alias[7741]`.**
+The number keys, `prefix u`, the move menu, the full screen key, and the board or the review in a
+window run their command through that one entry of tmux's `command-alias`. It is there only during
+the press, and nothing of it is written to a file. An alias of your own at that number stays as it
+is, and the key does nothing but say so. Give yours another number.
 
 ## Full screen
 
