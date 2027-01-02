@@ -58,11 +58,6 @@ export const register = on => {
     if (ran === true) warned = false
     return next(e)
   })
-  // The line goes out as the prompt does, ahead of its turn's start, and the prompt never waits for it.
-  on('prompt.submit', { origin: { kind: 'composer' } }, ($, e, next) => {
-    void push($, 'prompt.submit', e).catch(() => {})
-    return next(e)
-  })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
   // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
   // (wakes.js), nor for the messages that came meanwhile, which only a session with a person at its
@@ -84,6 +79,11 @@ export const register = on => {
   })
   account(on)
   draft(on)
+  // The line goes out as the prompt does, ahead of its turn's start, and the prompt never waits for it.
+  on('prompt.submit', { origin: { kind: 'composer' } }, ($, e, next) => {
+    void push($, 'prompt.submit', e).catch(() => {})
+    return next(e)
+  })
   wakes(on)
   message(on)
 }

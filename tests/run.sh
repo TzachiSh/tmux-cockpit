@@ -1268,13 +1268,16 @@ sxl() {                       # the open ask it shows and how many there are, no
 # team, holds no pane, and neither does a subagent that ended beside it or a teammate whose turn failed. Esc ends the agent the turn waits for and
 # leaves a shell running. Then two asks at once (#3477), a question and a subagent's Write, from a run of 2.1.358: only the
 # last one that ends takes the wait away, also when it was refused, killed with its agent, or Esc ended it ahead of its batch.
-# Then whose ask is over with the turn: the main thread's and a foreground agent's are, and that of another agent's own agent,
-# which no Stop lists, waits for a word of its own or a typed prompt. The asks-child payloads are the real ones with another id.
+# Then whose ask is over with the turn: only the main thread's. One of an agent that another agent started, or that the turn waits
+# for, which nothing tells apart, waits for a word of its own or a prompt typed in the terminal. Another session's message is none,
+# and with cockpit's mod loaded only the mod's word says so. The asks-child payloads are the real ones with another id.
 sxh session < "$SXF/session-start.json"; sxn=0
 while read -r sxv sxf sxw sxa <&3; do
     sxn=$((sxn + 1))
     case $sxv in
-        interrupted|input-ended) sxh request "$sxv" "$SXP" < /dev/null ;;    # as cockpit's mod sends them
+        interrupted|input-ended|typed) sxh request "$sxv" "$SXP" < /dev/null ;;    # as cockpit's mod sends them
+        mod) sxi=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_pid}'); sxi=$sxi:$(pid_start "$sxi")
+            "$TMUX_REAL" -L "$SX" set -p -t "$SXP" @cockpit_claude_pid "$sxi" \; set -p -t "$SXP" @cockpit_mail "$sxi open" ;;
         *) sxh "$sxv" < "$SXF/$sxf.json" ;;
     esac
     is "the background shell run, step $sxn $sxf" "$sxw $sxa" "$(sxs) $([ -z "$sxa" ] || sxl)"
@@ -1389,17 +1392,20 @@ session user-prompt running
 post-tool post-tool-bash-background running
 sub-start asks-child-start running
 needs-input asks-child-write needs-input Write 1
-input-ended - behind none
+input-ended - needs-input Write 1
+sub-reconcile stop-empty needs-input Write 1
+session wake-session-message needs-input Write 1
+typed - running none
+sub-reconcile stop-empty done
 session user-prompt running
 sub-start asks-child-start running
-needs-input asks-child-write needs-input Write 1
-tool-batch asks-child-batch running none
-input-ended - behind none
-session session-start idle
-session user-prompt running
-sub-start asks-child-start running
-needs-input asks-child-write needs-input Write 1
-interrupted - idle none
+needs-input asks-question needs-input AskUserQuestion 1
+needs-input asks-child-write needs-input AskUserQuestion 2
+session wake-session-message needs-input AskUserQuestion 2
+mod - needs-input AskUserQuestion 2
+session user-prompt needs-input Write 1
+sub-reconcile stop-empty needs-input Write 1
+typed - done none
 EOT
 # A pane says quiet by the transcript of its own claude, and by none once that claude ended and a job is in front.
 mkdir -p "$SXH/claude/projects/-p"; SXT="$SXH/claude/projects/-p/s.jsonl"

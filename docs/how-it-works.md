@@ -58,32 +58,29 @@ lose nothing:
 | `SubagentStop`, a subagent's `StopFailure`, `TeammateIdle`, a `TaskStop` | all of that agent's |
 | a session's start or end, `off` | all |
 
-`PreToolUse` and `SubagentStart` end none, as they fire while another call of the batch waits. A prompt that Claude Code sends as
-a task ends ends none either.
+`PreToolUse` and `SubagentStart` end none, as they fire while another call of the batch waits. The end of a turn and a
+prompt end asks by whose they are:
 
-The end of a turn and a prompt end asks by whose they are, in one function, `over` in `tui/src/hook/subs.rs`:
-
-| whose | `Stop` | Esc, and with the mod any end of a main turn | a prompt you type |
+| whose | `Stop` | Esc, and with the mod any end of a main turn | a prompt typed in this terminal |
 |-------|--------|------|-------------------|
 | the main thread | ends it | ends it | ends it |
-| an agent the turn waits for | ends it | ends it | ends it |
 | an agent or a teammate in the background | ends it when the `Stop` does not list it, as a killed one fires nothing of its own | stays | stays |
 | not known | stays | stays | ends it |
 
-`SubagentStart` does not say who started the agent. So one counts as an agent the turn waits for only while no other agent runs,
-and as one in the background only when the main thread's own call said so. A shell in the background changes nothing. Not known
-is mostly an agent that another agent started: no `Stop` lists it, and it may outlive that agent. An open ask has the keys, so a
-prompt you type means that none is open.
+An agent is in the background when the main thread's own call or a `Stop` said so. `SubagentStart` does not say who started an
+agent, so any other is not known: one that another agent started, which no `Stop` lists, one that got more work later, and one
+the turn waits for. An open ask has the keys of its terminal, so a prompt typed there means that none is open.
 
-An agent runs one batch at a time, so none of its asks is open once its batch is over. Two calls of one agent with the same
-text count as two, and the first that ends takes the older one.
+Claude Code sends prompts of its own through the same hook, each in a frame: another session's message, the report of a helper, the
+end of a task. Those end no ask (`began` in `tui/src/hook/event.rs`). A prompt with no frame is typed, or is a turn that begins on its own, so it ends the main thread's. Which
+one was typed is known by the mod alone (`prompt.typed`, [mod.md](mod.md)), and not one from a phone or from Slack. Without the mod
+every prompt with no frame counts as typed.
 
-An ask with no entry, from a `Notification` alone or an agent whose id is not plain (#1487), ends with any `running`. Known limits:
-
-- Where an end is missed the `!` stays too long, never too short, and a prompt you type ends it, but for an agent in the
+- Where an end is missed the `!` stays too long, never too short. A prompt you type ends it, but for an agent in the
   background, whose next `Stop` without it does.
+- Without the mod a scheduled task or a `/loop` step that begins while an agent's agent asks takes its `!` away.
 - Until `install.sh --hooks` has run after the update that brought `PostToolBatch`, no session fires it. An ask you refuse then
-  stays until the turn ends, and one of an agent until that agent's end.
+  stays until the turn ends, and one of an agent until that agent's end or a prompt you type.
 
 ## Background work
 
