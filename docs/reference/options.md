@@ -158,7 +158,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_used` | `on` | **Hook: skills.** Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_ask` | `on` | **Hook: questions and plans.** Waits up to an hour for your answer from the board, while the question or the finished plan stands in the agent's pane too. Off, you answer in the pane alone. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_ask` | `on` | **Hook: questions.** Waits up to an hour for your answer from the board, while the question or the finished plan stands in the agent's pane too. Off, you answer in the pane alone. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 
 ### Download
 
