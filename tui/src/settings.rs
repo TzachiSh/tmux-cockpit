@@ -177,7 +177,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 92] = [
+pub static ALL: [Setting; 93] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -236,6 +236,7 @@ pub static ALL: [Setting; 92] = [
     row("@cockpit_plugin_review-gate", "Hook: review", "Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_writes", "Hook: files", "Keeps the list of files a session wrote, so that ◆ leaves out the files of another session.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_used", "Hook: skills", "Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows.", SWITCH, "on", HOOK).of(BACKGROUND),
+    row("@cockpit_plugin_unseen", "Hook: unseen", "Notes whose work an agent does and whether you looked at its answer, for the board to bring up an answer you have not seen.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_ask", "Hook: questions", "Waits up to an hour for your answer from the board, while the question or the finished plan stands in the agent's pane too. Off, you answer in the pane alone.", SWITCH, "on", HOOK).of(BACKGROUND),
 
     row("@cockpit_tui_fetch", "Download at a load", "At each load, downloads cockpit's program when it is missing, old or not the chosen version. When no download fits, it builds it.", ON_OFF, "off", When::Reload).of(DOWNLOAD).change(Change::Never),
@@ -1171,10 +1172,10 @@ mod tests {
     use super::*;
 
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
-    const OWN: &str = "agentview attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
+    const OWN: &str = "agent_tasks agentview asked attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
         cfg_any cfg_unseen cwd desc_auto desc_at desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
         layout_last made numbers poll_dir poll_err poll_pid pr quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
-        mail sandboxed session socket spent started subs transcript turn unread";
+        mail sandboxed session socket spent started subs transcript turn unread unseen";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
     const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
     /// How the names begin that cockpit makes while it runs.

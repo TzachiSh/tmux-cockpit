@@ -578,6 +578,28 @@ as the work goes on. `Stop`, `StopFailure` and an interrupt write the end.
 `@cockpit_opened` is the unix second when a terminal last came to the pane, from another pane, window or session or from
 the board. It is written only while the pane is `behind`. The board and the tabs stop the blinking of a circle by it.
 
+`@cockpit_unseen` is the unix second at which the person's last turn ended, for as long as they have not looked at the
+pane. The `unseen` plugin of the hooks writes it at the `Stop` (`tui/src/hook/plugins/unseen.rs`). It goes when
+
+- someone opens the pane, comes back to a terminal that has it in front, or closes the board over it (`@cockpit_seen_mark` in cockpit.tmux)
+- the person sends a prompt
+- a new session starts in the pane, but not when an old one goes on
+
+It is not written when the person looks as the turn ends: the pane is in front in a terminal with the focus, where they
+pressed a key in the last 10 minutes. It is not written either for a turn that is another agent's work. `@cockpit_asked` is
+`agent` during such a turn and after it, until the next prompt. `@cockpit_agent_tasks` has the ids of the helpers and
+commands that such turns started, the newest 1000 bytes.
+
+| The turn began with | Whose work it is |
+|---|---|
+| a prompt of the person's, typed or sent from the board or the panel | the person's |
+| another agent's message | the other agent's |
+| such a message while a turn of the person's runs | stays the person's |
+| a prompt of the person's while another agent's turn runs | the person's |
+| a report of its own subagent or teammate, or the end of a background command | that of the turn that started it |
+| the same with an id that no such turn is known to have started | the person's |
+| a schedule, `/loop` or anything else | the person's |
+
 `@cockpit_behind` is what still runs, with `|` between two entries: `<kind> <start or -> <id> <words>`. A `+` after the
 start says that no hook saw it, and that it is when cockpit first saw the entry. The kind
 is `shell`, `agent`, `teammate`, `monitor`, `workflow` or, during a turn, `call`. The words are the task's description as

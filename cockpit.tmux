@@ -235,6 +235,14 @@ tmux set-option -g @cockpit_opened_mark "if-shell -F '#{&&:#{&&:#{pane_active},#
 for h in window-pane-changed session-window-changed client-session-changed; do
     tmux set-hook -g "${h}[14]" "run-shell -C '#{E:@cockpit_opened_mark}'"
 done
+# When someone looks at a pane with an answer they have not seen (#3482, tui/src/hook/plugins/unseen.rs): the mark goes,
+# so the board keeps that agent under its done line. They open it, or come back to a terminal that has it in front.
+# scripts/cockpit-board runs the same for a jump, and where the board closes over the pane, as no hook fires then. Index 15.
+tmux set-option -g @cockpit_seen_mark "if-shell -F '#{&&:#{&&:#{pane_active},#{window_active}},#{&&:#{session_attached},#{!=:#{@cockpit_unseen},}}}' { \
+    set-option -pqu -t #{pane_id} @cockpit_unseen }"
+for h in window-pane-changed session-window-changed client-session-changed client-focus-in; do
+    tmux set-hook -g "${h}[15]" "run-shell -C '#{E:@cockpit_seen_mark}'"
+done
 # Moving, also a pane into another window (pane-moved), killing or closing changes the summaries
 # without a state transition, so these hooks recount every window and session (agent-state sweep). Debounced (#258):
 # each event bumps @cockpit_sweep_seq in the server, no fork, and hands its sweep the
