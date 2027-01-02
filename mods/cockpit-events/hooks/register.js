@@ -11,7 +11,7 @@ import { account, accountStart, accountTurn } from './account.js'
 import { draft, draftEnd, draftStart, draftTurn, draftWait } from './draft.js'
 import { toEvent } from './map.js'
 import { message, messageTool } from './message.js'
-import { atPrompt, comeBack, countAtStart, turnEnded, wakes } from './wakes.js'
+import { atPrompt, comeBack, countAtStart, turnEnded, turnStarted, wakes } from './wakes.js'
 
 // The repo's scripts, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const SCRIPTS = '/../../scripts/'
@@ -47,6 +47,7 @@ export const register = on => {
   // map.js gives a subagent's start no line, so the push needs no agentId test of its own. The
   // draft count's start is the main turn's alone (draftTurn).
   on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) turnStarted(e)
     const out = push($, 'turn.start', e).then(p => p.ran, () => false)
     if (e.agentId === undefined) draftTurn($, e.text, out.then(r => r !== false))
     const ran = await out

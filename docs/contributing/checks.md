@@ -296,6 +296,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `message: an agent that comes back gets one line for all that waited, and it counts as one wake` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: a line dropped after Esc counts as not told and comes with the next prompt` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: what waits goes along with the prompt of its person, told once, and with nothing there no program runs` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: only the answer of the turn that began with its own prompt takes a line` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: a prompt waits for the line one second at most, and the line then counts as not told` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: a command and a prompt sent during a turn take no line, and the end of the turn tells` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: the end of a turn tells of a notice alone, below the limit, and never in a session with no person` | mods/cockpit-events/tests/wakes.test.ts |

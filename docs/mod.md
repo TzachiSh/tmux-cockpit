@@ -421,19 +421,15 @@ Nobody is woken: Claude Code has taken down a closing agent's inbox by then, and
 (#3473). The writer gets the line with its person's next prompt or at the end of its next turn, whichever comes first. A
 writer that rests, and that nobody types or writes to, doesn't hear. The board shows the notice under `Unread`.
 
-If several agents close, the writer gets one line for all of them. The notice counts as read once a turn of the writer's
-has answered, as the line says everything. With nothing unread the end stores nothing.
+If several agents close, the writer gets one line for all of them. The notice counts as read once the turn that began
+with its line has answered, as the line says everything. With nothing unread the end stores nothing.
 
 A `/clear`, a `/resume` and a restart by cockpit are no end. A restart whose new Claude ends in an error before it is
 up counts as a crash, once its pane is dead. After a `/clear` the new conversation takes the messages
 over. After a `/resume` to another conversation they wait in the one that was left.
 
-Two cases remain:
-
-- If the pane goes with the crash, nothing is left to check, and nobody hears. The messages stay stored. So it is when a
-  notice can't be stored, as when tmux gives no answer: cockpit tries it once.
-- A line that comes while the writer writes the last words of a turn counts as read with that turn. If the writer is
-  closed in that moment, before its next turn begins, nobody hears.
+One case remains. If the pane goes with the crash, nothing is left to check, and nobody hears. The messages stay stored. So it is
+when a notice can't be stored, as when tmux gives no answer: cockpit tries it once.
 
 ### When an agent is told
 
@@ -463,9 +459,21 @@ The mod asks the pane what waits (`@cockpit_unread`), in one tmux read. Only whe
 A prompt waits for its line one second at most, all reads together. After that, or when something fails, it goes in without the line.
 
 One Claude process is told of a message once: `cockpit-msg back` marks each one it names, and two wakes for one message
-wake once. The mark is taken off when the line did not get in: the prompt was dropped or came too late for it, or its turn was
-stopped with Esc or failed. So after an Esc late in a turn, an agent can read the line a second time. Another case is
-a wake that Claude Code held after Esc, and a `/clear` before the person typed.
+wake once. A line is taken only by the answer of the turn that began with its own prompt. The mod knows that turn by the
+prompt's text, which `turn.start` gives with the turn's id. In every other case the mark comes off, so a line can come twice and is never
+lost without a word:
+
+| The prompt with the line | The mark comes off |
+|---|---|
+| is dropped by a hook or Claude Code, fails, or went in without waiting for the line | at once |
+| starts no turn: Esc before its turn, an empty prompt, a `!` line | with the next prompt at rest, which gets the line, or at the end of any turn |
+| waits behind a turn that a wake began in that second, or goes into that turn | at the end of that turn |
+| has its turn stopped with Esc, refused or failed | at the end of its turn |
+| has a turn whose text Claude Code changed | at the end of its turn |
+| is the last thing before a `/clear`, a resume or another Claude process | nothing to take off: a mark counts for one session in one process |
+| was sent before the mod was loaded again | a notice: with the next prompt or turn's end that looks. A message stays under `Unread` on the board |
+
+A wake that Claude Code held after Esc, and a `/clear` before the person typed, can tell of a message twice too.
 
 The mod submits its own line with `$.prompt.submit`, since Claude Code refuses a message to the own session ("is this
 session itself", measured 2027-01-01). After Esc it drops such a prompt until the person sends something. A session

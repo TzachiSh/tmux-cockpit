@@ -57,9 +57,11 @@ const judge = n => {
 let queue = Promise.resolve()
 // A person sits at this session's prompt. Another, such as claude -p, gets no line.
 let hasPerson = false
-// The messages whose line came in and that no turn has answered yet (turnEnded). A reload starts an empty
-// list, and the board names the notices again.
-let shown = new Set()
+// The lines on their way to the model: each with its messages' `ids`, `is`, whether a turn's text is the
+// prompt that carries it, and `turn`, the id of the turn that began with that prompt. Only the answer of
+// that turn takes the line (turnEnded). In every other case its messages count as not told, so a line can
+// come twice and never gets lost. A reload starts an empty list (waits).
+let given = []
 const inTurn = step => {
   const run = queue.then(step)
   queue = run.catch(() => {})
@@ -97,16 +99,18 @@ export const wakes = on => {
     async ($, e, next) => {
       void inTurn(() => reset($))
       if (e.command !== undefined || e.turnId !== undefined) return next(e)
+      // at rest no turn is left to take a line: its prompt ended with none, as after an Esc before its turn
+      takeBack($, given)
       const pane = look($)
-      const line = await beside($, pane)
+      const { text, ids } = await beside($, pane)
+      const one = give(ids, t => t === e.text)
       let isIn = false
       try {
-        const done = await next(line.text === undefined ? e : { ...e, context: [...(e.context ?? []), line.text] })
+        const done = await next(text === undefined ? e : { ...e, context: [...(e.context ?? []), text] })
         isIn = done.drop === undefined
         return done
       } finally {
-        if (isIn) show(line)
-        else notTold($, line.ids)
+        if (!isIn) takeBack($, [one])
         void pane.then(({ isWaiting, isOpen }) => !isWaiting && !isOpen && comeBack($))
       }
     })
@@ -167,21 +171,37 @@ export function comeBack($, rest = []) {
     const key = wakeKey(await $.session.id())
     const n = await $.store.get(key)
     if (n >= LIMIT) return void (await ask($, 'full'))
-    const line = await waits($, rest)
-    if (line.text === undefined) return show(line)
-    const done = await $.prompt.submit({ text: line.text, wait: false }).catch(() => ({ drop: 'it failed' }))
-    if (done.drop !== undefined) return void notTold($, line.ids)
-    show(line)
+    const { text, ids } = await waits($, rest)
+    if (text === undefined) return
+    // Claude Code puts the mod's words into a frame
+    const one = give(ids, t => t.includes(text))
+    const done = await $.prompt.submit({ text, wait: false }).catch(() => ({ drop: 'it failed' }))
+    if (done.drop !== undefined) return takeBack($, [one])
     await woken($, key, n)
   }).catch(err => unsaid($, err))
 }
 
-const NONE = { ids: [], notices: [] }
-// One run of the board's `back`: the line for what waits, which counts as told from then on.
+const NONE = { ids: [] }
+// One run of the board's `back`: the line for what waits, which counts as told from then on. A notice that
+// was told before and is on its way no more, as after a reload, counts as not told.
 async function waits($, rest) {
-  return { ...NONE, ...JSON.parse(await ask($, 'back', rest)) }
+  const { text, ids = [], notices = [] } = JSON.parse(await ask($, 'back', rest))
+  const known = [...ids, ...given.flatMap(g => g.ids)]
+  notTold($, notices.filter(id => !known.includes(id)))
+  return { text, ids }
 }
-const show = ({ ids, notices }) => (shown = new Set([...shown, ...ids, ...notices]))
+
+function give(ids, is) {
+  const one = { ids, is }
+  if (ids.length > 0) given = [...given, one]
+  return one
+}
+
+function takeBack($, lines) {
+  given = given.filter(g => !lines.includes(g))
+  notTold($, lines.flatMap(g => g.ids))
+}
+
 function unsaid($, err) {
   $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
 }
@@ -233,22 +253,31 @@ async function look($) {
   }
 }
 
-// The line for these never got in, or no turn answered it.
+// No turn answered the line for these.
 function notTold($, ids) {
   if (ids.length > 0) void inTurn(() => ask($, 'untold', ids)).catch(err => unsaid($, err))
 }
 
-// A main turn ended, from register.js's turn.complete hook, which does not wait for this. An answer
-// means that the turn took the lines shown before it, so their notices are read. One that was stopped or
-// failed may not have, so they count as not told. After an answer a notice that waits is told, so an agent
+// A main turn began, from register.js's turn.start hook. Its text is all that ties it to its prompt: "The
+// user's text as the turn proceeds with it" (API types, TurnStartInput).
+export function turnStarted(e) {
+  const one = given.find(g => g.turn === undefined && g.is(e.text))
+  if (one !== undefined) one.turn = e.turnId
+}
+
+// A main turn ended, from register.js's turn.complete hook, which does not wait for this. With an answer
+// it took the line of the prompt it began with, so the notices in it are read. Every other line counts as
+// not told. After an answer a notice that waits is told, so an agent
 // that nobody types to hears too. A message is not: its wake may be one that the person refused. A pane
 // that doesn't say that it takes wakes was at the limit, or its start failed: that is as a start, which says
 // so and tells of all that waits, or finds the count still at the limit.
 export function turnEnded($, e) {
-  const ids = [...shown]
-  shown = new Set()
-  if (e.reason !== 'answer') return notTold($, ids)
+  const taken = given.filter(g => g.turn === e.turnId && e.reason === 'answer')
+  takeBack($, given.filter(g => !taken.includes(g)))
+  given = []
+  const ids = taken.flatMap(g => g.ids)
   if (ids.length > 0) void inTurn(() => ask($, 'heard', ids)).catch(err => unsaid($, err))
+  if (e.reason !== 'answer') return
   if (!hasPerson) return
   void inTurn(() => look($)).then(({ isWaiting, isOpen }) =>
     isOpen ? isWaiting && comeBack($, ['notices']) : comeBack($))
