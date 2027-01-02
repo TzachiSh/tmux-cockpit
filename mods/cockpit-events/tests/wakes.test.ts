@@ -823,6 +823,13 @@ test('message: only the answer of the turn that began with its own prompt takes 
   await w.typed()
   await w.turn()
   expect(await runs()).toEqual(['back', `heard ${MSG}`])
+  // the same words twice: the first without the line, and its turn leaves the line of the second alone
+  w.board.look = '0 1'
+  await w.typed()
+  w.board.look = '1 1'
+  await w.typed()
+  await w.turn()
+  expect(await runs()).toEqual(['back', `untold ${MSG}`])
   // one that the mod forgot, as after a reload
   w.board.back = JSON.stringify({ notices: [OTHER] })
   await w.typed()

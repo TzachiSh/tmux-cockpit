@@ -60,8 +60,11 @@ let hasPerson = false
 // The lines on their way to the model: each with its messages' `ids`, `is`, whether a turn's text is the
 // prompt that carries it, and `turn`, the id of the turn that began with that prompt. Only the answer of
 // that turn takes the line (turnEnded). In every other case its messages count as not told, so a line can
-// come twice and never gets lost. A reload starts an empty list (waits).
+// come twice and never gets lost. A reload starts an empty list (waits). A prompt of the person's with no
+// line stands here too, with no ids: if the same words are sent twice, its turn must not take the other's line.
 let given = []
+// How many prompts with no line are remembered. One that went into a running turn begins none and stays.
+const PLAIN = 20
 const inTurn = step => {
   const run = queue.then(step)
   queue = run.catch(() => {})
@@ -98,11 +101,12 @@ export const wakes = on => {
     { origin: PERSON },
     async ($, e, next) => {
       void inTurn(() => reset($))
-      if (e.command !== undefined || e.turnId !== undefined) return next(e)
+      if (e.command !== undefined) return next(e)
+      const isQueued = e.turnId !== undefined
       // at rest no turn is left to take a line: its prompt ended with none, as after an Esc before its turn
-      takeBack($, given)
-      const pane = look($)
-      const { text, ids } = await beside($, pane)
+      if (!isQueued) takeBack($, given.filter(g => g.ids.length > 0))
+      const pane = isQueued ? Promise.resolve(QUIET) : look($)
+      const { text, ids } = isQueued ? NONE : await beside($, pane)
       const one = give(ids, t => t === e.text)
       let isIn = false
       try {
@@ -182,6 +186,8 @@ export function comeBack($, rest = []) {
 }
 
 const NONE = { ids: [] }
+// What a look says when there is nothing to do.
+const QUIET = { isWaiting: false, isOpen: true }
 // One run of the board's `back`: the line for what waits, which counts as told from then on. A notice that
 // was told before and is on its way no more, as after a reload, counts as not told.
 async function waits($, rest) {
@@ -193,7 +199,7 @@ async function waits($, rest) {
 
 function give(ids, is) {
   const one = { ids, is }
-  if (ids.length > 0) given = [...given, one]
+  given = [...given, one]
   return one
 }
 
@@ -242,14 +248,14 @@ async function beside($, pane) {
 async function look($) {
   try {
     const pane = await $.env.get('TMUX_PANE')
-    if (!pane) return { isWaiting: false, isOpen: true }
+    if (!pane) return QUIET
     const r = await $.process.run(['tmux', 'display-message', '-p', '-t', pane, LOOK], { timeoutMs: LOOK_MS })
     if (r.exitCode !== 0) throw new Error('tmux did not answer')
     const [unread, open] = r.stdout.trimEnd().split(' ')
     return { isWaiting: Number(unread) > 0, isOpen: open === '1' }
   } catch (err) {
     unsaid($, err)
-    return { isWaiting: false, isOpen: true }
+    return QUIET
   }
 }
 
@@ -273,8 +279,8 @@ export function turnStarted(e) {
 // so and tells of all that waits, or finds the count still at the limit.
 export function turnEnded($, e) {
   const taken = given.filter(g => g.turn === e.turnId && e.reason === 'answer')
-  takeBack($, given.filter(g => !taken.includes(g)))
-  given = []
+  takeBack($, given.filter(g => g.ids.length > 0 && !taken.includes(g)))
+  given = given.filter(g => g.ids.length === 0 && g.turn === undefined).slice(-PLAIN)
   const ids = taken.flatMap(g => g.ids)
   if (ids.length > 0) void inTurn(() => ask($, 'heard', ids)).catch(err => unsaid($, err))
   if (e.reason !== 'answer') return

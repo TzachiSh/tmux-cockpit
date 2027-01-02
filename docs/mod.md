@@ -470,6 +470,7 @@ lost without a word:
 | waits behind a turn that a wake began in that second, or goes into that turn | at the end of that turn |
 | has its turn stopped with Esc, refused or failed | at the end of its turn |
 | has a turn whose text Claude Code changed | at the end of its turn |
+| has the same words as one sent just before without the line | at the end of the turn that came first. The mod remembers the last 20 prompts without a line, so that turn doesn't take it |
 | is the last thing before a `/clear`, a resume or another Claude process | nothing to take off: a mark counts for one session in one process |
 | was sent before the mod was loaded again | a notice: with the next prompt or turn's end that looks. A message stays under `Unread` on the board |
 
