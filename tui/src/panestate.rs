@@ -339,13 +339,14 @@ pub fn poll_call(pane: &str, st: State, now: Option<u64>) -> Vec<String> {
 /// needs-input's guarded call on `pane`, the poller's and a PermissionRequest's: refused when the
 /// pane already waits, so a pane that stays waiting keeps its first stamp (#225). The body sets the
 /// state, with `mark`'s line right after the set ([`mark_clause`]), stamps `@panestate_since` with
-/// `now` when there is one, keeps the ask, and ends with `more`, clauses that each start with
+/// `now` when there is one, keeps the ask, makes the work the person's, as they are asked now (#3482), and ends with `more`, clauses that each start with
 /// tmux's ` ; `, before the tail. The poller's call has no mark.
 fn needs_call(pane: &str, now: Option<u64>, more: &str, mark: Option<Mark>) -> Vec<String> {
     let mut body = format!("set-option -pq -t {pane} @panestate needs-input{}", mark_clause(pane, mark));
     if let Some(n) = now {
         body += &format!(" ; set-option -pq -t {pane} @panestate_since {n}");
     }
+    body += &format!(" ; {}", crate::hook::plugins::unseen::persons(pane));
     body += more;
     let (when, body) = ("#{!=:#{@panestate},needs-input}", format!("{}{}", quoted(&body), tail(pane)));
     match mark.and_then(|m| m.held) {
@@ -1400,7 +1401,11 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
             running(pane, mark, now),
         ),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
-        Req::Done => (waited(false, DONE_WHEN), set("done")),
+        // `done` says that nothing runs behind it (#3482), and a request with no payload knows that only from the record
+        Req::Done => (
+            waited(false, DONE_WHEN),
+            format!("if -F -t {pane} '#{{{BEHIND}}}' {{ {} }} {{ {} }}", set("behind"), set("done")),
+        ),
         // what a notification alone told of is the main thread's
         Req::Stopped(_) => (waited(true, DONE_WHEN), set("done")),
         Req::Killed(_) => (EMPTIED.into(), set("done")),
@@ -1425,7 +1430,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
     body += more;
     // what the turn and the work behind it have changed
     let mut work: Vec<String> = match r {
-        Req::Done | Req::Stopped(_) => counts(pane, 0, "").into_iter().chain(turn_write(pane, &over(now))).collect(),
+        Req::Done => turn_cut(pane, DONE_WHEN, now, &[]),
+        Req::Stopped(_) => counts(pane, 0, "").into_iter().chain(turn_write(pane, &over(now))).collect(),
         Req::Behind(subs, record, _) => counts(pane, *subs, record)
             .into_iter()
             .chain(turn_write(pane, &over(now)))
@@ -1792,7 +1798,8 @@ fn sets(r: &Req) -> Option<&'static [&'static str]> {
         }
         Req::Behind(..) => Some(&["behind"]),
         Req::Error | Req::Failed(_) => Some(&["error"]),
-        Req::Done | Req::Stopped(_) => Some(&["done"]),
+        Req::Done => Some(&["behind", "done"]),
+        Req::Stopped(_) => Some(&["done"]),
         _ => None,
     }
 }

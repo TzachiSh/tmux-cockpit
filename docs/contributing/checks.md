@@ -352,5 +352,4 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | accounts | `an account is renamed with all that names it, never while a claude runs on it, and one that was cut off is put back` | tests/run.sh, the accounts switch restarts block |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |
 | board (an answer not seen) | `a_turn_counts_as_its_askers_and_an_unseen_answer_is_marked` | tui/src/hook/plugins/unseen.rs (inline) |
-| board (an answer not seen) | `a_helper_is_the_persons_once_they_write_to_it` | tui/src/hook/plugins/unseen.rs (inline) |
 | board (an answer not seen) | `the_person_looks_where_they_pressed_a_key_lately` | tui/src/hook/plugins/unseen.rs (inline) |

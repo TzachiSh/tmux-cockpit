@@ -167,7 +167,7 @@ A claude stopped behind that agent keeps its name.
 | `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |
 | `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` where `@panestate_ask` has an ask of the main thread, `/<tool>`, or where a `PostToolBatch` has just ended a refused one (`@cockpit_refused`), as Claude Code fires the two in any order (`Req::InputEnded`): it then leaves the pane idle or `behind` as `interrupted` does (`cut_off`), its asks and stamp with it (`ask_unset`, `since_clear`), unless another agent's ask is open, which stays with the wait, and keeps the review mark, the queued review's option and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with no entry. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no entry. |
 | `prompt.typed` | `typed` | A prompt typed in the pane's terminal. It ends the asks of the main thread and of every agent not known to be in the background (`over` in `tui/src/hook/subs.rs`). Was the last one among them, the pane goes to `running`, or to `behind` or `done` after the turn's end (`Req::Typed`), as the prompt may start no turn. Any other state stays. |
-| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so it knows of nothing that still runs: it writes `done`, and it clears `@cockpit_subs` and `@cockpit_behind` first (`counts`). |
+| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so what still runs is what `@cockpit_behind` has, as after Esc: with an entry there the pane goes to `behind`. |
 | `turn.end`, `refusal` | `done` | The same as `answer`. |
 | `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (`Req::Error`). The one kind that writes `error`: a failed tool is `running`. |
 | `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), unset, or `behind` while something it started still runs (`cut_off`, [What still runs](#what-still-runs)). It clears `needs-input`'s asks and stamp (`ask_unset`, `since_clear`), but not while an agent asks ([whose](../how-it-works.md#the-ask-on-a-waiting-pane)), and keeps the review mark, the queued review's option and `@cockpit_subs`, as the idle body does. |
@@ -592,26 +592,21 @@ pane. The `unseen` plugin of the hooks writes it at the `Stop` (`tui/src/hook/pl
 The board brings the agent up by it 5 hours after its last turn (`Pane::calls_back` in tui/src/data.rs).
 
 It is not written when the person looks as the turn ends: the pane is in front in a terminal with the focus, where they
-pressed a key in the last 10 minutes. It is not written either for a turn that is another agent's work. `@cockpit_asked` is
-`agent` during such a turn and after it, until the next prompt. `@cockpit_agent_tasks` has the helpers and
-commands that such turns started, as `<id>` or `<id>/<name>`, the newest 1000 bytes. The same entry with a `=` after it, later in the
-list, says that a helper is the person's since.
+pressed a key in the last 10 minutes. It is not written either for work that is proven to be another agent's, where
+`@cockpit_asked` is `agent`. That starts with the other agent's message, or cockpit's word that such messages wait, on a pane that
+is `done`: nothing of a turn of the person's still runs there. It ends
+
+- with any prompt that is not known to be from an agent, a helper or a command
+- as the pane turns to `needs-input`, so before the person answers, refuses or allows anything
+- as a `Stop` hands over a review of the person's that waited
+
+All other work is the person's, so a case that nobody thought of brings an agent up once too often, and hides no answer.
+An answer that reaches the agent through another session's message counts as that session's work, also when the person asked for
+it first. A teammate's report that another agent's message overtakes, in the seconds after the teammate ended, counts as that
+agent's too.
 
 Someone who reads the answer where it stands, without a key for 10 minutes before the turn ended and none there after it,
 and then opens another pane keeps the mark, as the hooks name the pane they come to. That agent comes up once.
-
-| The turn began with | Whose work it is |
-|---|---|
-| a prompt of the person's, typed or sent from the board or the panel | the person's |
-| another agent's message, or cockpit's word that such messages wait | the other agent's |
-| such a message while a turn of the person's runs | stays the person's |
-| a prompt of the person's while another agent's turn runs | the person's |
-| another agent's message, and in that turn the person answers a question or a plan, or refuses a call | the person's from then on |
-| a review of the person's that waited for the end of a turn | the person's |
-| a report of its own subagent or teammate, or the end of a background command | that of the turn that started it |
-| the same, and a turn of the person's wrote to that helper since | the person's. Another agent's message to a helper of the person's does not take it over, as the person may still wait for its answer |
-| the same with an id that no such turn is known to have started | the person's |
-| a schedule, `/loop` or anything else | the person's |
 
 `@cockpit_behind` is what still runs, with `|` between two entries: `<kind> <start or -> <id> <words>`. A `+` after the
 start says that no hook saw it, and that it is when cockpit first saw the entry. The kind

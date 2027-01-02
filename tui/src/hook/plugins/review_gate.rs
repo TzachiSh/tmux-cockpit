@@ -415,7 +415,7 @@ fn stop(
                 out: Some(json!({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": text}})),
                 state: Some(Req::Running),
                 // the person's words, with no prompt's hook (#3482)
-                tmux: vec![super::unseen::persons(pane)],
+                tmux: vec![super::unseen::persons(pane).split(' ').map(String::from).collect()],
                 calls,
                 ..Effects::default()
             };

@@ -211,7 +211,7 @@ pub struct PostToolUse<'a> {
     pub tool_response: Option<TaskStopResponse<'a>>,
 }
 
-/// A PostToolUse's `tool_input`: a TaskStop's task id, a Skill's name (#3238), a Bash call's command ([`AskInput`]), who a SendMessage is for, and the file a file tool wrote, `file_path`
+/// A PostToolUse's `tool_input`: a TaskStop's task id, a Skill's name (#3238), a Bash call's command ([`AskInput`]), and the file a file tool wrote, `file_path`
 /// or a NotebookEdit's `notebook_path`, each read as [`SessionStart`]'s folder is (#1658).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -224,9 +224,6 @@ pub struct ToolInput<'a> {
     pub notebook_path: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub skill: Option<&'a str>,
-    /// Who a SendMessage writes to (#3482).
-    #[serde(borrow, deserialize_with = "lenient")]
-    pub to: Option<&'a str>,
     #[serde(borrow)]
     pub command: Option<&'a RawValue>,
 }

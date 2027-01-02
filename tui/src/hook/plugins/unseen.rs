@@ -1,34 +1,25 @@
 //! unseen (#3482): the plugin that notes on a pane whether the person has an answer there that they have not looked at,
 //! [`UNSEEN`], for the board to show once the agent lies finished for long. It runs beside pane-state and writes no state.
 //!
-//! - UserPromptSubmit: who began the turn ([`Began`]). A turn is another agent's when its message began it, or cockpit's word
-//!   that messages wait, or a helper or a command that such a turn started. [`ASKED`] then holds `agent`. Any other turn is the person's, also one
-//!   nobody can tell of, so that no answer is lost: it holds nothing. The person's prompt takes the mark off. Another agent's
-//!   message that comes into the person's running turn leaves it theirs.
-//! - PostToolUse, PostToolBatch: an answer to a question or a plan, or a call that the person refused, is their word in
-//!   another agent's turn, which is theirs from then on. A queued review that a Stop hands over is too (review_gate.rs). What an
-//!   agent's turn started goes to [`TASKS`]. It stays there after the turn, as a helper reports again under its id, until a turn of
-//!   the person's writes to that helper.
+//! A turn is the person's unless it is proven to be another agent's: that agent's message found the pane `done`, where nothing
+//! that the person asked for still runs, and no word of theirs came since. [`ASKED`] holds `agent` from that message on.
+//!
+//! - UserPromptSubmit: such a message sets it, and a prompt that is not known to be from an agent, a helper or a command drops
+//!   it ([`Began`]). The reports of helpers and commands leave it. The person's prompt takes the mark off.
+//! - It goes too as the pane begins to wait for the person, before they can answer (`needs_call` in panestate.rs), and as a
+//!   Stop hands their queued review over (review_gate.rs).
 //! - Stop: the person's turn sets the mark to its second, unless they look at the pane ([`looks`]). An agent's turn leaves the
 //!   mark as it is, as an older answer of the person's may be unseen. The board reads it only while the pane is done.
-//! - SessionStart of a new conversation drops all three. One that goes on, as after an account switch, keeps them.
+//! - SessionStart of a new conversation drops both. One that goes on, as after an account switch, keeps them.
 //!
 //! Opening the pane takes the mark off too (`@cockpit_opened_mark` in cockpit.tmux), and so does the board.
-use crate::hook::event::{Began, Body, Event, HookEvent, PostToolUse};
+use crate::hook::event::{Began, Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
-use crate::hook::subs;
-use crate::panestate::Caller;
 
 /// The unix second at which the last turn of the person's ended, while they have not looked at the pane since.
 pub const UNSEEN: &str = "@cockpit_unseen";
-/// `agent` while the turn is another agent's work, else unset.
+/// `agent` while the pane's work is another agent's, else unset.
 const ASKED: &str = "@cockpit_asked";
-/// The helpers and commands that agents' turns started, a space before each: its id, for a helper with a name `<id>/<name>`. The
-/// same with a `=` after it is the person's since, and of two entries the last one counts ([`agents_own`]).
-const TASKS: &str = "@cockpit_agent_tasks";
-
-/// The most bytes of [`TASKS`]. A prompt drops the oldest past it, and what is not there is the person's.
-const TASKS_MAX: usize = 1000;
 /// The seconds after a key in which the person still sits at the terminal. A phone that lies on the table shows its pane
 /// all day, and a terminal that tells tmux nothing of its focus always counts as focused.
 pub(crate) const AT_KEYS: u64 = 10 * 60;
@@ -42,13 +33,10 @@ const PANE: &[Cap] = &[Cap::State(Scope::PaneOpts)];
 static GRANTS: &[Grant] = &[
     Grant { event: Event::SessionStart, matcher: None, caps: PANE },
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: PANE },
-    Grant { event: Event::PostToolUse, matcher: None, caps: PANE },
-    Grant { event: Event::PostToolBatch, matcher: None, caps: PANE },
     Grant { event: Event::Stop, matcher: None, caps: PANE },
 ];
 
-const READ: &str =
-    "#{pane_id}\u{1f}#{@panestate}\u{1f}#{@cockpit_asked}\u{1f}#{@cockpit_unseen}\u{1f}#{@panestate_ask}\u{1f}#{@cockpit_agent_tasks}";
+const READ: &str = "#{pane_id}\u{1f}#{@panestate}\u{1f}#{@cockpit_asked}\u{1f}#{@cockpit_unseen}";
 
 /// The plugin, with no state of its own.
 pub struct Unseen;
@@ -70,14 +58,12 @@ impl Plugin for Unseen {
         let Some((pane, said)) = cx.pane.zip(cx.said).and_then(|(p, s)| Some((p, crate::data::pane_answer(p, s)?))) else {
             return Ok(Effects::default());
         };
-        let mut f = said.splitn(5, '\u{1f}');
+        let mut f = said.splitn(3, '\u{1f}');
         let mut next = || f.next().unwrap_or("");
         let had = Had {
             state: next(),
             agents: next() == "agent",
             unseen: !next().is_empty(),
-            asks: next(),
-            tasks: next(),
         };
         let looked = || crate::data::tmux_said(&["list-clients", "-F", CLIENT]).is_ok_and(|l| looks(&l, pane, cx.now));
         Ok(Effects {
@@ -93,92 +79,30 @@ struct Had<'a> {
     /// its turn is another agent's work
     agents: bool,
     unseen: bool,
-    /// its open asks, as [`crate::panestate::ASKS_OPEN`] has them
-    asks: &'a str,
-    tasks: &'a str,
 }
 
-/// The call that makes the running turn of `pane` the person's, for words of theirs that no prompt's hook tells of.
-pub(super) fn persons(pane: &str) -> Vec<String> {
-    ["set-option", "-pqu", "-t", pane, ASKED].map(String::from).into()
-}
-
-/// The entry of `tasks`, as [`TASKS`] has them, that says the helper or command `id`, an id or a name, is another agent's work: an
-/// agent's turn started it, and no turn of the person's wrote to it since. None for one that is the person's or is not there.
-fn agents_own<'a>(tasks: &'a str, id: &str) -> Option<&'a str> {
-    let last = tasks.rsplit(' ').find(|t| t.trim_end_matches('=').split('/').any(|n| n == id));
-    last.filter(|t| !t.ends_with('='))
+/// The clause that makes the work of `pane` the person's, for words of theirs that no prompt's hook tells of.
+pub(crate) fn persons(pane: &str) -> String {
+    format!("set-option -pqu -t {pane} {ASKED}")
 }
 
 fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> bool) -> Vec<Vec<String>> {
     let call = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     let set = |name: &str, v: &str| call(&["set-option", "-pq", "-t", pane, name, v]);
     let unset = |name: &str| call(&["set-option", "-pqu", "-t", pane, name]);
-    // added by tmux, as two calls of one turn can end at once
-    let add = |it: &str| call(&["set-option", "-pqa", "-t", pane, TASKS, &format!(" {it}")]);
     match ev {
-        Body::SessionStart(e) if matches!(e.source, Some("startup" | "clear")) => [UNSEEN, ASKED, TASKS].map(unset).into(),
+        Body::SessionStart(e) if matches!(e.source, Some("startup" | "clear")) => [UNSEEN, ASKED].map(unset).into(),
         Body::UserPromptSubmit(e) => {
-            let began = e.began();
-            let theirs = |id: &str| agents_own(had.tasks, id).is_some();
-            let agents = match &began {
-                Began::Session | Began::Plugin(MOD) => true,
-                Began::Helpers(ids) => ids.iter().all(|i| theirs(i)),
-                Began::Task(id) => theirs(id),
-                Began::NoFrame | Began::Unread | Began::Plugin(_) => false,
-            };
-            let running = matches!(had.state, "running" | "needs-input");
-            let mut all = Vec::new();
-            if agents && !had.agents && !running {
-                all.push(set(ASKED, "agent"));
+            let drop = |name: &str, on: bool| on.then(|| unset(name));
+            match e.began() {
+                Began::Session | Began::Plugin(MOD) => {
+                    let all = had.state == "done" && !had.agents;
+                    all.then(|| set(ASKED, "agent")).into_iter().collect()
+                }
+                Began::Helpers(_) | Began::Task(_) => Vec::new(),
+                Began::NoFrame => [drop(ASKED, had.agents), drop(UNSEEN, had.unseen)].into_iter().flatten().collect(),
+                Began::Unread | Began::Plugin(_) => drop(ASKED, had.agents).into_iter().collect(),
             }
-            if !agents && had.agents {
-                all.push(persons(pane));
-            }
-            if began == Began::NoFrame && had.unseen {
-                all.push(unset(UNSEEN));
-            }
-            if had.tasks.len() > TASKS_MAX {
-                let cut = had.tasks.len() - TASKS_MAX;
-                let kept = had.tasks.char_indices().find(|&(i, c)| i >= cut && c == ' ');
-                all.push(set(TASKS, kept.map_or("", |(i, _)| &had.tasks[i..])));
-            }
-            all
-        }
-        Body::PostToolUse(e) => {
-            let agents = match &e.caller {
-                Caller::Main => had.agents,
-                Caller::Agent(id) => agents_own(had.tasks, id).is_some(),
-                Caller::Refused => false,
-            };
-            let ids = started(e);
-            let mut all = Vec::new();
-            if agents {
-                // an agent's message takes no helper over, as its answer to the person may still be on its way
-                all.extend((!ids.is_empty()).then(|| add(&ids.join("/"))));
-            } else {
-                let to = e.tool_input.as_ref().and_then(|i| i.to);
-                let to = to.map(|t| t.split_once(" [").map_or(t, |(name, _)| name));
-                let was = ids.into_iter().chain(to).find_map(|i| agents_own(had.tasks, i));
-                all.extend(was.map(|w| add(&format!("{w}="))));
-            }
-            if had.agents && matches!(e.tool_name, Some("AskUserQuestion" | "ExitPlanMode")) {
-                all.push(persons(pane));
-            }
-            all
-        }
-        // an ask that is still open as its batch is over was refused, and no other hook tells so
-        Body::PostToolBatch(e) => {
-            let by = match &e.caller {
-                Caller::Main => "",
-                Caller::Agent(id) => id,
-                Caller::Refused => return Vec::new(),
-            };
-            if !had.asks.split('|').any(|a| a.split_once('/').is_some_and(|(id, _)| id == by)) {
-                return Vec::new();
-            }
-            let was = agents_own(had.tasks, by).map(|w| add(&format!("{w}=")));
-            was.into_iter().chain(had.agents.then(|| persons(pane))).collect()
         }
         // who looks is asked only where it changes something
         Body::Stop(_) if had.agents && !had.unseen => Vec::new(),
@@ -189,16 +113,6 @@ fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> boo
         },
         _ => Vec::new(),
     }
-}
-
-/// What a tool call left running: a command's id, a subagent's, or a teammate's and its name, which its messages give.
-fn started<'a>(e: &PostToolUse<'a>) -> Vec<&'a str> {
-    let Some(r) = e.tool_response.as_ref() else {
-        return Vec::new();
-    };
-    let agent = subs::agent(e).and(r.agent_id);
-    let name = agent.and(r.name);
-    [r.background_task_id, agent, name].into_iter().flatten().collect()
 }
 
 /// What [`looks`] reads of each terminal.
@@ -237,14 +151,11 @@ mod tests {
                 state: self.get("@panestate"),
                 agents: self.get(ASKED) == "agent",
                 unseen: !self.get(UNSEEN).is_empty(),
-                asks: self.get("@panestate_ask"),
-                tasks: self.get(TASKS),
             };
             for c in plan("%1", &ev.body, &had, 100, || looked) {
                 match (c[1].as_str(), &c[4..]) {
                     ("-pqu", [n]) => drop(self.0.remove(n)),
                     ("-pq", [n, v]) => drop(self.0.insert(n.clone(), v.clone())),
-                    ("-pqa", [n, v]) => self.0.entry(n.clone()).or_default().push_str(v),
                     _ => panic!("{c:?}"),
                 }
             }
@@ -256,21 +167,10 @@ mod tests {
             self.0.insert("@panestate".into(), "running".into());
         }
 
-        fn starts(&mut self, tool: &str, response: &str) {
-            let p = format!(r#"{{"hook_event_name":"PostToolUse","tool_name":"{tool}","tool_input":{{}},"tool_response":{response}}}"#);
-            self.hook(Verb::PostTool, &p, false);
-        }
-
-        fn writes_to(&mut self, to: &str) {
-            let p = format!(
-                r#"{{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{{"to":"{to}"}},"tool_response":{{}}}}"#
-            );
-            self.hook(Verb::PostTool, &p, false);
-        }
-
-        fn stop(&mut self, looked: bool) {
+        /// The turn ends in `state`, `behind` with something of it still at work.
+        fn stop(&mut self, state: &str, looked: bool) {
             self.hook(Verb::SubReconcile, r#"{"hook_event_name":"Stop"}"#, looked);
-            self.0.insert("@panestate".into(), "done".into());
+            self.0.insert("@panestate".into(), state.into());
         }
 
         fn unseen(&self) -> bool {
@@ -299,60 +199,56 @@ mod tests {
         format!("<task-notification>\n<task-id>{id}</task-id>\n<status>completed</status>\n</task-notification>")
     }
 
-    /// Main flow: an answer the person has not looked at is marked, whatever began the turn, and work that
-    /// another agent asked for is not.
+    /// Main flow: an answer the person has not looked at is marked, whatever began the turn, and only work that is
+    /// proven to be another agent's is not.
     #[test]
     fn a_turn_counts_as_its_askers_and_an_unseen_answer_is_marked() {
-        // the turns that start the tasks, by the person or by another agent
-        for (first, theirs) in [("do it", true), (PEER, false)] {
-            let after = |prompt: &str| {
-                let mut p = Pane::default();
-                p.prompt(first);
-                p.starts("Bash", r#"{"backgroundTaskId":"b1"}"#);
-                p.starts("Agent", r#"{"status":"async_launched","agentId":"a1"}"#);
-                p.starts("Agent", r#"{"status":"teammate_spawned","agentId":"t1","name":"Ann"}"#);
-                p.starts("Agent", r#"{"status":"teammate_spawned","agentId":"t2","name":"Bob"}"#);
-                p.stop(true);
-                p.prompt(prompt);
-                p.stop(false);
-                p.unseen()
-            };
-            let went_on = [ended("b1"), ended("a1"), helper("a1"), mates(&["Ann"]), mates(&["Ann", "Bob"])];
-            for t in &went_on {
-                assert_eq!(after(t), theirs, "{first}: {t}");
+        let reports = [ended("b1"), helper("a1"), mates(&["Ann"]), mates(&["Ann", "Bob"])];
+        // what came first, how its turn ended, then one more prompt and a turn that nobody looks at
+        let after = |first: &str, state: &str, then: &str| {
+            let mut p = Pane::default();
+            p.0.insert("@panestate".into(), "done".into());
+            p.prompt(first);
+            p.stop(state, true);
+            p.prompt(then);
+            p.stop("done", false);
+            p.unseen()
+        };
+        for t in &reports {
+            assert!(after("do it", "behind", t), "{t}");
+            assert!(!after(PEER, "behind", t), "{t}");
+        }
+        for t in [PEER, WAITS] {
+            assert!(!after("do it", "done", t) && !after(PEER, "behind", t), "{t}");
+            // something the person asked for may still come, or the pane tells nothing
+            for state in ["behind", "error", "needs-input", "running", ""] {
+                assert!(after("do it", state, t), "{state}: {t}");
             }
-            let not_sure = [
-                ended("zz"),
-                helper("zz"),
-                mates(&["Ann", "Zed"]),
-                "<task-notification>\n<status>completed</status>".into(),
-                "The other-mod plugin sent a message:\nlook".into(),
-                "/loop 5m look".into(),
-                "next".into(),
-            ];
-            for t in &not_sure {
-                assert!(after(t), "{first}: {t}");
-            }
-            for t in [PEER, WAITS] {
-                assert!(!after(t), "{first}: {t}");
-            }
+        }
+        for t in [
+            "<task-notification>\n<status>completed</status>",
+            "The other-mod plugin sent a message:\nlook",
+            "/loop 5m look",
+            "next",
+        ] {
+            assert!(after(PEER, "done", t), "{t}");
         }
         // looked at as it ended
         let mut p = Pane::default();
         p.prompt("do it");
-        p.stop(true);
+        p.stop("done", true);
         assert!(!p.unseen());
         // the person's answer stays unseen under another agent's turn, until their next prompt
         p.prompt("do it");
-        p.stop(false);
+        p.stop("done", false);
         p.prompt(PEER);
-        p.stop(false);
+        p.stop("done", false);
         assert!(p.unseen());
         p.prompt("thanks");
         assert!(!p.unseen());
         // a message into the person's running turn, and their prompt into another agent's
         p.prompt(PEER);
-        p.stop(false);
+        p.stop("done", false);
         assert!(p.unseen());
         for (source, kept) in [("resume", true), ("compact", true), ("clear", false)] {
             p.hook(
@@ -364,63 +260,8 @@ mod tests {
         }
         p.prompt(PEER);
         p.prompt("and this");
-        p.stop(false);
+        p.stop("done", false);
         assert!(p.unseen());
-        // the person's word in another agent's turn, with no prompt: an answer, and a call they refuse or not
-        let answered = include_str!("../../../../tests/fixtures/hook-payloads/asks-question-answered.json");
-        for (json, ask, theirs) in [
-            (answered, "", true),
-            (r#"{"hook_event_name":"PostToolBatch"}"#, "/Bash git|", true),
-            (r#"{"hook_event_name":"PostToolBatch"}"#, "a9/Bash git|", false),
-        ] {
-            let mut p = Pane::default();
-            p.prompt(PEER);
-            p.0.insert("@panestate_ask".into(), ask.into());
-            p.hook(if json == answered { Verb::PostTool } else { Verb::ToolBatch }, json, false);
-            p.stop(false);
-            assert_eq!(p.unseen(), theirs, "{ask}");
-        }
-    }
-
-    /// A helper that another agent's turn started is the person's once a turn of theirs writes to it, and an agent's message
-    /// takes none over.
-    #[test]
-    fn a_helper_is_the_persons_once_they_write_to_it() {
-        let spawned = |id: &str| format!(r#"{{"status":"teammate_spawned","agentId":"{id}","name":"Ann"}}"#);
-        let after = |first: &str, then: &dyn Fn(&mut Pane), report: &str| {
-            let mut p = Pane::default();
-            p.prompt(first);
-            p.starts("Agent", &spawned("t1"));
-            p.stop(true);
-            then(&mut p);
-            p.stop(true);
-            p.prompt(report);
-            p.stop(false);
-            p.unseen()
-        };
-        let asks = |by: &'static str, to: &'static str| {
-            move |p: &mut Pane| {
-                p.prompt(by);
-                p.writes_to(to);
-            }
-        };
-        for report in [mates(&["Ann"]), helper("t1")] {
-            assert!(!after(PEER, &|p| p.prompt("something else"), &report));
-            for to in ["Ann", "Ann [3fa9c1]", "t1"] {
-                assert!(after(PEER, &asks("ask Ann", to), &report), "{to}");
-            }
-            assert!(!after(PEER, &asks(PEER, "Ann"), &report));
-            assert!(after("do it", &asks(PEER, "Ann"), &report));
-        }
-        // a new one of the person's with that name, and one of another agent's after it
-        let new = |by: &'static str| {
-            move |p: &mut Pane| {
-                p.prompt(by);
-                p.starts("Agent", &spawned("t2"));
-            }
-        };
-        assert!(after(PEER, &new("do it"), &mates(&["Ann"])));
-        assert!(!after("do it", &new(PEER), &mates(&["Ann"])));
     }
 
     #[test]
