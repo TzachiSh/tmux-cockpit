@@ -174,6 +174,11 @@ enum Went {
     Doubt(&'static str),
 }
 
+/// The conversations that run in `ps`, the board's own read of the panes ([`Pane::holds`]).
+fn holds(ps: &[Pane]) -> Vec<String> {
+    ps.iter().filter(|p| !p.holds.is_empty()).map(|p| p.holds.clone()).collect()
+}
+
 /// The file that a sender keeps beside the message file `of`, whose name ends in `end`.
 fn beside(of: &Path, end: &str) -> PathBuf {
     let mut path = of.as_os_str().to_owned();
@@ -220,7 +225,7 @@ pub struct Message {
     /// what the board's note is to say
     note: Option<String>,
     /// what the board is to tell, where nothing went wrong
-    told: Option<String>,
+    told: Vec<String>,
     /// the conversation whose words from before a restart were looked for
     sought: Option<String>,
     /// the agents that words from before a restart wait for, and when they were looked for
@@ -257,9 +262,9 @@ impl Message {
         self.note.take()
     }
 
-    /// What the board is to tell, once, where nothing went wrong.
+    /// What the board is to tell, once, where nothing went wrong: the next one, as one look may have two.
     pub fn told(&mut self) -> Option<String> {
-        self.told.take()
+        (!self.told.is_empty()).then(|| self.told.remove(0))
     }
 
     /// The folder that keeps what is typed, and the server ([`crate::kept::mark`]).
@@ -343,14 +348,13 @@ impl Message {
             return;
         }
         let Some((dir, server)) = &self.files else { return };
-        let runs: Vec<&str> = ps.iter().map(|p| p.sess.as_str()).collect();
         let named = |path: &Path, text: &str| {
             let k = Kept::of(text)?;
             let id = crate::kept::conversation(&k.who.claude)?.to_string();
             let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
             (!k.left(&said).is_empty()).then_some((id, k.name))
         };
-        self.waits = (crate::kept::waiting(dir, server, &runs, named), Some(Instant::now()));
+        self.waits = (crate::kept::waiting(dir, server, &holds(ps), named), Some(Instant::now()));
     }
 
     /// The words that were typed for the conversation of `p` under a server that is gone come back into its box
@@ -430,7 +434,7 @@ impl Message {
             waits: std::mem::take(&mut self.waits),
             asked: self.asked,
             note: self.note.take(),
-            told: self.told.take(),
+            told: std::mem::take(&mut self.told),
             kept: Kept {
                 pane: id.into(),
                 ..Kept::default()
@@ -497,7 +501,6 @@ impl Message {
     /// with its server. Those that name one wait for it ([`Self::back`]): the pane that runs it takes them however old
     /// they are, and for one that no pane runs they go by their age ([`crate::kept::aged`]).
     fn closed(&mut self, ps: &[Pane]) {
-        let runs: Vec<&str> = ps.iter().map(|p| p.sess.as_str()).collect();
         let ids: Vec<String> = ps.iter().map(|p| p.id.clone()).collect();
         if self.looked.as_ref() == Some(&ids) || crate::data::readonly() {
             return;
@@ -519,7 +522,8 @@ impl Message {
             && let Some(_lock) = lock(&dir, Duration::ZERO)
             && crate::kept::old_temps(&dir)
         {
-            self.told = Some("In tmux's paste list: words that an interrupted write left, after 30 days".into());
+            self.told
+                .push("In tmux's paste list: words that an interrupted write left, after 30 days".into());
         }
         let left = if self.looked.is_none() {
             left().unwrap_or_default()
@@ -537,6 +541,7 @@ impl Message {
             };
             let closed = all.iter().filter(|(id, _)| panes.lines().all(|p| p != id)).map(|f| (f, false));
             let mut aged: Vec<String> = Vec::new();
+            let runs = holds(ps);
             for ((id, path), before) in closed.chain(left.iter().map(|f| (f, true))) {
                 let Some(_lock) = lock(&dir, Duration::ZERO) else {
                     return;
@@ -583,12 +588,16 @@ impl Message {
                     match &took {
                         // nothing went wrong: the time is up
                         Ok(_) if waited => {
-                            aged.retain(|n| *n != name);
                             aged.push(name.clone());
-                            self.told = Some(match &aged[..] {
+                            let said = match &aged[..] {
                                 [one] => format!("{one}'s words are in tmux's paste list, after 30 days"),
                                 all => format!("Words for {} agents are in tmux's paste list, after 30 days", all.len()),
-                            });
+                            };
+                            // one note for all of them, after what the look already has to say
+                            if aged.len() > 1 {
+                                self.told.pop();
+                            }
+                            self.told.push(said);
                         }
                         Ok(_) => self.note = Some(format!("{name} {why}. Your words are kept in tmux's paste list")),
                         Err(e) => self.note = Some(format!("{name} {why}, and tmux took no copy of your words: {e}")),
