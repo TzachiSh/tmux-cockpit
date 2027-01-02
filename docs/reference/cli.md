@@ -450,7 +450,9 @@ unless the same folder refuses that too, and then says the text is lost.
 
 A refused send opens a box over the view it came from (#2875). With every action the binary
 writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
-through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
+through a symlink. Beside it, `$COCKPIT_ACTION.mine` has the size and time of the pane's kept file when that
+file is the panel's own: the panel that comes back takes the kept file only while it is still that one, and
+deletes `.mine`. On a refusal the wrapper runs every check, then runs the binary again with
 `--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
 front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one and the paste would have no brackets,
 then the box's lines, which say what is in front now and give each reason. Beside that view is

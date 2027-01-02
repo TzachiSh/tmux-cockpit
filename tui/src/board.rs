@@ -1487,7 +1487,7 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
     }
     all.push((
         age(300, th),
-        "on a row: how long the turn runs, or how long ago it ended. In the frame and in i: how long that command itself runs",
+        "on a row: how long the turn runs, or since it ended or newer work began. In the frame and in i: the command's own time",
     ));
     all.extend([
         (

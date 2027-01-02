@@ -185,12 +185,13 @@ fn quoted(s: &str) -> String {
 /// wake of every board, `run-shell -C` of `@cockpit_board_wake` (crate::push). The pin row
 /// compares it with agent-state's.
 pub fn tail(pane: &str) -> String {
-    let mut b = format!(" ; {}", defs());
-    b += &win_sums(pane);
-    b += &cells(pane);
-    b += &fleet_sums(pane);
-    b += " ; run-shell -C '#{@cockpit_board_wake}'";
-    quoted(&b)
+    quoted(&format!(" ; {}", sums(pane)))
+}
+
+/// What [`tail`] holds, as tmux commands.
+fn sums(pane: &str) -> String {
+    let all = [defs(), win_sums(pane), cells(pane), fleet_sums(pane)].concat();
+    all + " ; run-shell -C '#{@cockpit_board_wake}'"
 }
 
 /// Sends `argv`, a call that writes a window's sums ([`win_sums`]), and then sets each tab's starts to the oldest. Every
@@ -664,10 +665,7 @@ fn ask_writes(pane: &str, ask: &Option<Ask>) -> Vec<String> {
 
 /// The clause that shows the oldest open ask, while there is one.
 fn shows(pane: &str) -> String {
-    format!(
-        "if -F -t {pane} '{}' {{ set-option -pqF -t {pane} @panestate_msg '#{{s~^[|]*[^|/]*/([^|]*).*$~\\1~:{ASKS_OPEN}}}' }}",
-        OPEN
-    )
+    format!("if -F -t {pane} '{OPEN}' {{ set-option -pqF -t {pane} @panestate_msg '#{{s~^[|]*[^|/]*/([^|]*).*$~\\1~:{ASKS_OPEN}}}' }}")
 }
 
 /// The asks that `r` ends.
@@ -868,42 +866,40 @@ fn end_part(pane: &str, end: &End, me: Option<&str>) -> Vec<String> {
 }
 
 /// The call that sets the count option `opt` of `pane` to `n` only when it differs, or unsets it
-/// at 0 only when it is set, as every set redraws, with `more` after the set. It ends with tmux's `;`.
+/// at 0 only when it is set, as every set redraws. It ends with tmux's `;`.
 /// Its test reads 1 only when the count already holds, read whole, so a cut test writes. tmux
 /// expands the option name as a format, and a cut reads it as "": without -q that set fails and
-/// drops `more`, the formats' write and the fleet's sums with it (#2774). So the set carries -q and
+/// drops what follows (#2774). So the set carries -q and
 /// is tested again after it, and made once more when the count does not hold. One pause cuts one
 /// expansion, so a cut set leaves its retest to write, and an uncut one makes no second set. Do not
 /// drop the -q or the retest. The -q also hides a pane gone before the call, the hook's own or the
 /// request's, which has no count to keep.
-fn count(pane: &str, opt: &str, n: u32, more: &str) -> Vec<String> {
-    kept(pane, opt, &if n > 0 { n.to_string() } else { String::new() }, more)
+fn count(pane: &str, opt: &str, n: u32) -> Vec<String> {
+    kept(pane, opt, &if n > 0 { n.to_string() } else { String::new() })
 }
 
 /// [`count`]'s write for a value that needs no quote, `want`, which an empty one unsets.
-fn kept(pane: &str, opt: &str, want: &str, more: &str) -> Vec<String> {
+fn kept(pane: &str, opt: &str, want: &str) -> Vec<String> {
     let set = if want.is_empty() {
         format!("set-option -pqu -t {pane} {opt}")
     } else {
         format!("set-option -pq -t {pane} {opt} {want}")
     };
     let holds = format!("#{{?#{{==:#{{{opt}}},{want}}},1,0}}");
-    let body = format!("{set} ; if -F -t {pane} '{holds}' {{}} {{ {set} }}{more}");
+    let body = format!("{set} ; if -F -t {pane} '{holds}' {{}} {{ {set} }}");
     ["if-shell", "-F", "-t", pane, holds.as_str(), "", body.as_str(), ";"]
         .map(String::from)
         .into()
 }
 
-/// A Stop's writes ahead of its state: `@cockpit_subs`, the subagents in flight (#313), with the formats'
-/// write and the fleet's sums, as the fleet's ✦ counts them, then [`BEHIND`], `record`. Each ends with tmux's
+/// A Stop's writes ahead of its state: `@cockpit_subs`, the subagents in flight (#313), then [`BEHIND`], `record`. Each ends with tmux's
 /// `;`. The record goes as an argument of its own, never into a command or a format, as it holds an agent's words.
 fn counts(pane: &str, subs: u32, record: &str) -> Vec<String> {
-    let more = format!(" ; {}{}", defs(), fleet_sums(pane));
     let set: Vec<String> = match record {
         "" => ["set-option", "-pqu", "-t", pane, BEHIND].map(String::from).into(),
         _ => argv(&["set-option", "-pq", "-t", pane, BEHIND], record),
     };
-    count(pane, "@cockpit_subs", subs, &more)
+    count(pane, "@cockpit_subs", subs)
         .into_iter()
         .chain(set)
         .chain([";".into()])
@@ -1414,21 +1410,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         body += &ask_unset(pane);
     }
     body += more;
-    // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`])
-    let sums = if matches!(r, Req::Left(_)) { String::new() } else { tail(pane) };
-    let mut body = quoted(&body) + &sums;
-    if matches!(r, Req::Killed(_)) {
-        // last, and inside the guard, as the done may be refused: [`end_held`] reads it
-        body += &format!(" ; display-message -p -t {pane} ran");
-    }
-    if let Some(held) = mark.and_then(|m| m.held) {
-        return resend(pane, &when, held, &body);
-    }
-    let call = match r {
-        Req::Gone(_) | Req::Left(_) | Req::Killed(_) | Req::AgentEnded(_) => guard_whole(pane, &when, &body),
-        _ => guard(pane, &when, &body),
-    };
-    let ahead: Vec<String> = match r {
+    // what the turn and the work behind it have changed
+    let mut work: Vec<String> = match r {
         Req::Done | Req::Stopped(_) => counts(pane, 0, "").into_iter().chain(turn_write(pane, &over(now))).collect(),
         Req::Behind(subs, record, _) => counts(pane, *subs, record)
             .into_iter()
@@ -1441,26 +1424,52 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PostTool(_, _, Task::Named(id, kind)) => agent_named(pane, id, *kind, now),
         Req::PostTool(_, _, Task::Ended(id)) | Req::Wake(Some(id)) => dropped(pane, id),
         Req::Killed(ids) => ids.iter().flat_map(|id| dropped(pane, id)).collect(),
+        Req::AgentEnded(id) => dropped(pane, id),
         // the turn is over also where an agent's ask stays open
         Req::Idle(ended) => turn_cut(pane, IDLE_WHEN, now, ended),
         Req::Interrupted(ended, _) => turn_cut(pane, "1", now, ended),
         Req::InputEnded(ended) => turn_cut(pane, &input_over(), now, ended),
         _ => Vec::new(),
     };
+    // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`]). The sums count by `work`
+    // too, also of a pane whose state stays, so a call with some has them last, outside the guard, and only there
+    let last = !work.is_empty() && mark.is_none_or(|m| m.held.is_none());
+    let sums_in = if last || matches!(r, Req::Left(_)) {
+        String::new()
+    } else {
+        tail(pane)
+    };
+    let mut body = quoted(&body) + &sums_in;
+    if matches!(r, Req::Killed(_)) {
+        // last, and inside the guard, as the done may be refused: [`end_held`] reads it
+        body += &format!(" ; display-message -p -t {pane} ran");
+    }
+    if let Some(held) = mark.and_then(|m| m.held) {
+        return resend(pane, &when, held, &body);
+    }
+    let call = match r {
+        Req::Gone(_) | Req::Left(_) | Req::Killed(_) | Req::AgentEnded(_) => guard_whole(pane, &when, &body),
+        _ => guard(pane, &when, &body),
+    };
     let call: Vec<String> = match r {
         // sent ahead ([`send_with`])
         Req::Stopped(_) | Req::Behind(..) => call,
         _ => fewer(pane, r).into_iter().chain(call).collect(),
     };
-    // a pane that stays in `behind` has other work now, by which its tab may count
-    let resum = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
+    let resum: Vec<String> = if last {
+        [";", "if-shell", "-F", "1", &sums(pane)].map(String::from).into()
+    } else {
+        Vec::new()
+    };
     match r {
         Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) | Req::Left(_) => queued_drop(pane, &when).into_iter().chain(call).collect(),
         // its entry goes after the test that asks for it
-        Req::AgentEnded(id) => call.into_iter().chain([";".into()]).chain(dropped(pane, id)).chain(resum).collect(),
-        Req::SubagentStart(..) | Req::Killed(_) => ahead.into_iter().chain(call).chain([";".into()]).chain(resum).collect(),
-        _ => ahead.into_iter().chain(call).collect(),
+        Req::AgentEnded(_) => {
+            work.pop();
+            call.into_iter().chain([";".into()]).chain(work).chain(resum).collect()
+        }
+        _ => work.into_iter().chain(call).chain(resum).collect(),
     }
 }
 
