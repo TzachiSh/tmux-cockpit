@@ -594,7 +594,8 @@ The board brings the agent up by it 5 hours after its last turn (`Pane::calls_ba
 It is not written when the person looks as the turn ends: the pane is in front in a terminal with the focus, where they
 pressed a key in the last 10 minutes. It is not written either for work that is proven to be another agent's, where
 `@cockpit_asked` is `agent`. That starts with the other agent's message, or cockpit's word that such messages wait, on a pane that
-is `done`: nothing of a turn of the person's still runs there. It ends
+is `done`: nothing of a turn of the person's still runs there. A cloud session and an MCP task are the exception, as a `Stop` with
+only such a task writes `done`: when another agent's message comes before their end, that end counts as the other agent's work. It ends
 
 - with any prompt that is not known to be from an agent, a helper or a command
 - as the pane turns to `needs-input`, so before the person answers, refuses or allows anything
