@@ -505,6 +505,10 @@ impl Message {
         if self.looked.as_ref() == Some(&ids) || crate::data::readonly() {
             return;
         }
+        // the first look decides by age, and nobody can say yet whether such a row's conversation runs
+        if self.looked.is_none() && ps.iter().any(|p| p.looks) {
+            return;
+        }
         let Some((dir, server)) = self.files.clone() else { return };
         let of = |name: &str| {
             let (id, kind) = name.strip_prefix(&server)?.strip_prefix('-')?.split_once('.')?;
