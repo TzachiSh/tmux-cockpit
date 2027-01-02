@@ -182,7 +182,7 @@ function world($: Engine, on: On, start?: unknown) {
   on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? board.pane : undefined }))
   const wake = (more: Partial<SessionReceiveInput> = {}) =>
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
-  const typed = (origin: PromptOrigin = { kind: 'composer' }, more: { command?: { name: string; args: string }; turnId?: string } = {}) =>
+  const typed = (origin: PromptOrigin = { kind: 'composer' }, more: { command?: { name: string; args: string }; turnId?: string; text?: string } = {}) =>
     $.prompt.submit({ text: 'go on', wait: false, origin, ...more })
   const letGo = () => release()
   // The kit raises no session.start of its own: a test that needs one raises it here.
@@ -830,6 +830,15 @@ test('message: only the answer of the turn that began with its own prompt takes 
   await w.typed()
   await w.turn()
   expect(await runs()).toEqual(['back', `untold ${MSG}`])
+  // the same words went into a running turn. Once a later prompt began its turn they take no line any more
+  await w.typed({ kind: 'composer' }, { turnId: 't' })
+  w.board.look = '0 1'
+  await w.typed({ kind: 'composer' }, { text: 'and the docs' })
+  await w.turn('and the docs')
+  w.board.look = '1 1'
+  await w.typed()
+  await w.turn()
+  expect(await runs()).toEqual(['back', `heard ${MSG}`])
   // one that the mod forgot, as after a reload
   w.board.back = JSON.stringify({ notices: [OTHER] })
   await w.typed()
