@@ -6544,9 +6544,11 @@ is "a message wakes the agent at its own address with one line that says who wro
 ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
 ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
 ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
-is "a body of 16384 bytes arrives whole, and one byte more stores nothing" \
-   '{"refused":"Not sent: the body is 17 KB, and 16 KB is the limit. Write the text to a file and send its path, with what it is about"}|0|1|16395' \
-   "$ow_got2|$(($(ow_files) - ow_n))|$(wc -c < "$OWD/said.0" | tr -d ' ')"
+ow_n=$(($(ow_files) - ow_n)); ow_long=$(wc -c < "$OWD/said.0" | tr -d ' ')
+for ow_i in 1 2 3 4 5 6; do ow_send 1 Builder "order$ow_i" >/dev/null; done; ow_msg 0 list >/dev/null
+is "a body of 16384 bytes arrives whole, one byte more stores nothing, and messages sent right after each other are listed in that order" \
+   '{"refused":"Not sent: the body is 17 KB, and 16 KB is the limit. Write the text to a file and send its path, with what it is about"}|0|1|16395|123456' \
+   "$ow_got2|$ow_n|$ow_long|$(sed -n 's/.*order//p' "$OWD/said.0" | tr -d '\n')"
 ow_n=$(ow_files); ow_got2="$(ow_send 1 nobody)"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role Builder
 ow_send 1 Builder > /dev/null; ow_got2="$ow_got2|$(grep -c "2 panes have that name.*(${OWI}0), .*(${OWI}1)" "$OWD/said.1")|$(($(ow_files) - ow_n))"

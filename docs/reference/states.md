@@ -1654,7 +1654,7 @@ must be a pane id, `%N`, and `--session` must be the session that pane publishes
 | Command | What it does |
 |---|---|
 | `cockpit-msg who` | the sessions that can receive, below |
-| `cockpit-msg list --session <id>` | the unread messages, oldest first: `<msg_id>`, the sender's name and the summary, split by tabs |
+| `cockpit-msg list --session <id>` | the unread messages, oldest first, and those of one second in the order their envelopes were written: `<msg_id>`, the sender's name and the summary, split by tabs |
 | `cockpit-msg read --session <id> <msg_id>` | the body, and marks the message read |
 | `cockpit-msg send --session <id> <to> <summary>`, the body on stdin | stores the message. It wakes nobody, as only the mod can |
 | `call`, `back`, `seen`, `told`, `heard`, `full` | the mod's own: one call of the tool, its return, whether a message needs no wake any more, the messages it told, the notices a turn took, its limit |
