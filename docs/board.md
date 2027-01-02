@@ -66,14 +66,14 @@ The list, shown here 97 columns wide, with the first agent selected:
 │    Session  2  limits                                                                         │
 │    Folder   ~/api                                                                             │
 │───────────────────────────────────────────────────────────────────────────────────────────────│
-│▎ ! Server                    Adds a rate limit to the API                          Asks   4m  │
+│▎ ! Server              limits  Adds a rate limit to the API                        Asks   4m  │
 │                                                                                               │
-│  ● Tests ←                   Runs the API suite on the new limiter                   >_   1m  │
-│  ● Docs                      Writes the page about limits                            ✎◫  22s  │
-│  ● Builder · shop            Card form: labels for screen readers                    ⌕◫   9s  │
-│  ● Builder · infra           Moves the DNS records                        quiet 14m  >_  41m  │
+│  ● Docs                api     Writes the page about limits                          ✎◫  22s  │
+│  ● Tests ←             api     Runs the API suite on the new limiter                 >_   1m  │
+│  ● Builder             infra   Moves the DNS records                      quiet 14m  >_  41m  │
+│  ● Builder             shop    Card form: labels for screen readers                  ⌕◫   9s  │
 │                                                                                               │
-│  ◑ Site                      Builds the new start page                                >   4h  │
+│  ◑ Site                web     Builds the new start page                              >   4h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -103,7 +103,7 @@ writes why to its log
 It is cut to fit beside `not updated for 12s`. A failed read keeps the message of the last good one, and
 only `not updated` then says that it may be old.
 
-**Accounts.** With two accounts or more, each row names the account that pays for the agent after its name, and the part over the list
+**Accounts.** With two accounts or more, each row names the account that pays for the agent, before its description, and the part over the list
 names it before the branch: `main`, or `account 2` for the folder `~/.claude-2`. In a list of less than 72 columns, as on a phone, only
 the part over the list names it. Where nobody can tell, it says `account ?`, never another name, and `i` says why. It also shows the
 account's email. [accounts.md](accounts.md) says what cockpit goes by.
@@ -210,7 +210,7 @@ Only after that does the list scroll. The popup is as high as what it lists.
 name gives way first. Its row always shows. When that agent is done or idle, the row stands right over the done line, which
 does not count it. A board opened from a pane with no agent has no `←`.
 
-**A row** has the agent's sign, its name, its account where there are two or more, its description, the sign of what it does now and its time. A done agent whose changes wait for your
+**A row** has the agent's sign, its name, its tmux session and its account, each where there are two or more, its description, the sign of what it does now and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes says so in yellow before that sign, as `quiet 14m`. One whose turn ended while something of it still runs has the time since the turn ended, so a watcher that never ends doesn't make it look stuck. What runs stands in the part over the list, with its own time. Each turn starts the count again, one that the background work woke too, and so does work that begins after it, such as a teammate that you wake yourself. From 3 hours on that time is yellow. A `+` after the time of something that runs, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
 gave of its work with its name, and it stands there in every state. With none it is the session's title, and with no title the
@@ -260,22 +260,28 @@ half circle is steady and the empty one blinks, where the terminal shows blinkin
 turn ended, the hours count from the start of the newest work, there too. Nothing else blinks. With 16 colors or `NO_COLOR` the dim
 shade is the terminal's own.
 
-**How a pane is named.** In a window of 120 columns or more a row has the agent's tmux session after its name, dim, as in
-`Builder · shop`. In a narrower one it has the name alone, and the session only where two agents have the same name. Two of one
-name in one session have their project there, or its first words where they are enough to tell the two apart. Where the room is
-short, the session is cut before the name. A pane with no name shows its description there, else its title, else its folder.
+**How a pane is named.** A row has the agent's name, and its tmux session in a dim column of its own. With all agents in one session there is no such
+column. The column is as wide as the longest session, up to 11 cells, and up to 24 where the list is 106 cells wide, as in a window of 120 columns.
+Beside an agent's live screen the list is narrower. The column gets its width when the board opens or sorts, so no column moves in between. A longer
+name is cut at its end. Only sessions that would look the same then keep their ends too, as `shop-fr…web` and `shop-fr…app`, or the start of each word
+that differs, as `cus…bac-api`. Where no such cut tells them apart, a number stands at the end, as in `cus…1`, and a session keeps its number while
+the board is open. In a window of less than 57 columns the rows of two sessions or more have no description, `quiet 14m` is `quiet` there, and a word
+such as `Asks` stands in the place of the action's sign. Two agents of one name in one session have their project behind the name, as in `Builder ·
+web`, or its first words where they are enough to tell the two apart. Where the room is short, the name is cut for it, and then the project in the way
+the sessions are, so the two rows never look the same. A message names an agent by its name alone, with the session behind it where two in different
+sessions have the same one. A pane with no name shows its description there, else its title, else its folder.
 
-**Order.** The list has four parts with an empty row between them: the agents that wait for you and then the ones that
-failed, the ones that work, the ones that finished but left something running, and the ones under the done line. Each part is sorted by session name, then by
-window. The done line counts what stands under it: how many are done and how many of those wait for a
+**Order.** The list has four parts with an empty row between them: the ones that need you, the ones that work, the ones that finished but left something running, and the ones under the done line.
+On top of those that need you stand the agents that wait for you, then the ones that failed, then the ones whose empty circle blinks like the `!`. Such an agent goes back to the others with something
+running at the next sort after you opened its pane. Each part is sorted by session name, then by window. The done line counts what stands under it: how many are done and how many of those wait for a
 review, and how many are idle or ended, when there are any.
 
 The agents under the done line are hidden at first. `d`, or a click anywhere on the line, shows them below it, one
 row each, and hides them again. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to wait for you or to work comes in above the line. Find
 shows a match under the line whether they are hidden or not, and `esc` on it shows the done agents.
 
-The order is set when the board opens (`board::sorted`). While it is open no row changes its place
-(`board::arrange`): a row changes its mark, its text and its color. A new agent comes in as the last row
+The order is set when the board opens (`board::arrange`). While it is open no row changes its place:
+a row changes its mark, its text and its color. A new agent comes in as the last row
 above the done line, and so does one under that line that starts to wait for you or to work again. The counts
 in the border are always true, and the done line counts only what stands under it. The next time the
 board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, and the selection stays on its agent, or goes to the first row when that agent is now under a
@@ -288,8 +294,9 @@ place is selected.
 **Digits.** `1`-`9` go to the agent on that row, counted from the first one in sight. The rows don't show them.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
-`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. The done line counts those with waiting messages too, as `1 with messages`. Who waits comes first:
-`↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
+`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. The done line counts those with waiting messages too, as `1 with messages`. Who waits comes first, then who
+failed and whose empty circle blinks: `↑ 2 wait for you · 1 failed · 1 quiet for 5h · 3 more`. Where that is too long the
+done ones go first, then the count of the others, and then the words get short: `↑ 2 wait · 1 failed · 1 quiet 5h`. A list of two or three rows has one such line, and
 `↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
 on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
 `↑` or beside it scrolls up, and one on the rest scrolls down.
@@ -933,7 +940,7 @@ signs
 ♙         Agent: a subagent or a teammate works for it
 ✻         Thinks: between two actions
 ✉2        2 messages of other agents wait for it. The part over the list says what brings them
-· shop    behind a name: the agent's tmux session
+· web     behind a name: the project, when two have the same name
 account ?  cockpit can't tell which account pays. i says why
 wk/       a worktree, a second folder of the project
 5m        for how long, such as waiting or working
