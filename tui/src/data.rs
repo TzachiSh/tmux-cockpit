@@ -3334,10 +3334,21 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 /// as `--rows` and `--json` have said, or a listing tmux cut at each read in its own words
 /// ([`ReadFail::Listing`], #2718).
 pub fn list_panes() -> Result<Vec<Pane>, String> {
-    list_fleet(GIT_WAIT, true).map(|f| f.panes).map_err(|e| match e {
-        ReadFail::Call { .. } => UNREACHABLE.to_string(),
-        ReadFail::Listing(why) => why,
-    })
+    list_fleet(GIT_WAIT, Reads { subs: true, said: false })
+        .map(|f| f.panes)
+        .map_err(|e| match e {
+            ReadFail::Call { .. } => UNREACHABLE.to_string(),
+            ReadFail::Listing(why) => why,
+        })
+}
+
+/// What [`list_fleet`] reads of each agent beside its row.
+#[derive(Clone, Copy)]
+pub struct Reads {
+    /// Its subagent files ([`fill_subs`]). The board's fetch leaves them to its subagent thread (#2876).
+    pub subs: bool,
+    /// Its words of this turn ([`said_now`]), which the board's frame and the panel's `/doing` show.
+    pub said: bool,
 }
 
 /// One fleet read ([`list_fleet`]).
@@ -3401,11 +3412,8 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
 /// waits for the git scans it starts ([`fill_git_at`]): the board passes none, starts them itself ([`start_git`]), and
-/// its next read takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
-/// the board's fetch does not, as its subagent thread does (#2876). That fetch alone asks for the words of the turn
-/// ([`said_now`]), as only the board's frame shows them. The fleet holds how long each
-/// part took ([`Parts`]), its previews none.
-pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
+/// its next read takes what lands. The fleet holds how long each part took ([`Parts`]), its previews none.
+pub fn list_fleet(wait: Duration, reads: Reads) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
     let (start, mut parts) = (mark(), Parts::default());
     let rows = pane_listing("fleet listing", FIELDS, SEP).map_err(|e| match e {
@@ -3460,7 +3468,7 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             p.looks = p.holds.is_empty() && agents::asking(&lineage(&p.pid, &mut procs_t));
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
-        if !read_subs && !p.other {
+        if reads.said && !p.other {
             p.said_now = said_now(&p, named, &f, &roots);
         }
         if !p.other {
@@ -3474,7 +3482,7 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
                 .flatten();
             p.spent = spent_live(f[Field::Spent.i()], sessions::now());
         }
-        fill_subs(&mut p, &f, &roots, read_subs);
+        fill_subs(&mut p, &f, &roots, reads.subs);
         ps.push(p);
     }
     parts.rows = spent(at);

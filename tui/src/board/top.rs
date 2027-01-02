@@ -109,6 +109,73 @@ struct Says {
     time: String,
 }
 
+/// What agent `p` does now, for the panel's `/doing` (#3312): what the board's frame says of it, in rows of `w` columns.
+pub(crate) struct Tells {
+    /// The word of what it does and its time.
+    pub head: Line<'static>,
+    pub text: Vec<Line<'static>>,
+    /// How many of the rows of `text` hold the question or the reason of one that waits for the person, its choices not
+    /// counted. `None` for one that does not wait.
+    pub needs: Option<usize>,
+    /// What waits or runs beside that.
+    pub more: Vec<Line<'static>>,
+}
+
+pub(crate) fn tells(p: &Pane, now: u64, w: usize, th: &Theme) -> Tells {
+    let meta = Style::new().fg(th.meta);
+    let (s, _) = frame(p, now, th);
+    let word = Span::styled(s.word.clone(), Style::new().fg(s.color).add_modifier(Modifier::BOLD));
+    let n = match s.also {
+        0 => None,
+        n if s.color == th.needs => Some(waits(n)),
+        n => Some(also(n, s.oldest.clone())),
+    };
+    let beside = beside(p).map(|first| {
+        let mut row = vec![Span::styled(format!("{:<NAMES$}", "Runs"), meta)];
+        row.extend(in_turn(p, first, now, w.saturating_sub(NAMES), "", th));
+        if s.color == th.needs {
+            // nothing is as bright as what waits for the person
+            row.iter_mut().for_each(|s| s.style = meta);
+        }
+        Line::from(row)
+    });
+    Tells {
+        head: ends(
+            vec![word],
+            vec![Span::styled(s.time.clone(), Style::new().fg(time_color(&s, th)))],
+            w,
+        ),
+        text: rows_of(&s, usize::MAX, w, th),
+        needs: (s.color == th.needs).then(|| wrap(&s.text, w).len()),
+        more: n.map(|n| Line::styled(n, meta)).into_iter().chain(beside).collect(),
+    }
+}
+
+/// [`says`], with [`unsaid`] where that has no words, which the second tells.
+fn frame(p: &Pane, now: u64, th: &Theme) -> (Says, bool) {
+    let mut s = says(p, now, th);
+    // the words of the turn before would say the opposite of the frame, so `facts` leaves them out too
+    let bare = s.text.is_empty() && s.more.is_empty() && s.command.is_empty();
+    if bare {
+        s.more = unsaid(p).into();
+    }
+    (s, bare)
+}
+
+fn time_color(s: &Says, th: &Theme) -> Color {
+    if s.color == th.needs { s.color } else { th.meta }
+}
+
+/// That `n` more asks wait.
+fn waits(n: usize) -> String {
+    format!("{n} more wait{}", if n == 1 { "s" } else { "" })
+}
+
+/// The newest of what runs in the background of the turn of `p`.
+fn beside(p: &Pane) -> Option<&Behind> {
+    p.behind.first().filter(|_| p.state != State::Behind && !p.ended)
+}
+
 fn says(p: &Pane, at: u64, th: &Theme) -> Says {
     let age = |s: Option<u64>| s.map(fmt_age).unwrap_or_default();
     let now = |s: Option<u64>| s.map(|s| format!("now, {}", fmt_age(s))).unwrap_or_default();
@@ -296,16 +363,17 @@ fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Li
 }
 
 /// What the newest of the work in the background of a turn is, how many more there are with the age of the oldest where it has
-/// room, and its time at the end of `w` columns.
-fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span<'static>> {
+/// room, before the `key` that lists them where there is one, and its time at the end of `w` columns.
+fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, key: &'static str, th: &Theme) -> Vec<Span<'static>> {
     let meta = Style::new().fg(th.meta);
     let time = task_time(first, now);
     let n = p.behind.iter().skip(1).map(count).sum::<usize>();
     let more = |oldest: Option<String>| match n {
         0 => String::new(),
-        n => format!("  {}", also(n, oldest)),
+        n if key.is_empty() => format!("  {}", also(n, oldest)),
+        n => format!("  {}, ", also(n, oldest)),
     };
-    let key = if n == 0 { "" } else { "i" };
+    let key = if n == 0 { "" } else { key };
     let time = in_background(first, time, w, th);
     let what = p.command_of(first).map_or_else(|| runs(p, first), |c| shell(&c.line));
     let whole = more(oldest(p, now));
@@ -323,13 +391,10 @@ fn in_turn(p: &Pane, first: &Behind, now: u64, w: usize, th: &Theme) -> Vec<Span
     ends(left, vec![Span::styled(time, meta)], w).spans
 }
 
-/// That there are `n` more, and the age of the `oldest` of them, before the key that lists them.
+/// That there are `n` more, and the age of the `oldest` of them.
 fn also(n: usize, oldest: Option<String>) -> String {
-    [Some(format!("{n} more")), oldest]
-        .into_iter()
-        .flatten()
-        .map(|s| s + ", ")
-        .collect()
+    let n = format!("{n} more");
+    oldest.map_or(n.clone(), |o| format!("{n}, {o}"))
 }
 
 /// The `time` of what runs beside or behind a turn, and that it runs in the background for a command. Where a text of `w`
@@ -376,9 +441,9 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, say: bool, shown
         let folder = folder(p, room - some.width(), th);
         out.push(Line::from([vec![name("Folder")], folder, vec![Span::styled(some, meta)]].concat()));
     }
-    if let Some(first) = p.behind.first().filter(|_| p.state != State::Behind && !p.ended) {
+    if let Some(first) = beside(p) {
         let mut row = vec![name("Runs")];
-        row.extend(in_turn(p, first, now, room, th));
+        row.extend(in_turn(p, first, now, room, "i", th));
         out.push(Line::from(row));
     }
     // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
@@ -450,17 +515,12 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         width: r.width.saturating_sub(IN),
         ..r
     };
-    let mut s = says(p, now, th);
+    let (mut s, bare) = frame(p, now, th);
     if beside {
         (s.more, s.choices) = (String::new(), 0);
     }
     let w = usize::from(inside(at).width).saturating_sub(4);
     let mut most = usize::from((1 + plan.facts).min(TEXT));
-    // the words of the turn before would say the opposite of the frame, so `facts` leaves them out too
-    let bare = s.text.is_empty() && s.more.is_empty() && s.command.is_empty();
-    if bare {
-        s.more = unsaid(p).into();
-    }
     let thinks = bare && p.state == State::Running && !p.ended;
     if thinks {
         most = most.min(THINKS);
@@ -486,7 +546,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
     f.render_widget(Paragraph::new(rows), inside(row(frame.bottom(), facts_h)));
 
     let color = Style::new().fg(s.color);
-    let time_c = if s.color == th.needs { s.color } else { th.meta };
+    let time_c = time_color(&s, th);
     let mut block = Block::bordered()
         .border_set(th.g.round)
         .border_style(color)
@@ -499,12 +559,12 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         let n = match s.also {
             0 => choices(s.choices),
             n if s.color == th.needs => {
-                let waits = format!("{n} more wait{}, ", if n == 1 { "s" } else { "" });
+                let waits = waits(n) + ", ";
                 let both = if counted { choices(s.choices) + &waits } else { waits.clone() };
                 // the corners, and a space at each end with the key
                 if both.width() + 5 > frame.width.into() { waits } else { both }
             }
-            n => also(n, s.oldest),
+            n => also(n, s.oldest) + ", ",
         };
         let said = vec![
             Span::styled(format!(" {n}"), Style::new().fg(th.meta)),

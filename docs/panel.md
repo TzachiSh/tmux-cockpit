@@ -65,6 +65,9 @@ file and the answer to a private temp file for the paste.
   is free. What you type after the `/` leaves the commands that begin so.
   - `/history` lists the earlier prompts as the saved prompts do, and the words after it search in them. `esc` from one that
     is open goes back to the list, and from the last prompt to the box.
+  - `/doing` shows what the agent of this pane does now, in the words of the board: a command, what it said last while it
+    thinks, its question, or why it failed, then what runs in the background and what you asked last. It reads again each
+    second until you leave it. When tmux does not answer, the reason stands there. A pane with no agent has no `/doing`.
   - Any other word is a command of Claude's. On a Claude pane its list has one row, "Put my words in as they are", which
     puts the line in Claude's box and does not send it. File references stay in the basket. After a whole command
     of cockpit's that row stands second. A first word with a second `/` in it is a path, so the line is text, and on

@@ -1991,7 +1991,7 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
 
     let mut a = app("claude");
     typed(&mut a, &mut at, "/");
-    assert_eq!(names(&a).unwrap(), ["/explain", "/templates", "/last", "/history"]);
+    assert_eq!(names(&a).unwrap(), ["/explain", "/templates", "/last", "/doing", "/history"]);
     typed(&mut a, &mut at, "te");
     assert_eq!(names(&a).unwrap(), ["/templates"]);
     assert_eq!(held(&a).draft, "", "half a command is no text to keep");
@@ -2053,6 +2053,17 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
     came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
     act(&mut a, Do::Reopen);
     assert!(matches!(a.view, View::Answer { .. }), "{:?}", a.view);
+
+    // what the agent does leads back to the box for free, and a pane with no agent has no such command
+    let mut a = app("claude");
+    typed(&mut a, &mut at, "/doing");
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    assert_eq!((&a.view, a.draft.as_str()), (&View::Doing, ""));
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    assert_eq!((&a.view, a.lists(), a.pending), (&View::Compose, false, false));
+    let mut a = app("bash");
+    typed(&mut a, &mut at, "/doing");
+    assert_eq!(names(&a), None);
 
     // a path and a line with a blank before it are text
     for text in ["/home/x/a.rs crashes", " /explain"] {

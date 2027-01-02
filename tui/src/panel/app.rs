@@ -5,6 +5,7 @@ use super::again::{About, Again};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, Repo, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::commands::{self, Row, Runs};
+use super::doing::Doing;
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, Part, RefItem, Role, Turn, build_refs, parts, redact_screen, ref_items};
 use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
@@ -394,6 +395,8 @@ pub enum View {
     Entry {
         scroll: usize,
     },
+    /// What the agent of the pane does (#3312), drawn from [`App::doing`].
+    Doing,
     /// More's "File references" (#365 child 5): the prompt basket's refs, one a row
     Basket {
         sel: usize,
@@ -785,6 +788,8 @@ pub enum Do {
     /// The saved prompts, and the questions about the screen.
     Saved,
     Ask,
+    /// Back to the box.
+    Back,
     /// Runs the lit command.
     Open,
     /// Opens the picked saved prompt: a template to fill in, any other as its text.
@@ -1021,6 +1026,8 @@ pub struct App {
     /// The earlier prompts that the line in the box looks in, also while one of them or the last prompt is open: that
     /// goes back to the box.
     pub found: Option<List>,
+    /// What the agent of the pane does, read while [`View::Doing`] is on.
+    pub doing: Option<Doing>,
     /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// Where the last frame drew each word that can be picked.
@@ -1136,6 +1143,7 @@ impl App {
             again: None,
             saved: None,
             found: None,
+            doing: None,
             fill: None,
             unfinished: None,
             wrapped: RefCell::default(),
@@ -1727,7 +1735,7 @@ impl App {
         // an Enter with no text on a list
         let alone = self.last.size() == Size::Alone;
         let list = self.lists();
-        let boxed = !alone && self.types().is_some() && !(list && commands::looks(&self.draft));
+        let boxed = !alone && self.types().is_some() && !(list && commands::looks(&self.draft, self.there()));
         let into_box = boxed && (text || self.lit == 0 && !list && self.view != View::Saved);
         if near && !self.quit && self.presses(k) && !into_box {
             self.again = None;
@@ -2005,6 +2013,12 @@ impl App {
         };
         let lists = list.as_ref().is_some_and(|l| l.waits);
         out || lists || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
+    }
+
+    /// In how many ms the loop looks for the next read of what the agent does, whose times go on meanwhile.
+    pub fn reads_again(&self) -> Option<u64> {
+        let d = self.doing.as_ref()?;
+        Some(if d.told().is_none() { 50 } else { 250 })
     }
 
     /// Starts collecting what changed for Explain in the pane's work folder (#1354),
@@ -2561,6 +2575,11 @@ impl App {
             View::Basket { sel } => self.basket_key(k, *sel),
             View::Saved => self.saved_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
+            View::Doing => match k.code {
+                KeyCode::Esc => self.view = View::Compose,
+                KeyCode::Enter => self.row_key(k.code, View::Doing),
+                c => self.slide(c),
+            },
             View::Reuse { sel, .. } if ctrl && k.code == KeyCode::Char('z') => self.reopen_change(*sel),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Fill | View::Change | View::Name => self.box_key(k, ctrl),
@@ -3783,10 +3802,17 @@ impl App {
         self.lists() && !self.commands().is_some_and(|(_, all)| matches!(all[..], [Row::AsIs]))
     }
 
+    fn there(&self) -> commands::There {
+        commands::There {
+            agent: self.cap.agent.is_some(),
+            claude: self.on_claude(),
+        }
+    }
+
     /// The rows for the line in the box.
     fn named(&self) -> Vec<Row> {
         if self.view == View::Compose {
-            commands::rows(&self.draft, self.on_claude())
+            commands::rows(&self.draft, self.there())
         } else {
             vec![]
         }
@@ -3879,7 +3905,11 @@ impl App {
 
     /// The box's words as the next panel gets them: a line that only looks for a command is none.
     pub fn kept_draft(&self) -> &str {
-        if commands::looks(&self.draft) { "" } else { &self.draft }
+        if commands::looks(&self.draft, self.there()) {
+            ""
+        } else {
+            &self.draft
+        }
     }
 
     fn compose_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -4157,6 +4187,7 @@ impl App {
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
             Do::Ask => ("Ask about this screen", "What happens here, and what is next.".into()),
+            Do::Back => ("Back", "No paid call.".into()),
             Do::Open => match (self.commands(), &self.found) {
                 (Some((sel, all)), _) => match all[sel] {
                     Row::Command(c) => ("Open", c.line.into()),
@@ -4490,7 +4521,7 @@ impl App {
             Do::Question | Do::Reopen | Do::Saved | Do::Ask | Do::Open | Do::Use | Do::Rework | Do::Asked | Do::Follow => false,
             // these change what the next press takes away again
             Do::Keep | Do::Drop | Do::Pick | Do::Both | Do::Explore | Do::Model | Do::This(_) => false,
-            Do::No | Do::Stay | Do::Return | Do::Cancel => false,
+            Do::No | Do::Stay | Do::Return | Do::Cancel | Do::Back => false,
         }
     }
 
@@ -4553,7 +4584,7 @@ impl App {
             View::Result { .. } if self.fixed().is_some() => &[Do::Put, Do::Reuse, Do::Delete, Do::More],
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
-            View::Compose if self.lists() && !commands::looks(&self.draft) => &[Do::Open, Do::Write],
+            View::Compose if self.lists() && !commands::looks(&self.draft, self.there()) => &[Do::Open, Do::Write],
             View::Compose if self.lists() => &[Do::Open],
             // a box over an answer goes back there
             View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
@@ -4569,6 +4600,7 @@ impl App {
                 None => &[],
             },
             View::Entry { .. } => &[Do::Use],
+            View::Doing => &[Do::Back],
             View::Busy => &[Do::Cancel],
             View::Input { .. } => &[Do::Say],
             View::Answer { .. } if self.run.as_ref().is_some_and(|r| r.ready.is_some()) => &[Do::Put, Do::Send, Do::Follow, Do::More],
@@ -4760,6 +4792,7 @@ impl App {
             Do::Use => self.use_saved(),
             Do::Rework => self.rework(),
             Do::Asked => self.view = View::Entry { scroll: 0 },
+            Do::Back => self.view = View::Compose,
             Do::Ask => {
                 // while the person picks a question (#1000)
                 self.look_ahead();
@@ -4871,6 +4904,11 @@ impl App {
                     Some(Row::AsIs) => self.goes(self.draft.clone(), false, View::Compose),
                     Some(Row::Command(c)) => match c.runs {
                         Runs::Last => self.open_last(),
+                        Runs::Doing => {
+                            self.leave_box();
+                            self.view = View::Doing;
+                            self.doing = self.live.then(|| Doing::of(&self.pane));
+                        }
                         Runs::History => {
                             self.draft = commands::to_search();
                             self.cur = self.draft.len();
@@ -5444,6 +5482,12 @@ impl App {
         }
         if self.found.as_ref().is_some_and(|l| l.waits) && self.git_ended() {
             self.look_in_earlier();
+        }
+        if self.view != View::Doing {
+            self.doing = None;
+        }
+        if let Some(d) = &mut self.doing {
+            d.poll();
         }
         // Explain's list, collected on its own thread (#1000): taken before the frame draws
         if let Some(l) = self.changes.as_mut() {
