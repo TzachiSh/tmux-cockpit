@@ -442,48 +442,37 @@ macro_rules! asks_read {
 }
 pub(crate) use asks_read;
 
-/// A moment that ends asks with no word of their own agents.
-#[derive(Clone, Copy)]
-pub enum Moment<'a> {
-    /// A Stop, with the agents that it leaves running.
-    Stop(&'a [String]),
-    /// Esc, or an answer that ended the main turn.
-    Cut,
-    /// A prompt that a person typed. An open ask has the keys, so none was open.
-    Typed,
-}
-
-/// The agents in `read`, the pane's [`asks_read`], whose open asks are over at `m`, by whose they are (#3477). `""` is the main
-/// thread. Where nothing tells, an ask stays, as a `!` that stays too long is better than one that goes too early.
-pub fn over(read: &str, m: Moment) -> Vec<String> {
+/// The agents in `read`, the pane's [`asks_read`], whose open asks are over, by whose they are (#3477), at a Stop with the agents
+/// `run` that it leaves running, or with none at a prompt that was typed in this terminal: an open ask has its keys, so none
+/// was open. `""` is the main thread. An agent is in the background when the main thread's own call, or a Stop, said so. Any
+/// other is not known, also one the turn waits for, as its start doesn't say who made it. Where nothing tells, an ask stays,
+/// as a `!` that stays too long is better than one that goes too early.
+pub fn over(read: &str, run: Option<&[String]>) -> Vec<String> {
     let mut f = read.splitn(3, '\u{1f}');
     let (asks, mates, held) = (
         f.next().unwrap_or(""),
         f.next().unwrap_or(""),
         behind::parse(f.next().unwrap_or("")),
     );
-    let mate = |id: &str| mates.split_whitespace().any(|m| m == id);
-    let is = |id: &str, kind: Kind| held.iter().any(|b| b.id == id && b.kind == kind);
-    // a start doesn't say who made it, so the turn waits for an agent for sure only while no other agent runs that could have
-    // started it. A record that is cut may have left one out
-    let alone = mates.trim().is_empty()
-        && !held
-            .iter()
-            .any(|b| matches!(b.kind, Kind::Agent | Kind::Child | Kind::Teammate | Kind::More));
-    let ends = |id: &str| match m {
-        Moment::Stop(run) if run.iter().any(|r| r == id) => false,
-        _ if id.is_empty() || alone && is(id, Kind::Call) => true,
-        // a killed one fires no hook of its own
-        Moment::Stop(_) if mate(id) || is(id, Kind::Agent) => true,
-        // another agent's own, which no Stop lists and which may outlive the one that started it
-        Moment::Stop(_) | Moment::Cut => false,
-        Moment::Typed => !mate(id) && !is(id, Kind::Agent),
+    let ends = |id: &str| {
+        let known = is_mate(mates, id) || held.iter().any(|b| b.id == id && b.kind == Kind::Agent);
+        match run {
+            _ if id.is_empty() => true,
+            // a killed one fires no hook of its own
+            Some(run) => known && !run.iter().any(|r| r == id),
+            None => !known,
+        }
     };
     let mut ids: Vec<&str> = asks.split('|').filter_map(|a| a.split_once('/')).map(|a| a.0).collect();
     ids.sort();
     ids.dedup();
     ids.retain(|id| (id.is_empty() || plain_id_str(id).is_some()) && ends(id));
     ids.into_iter().map(String::from).collect()
+}
+
+/// Whether `id` is in `mates`, the pane's [`crate::behind::MATES`].
+fn is_mate(mates: &str, id: &str) -> bool {
+    mates.split_whitespace().any(|m| m == id)
 }
 
 /// How the description of a monitor starts that Claude Code itself runs for an open page. Nobody waits for one.
@@ -497,8 +486,8 @@ const WATCHES: [&str; 2] = ["live updates for artifact", "presence on artifact"]
 /// read that failed is (#320).
 ///
 /// Claude Code lists a teammate for the life of its team, idle or not (#403). So one works only while `was` holds
-/// a teammate: it started and did not stop.
-pub fn held(e: &Stop, was: &str, now: u64) -> Held {
+/// a teammate: it started and did not stop. Those in `known`, the pane's [`crate::behind::MATES`], come first.
+pub fn held(e: &Stop, was: &str, known: &str, now: u64) -> Held {
     let entries: Vec<&RawValue> = e
         .background_tasks
         .and_then(|a| serde_json::from_str(a.get()).ok())
@@ -543,7 +532,10 @@ pub fn held(e: &Stop, was: &str, now: u64) -> Held {
             words,
         });
     }
-    all.extend(was.into_iter().filter(|b| b.kind == Kind::Teammate).take(mates));
+    // an agent that starts after the turn is in the record as a teammate too
+    was.retain(|b| b.kind == Kind::Teammate);
+    was.sort_by_key(|b| !is_mate(known, &b.id));
+    all.extend(was.into_iter().take(mates));
     let works = all.iter().filter(|b| matches!(b.kind, Kind::Agent | Kind::Teammate));
     Held {
         agents: works.map(|b| b.id.clone()).collect(),

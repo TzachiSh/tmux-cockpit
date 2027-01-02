@@ -515,10 +515,13 @@ pub enum Req {
     /// #2976: [`Req::Gone`] when another agent in the pane sends a state of its own ([`request()`]):
     /// without the sums, which that state's own call writes.
     Left(String),
-    /// Esc, with the tasks that ended and the agents whose asks are over ([`crate::hook::subs::over`]).
-    Interrupted(Vec<String>, Vec<String>),
-    /// A main turn that ended with an answer, with the same two.
-    InputEnded(Vec<String>, Vec<String>),
+    /// Esc, with the tasks that ended.
+    Interrupted(Vec<String>),
+    /// A main turn that ended with an answer, with the tasks that ended.
+    InputEnded(Vec<String>),
+    /// A prompt typed in the pane's terminal, by the mod's word, with the agents whose asks are over
+    /// ([`crate::hook::subs::over`]). It may start no turn, so the pane goes to [`AFTER`]'s state.
+    Typed(Vec<String>),
     /// TeammateIdle's wake, with the teammate's id, which leaves [`BEHIND`]: done, behind, or no state, to
     /// running, with the review mark and an error kept.
     Wake(Option<String>),
@@ -697,12 +700,12 @@ fn ends(r: &Req) -> Option<Ends> {
         Req::PostTool(Caller::Agent(id), text, _) => Some(Ends::One(format!("{id}/{text}"))),
         Req::Batch(c) => all(c),
         Req::AgentEnded(id) | Req::Wake(Some(id)) => Some(Ends::All(vec![of(id)])),
-        Req::Stopped(over) | Req::Behind(_, _, over) if !over.is_empty() => Some(Ends::All(over.iter().map(|id| of(id)).collect())),
-        Req::Running => all(&Caller::Main),
+        Req::Stopped(over) | Req::Behind(_, _, over) | Req::Typed(over) if !over.is_empty() => Some(Ends::All(over.iter().map(|id| of(id)).collect())),
+        Req::Running | Req::Interrupted(_) | Req::InputEnded(_) => all(&Caller::Main),
         // one that Claude Code sends as a task ends may come while an ask is open
         Req::Prompt(true, _) => None,
         // the main thread's too where the read came before its hook's write
-        Req::Prompt(_, over) | Req::Interrupted(_, over) | Req::InputEnded(_, over) => {
+        Req::Prompt(_, over) => {
             Some(Ends::All([of("")].into_iter().chain(over.iter().map(|id| of(id))).collect()))
         }
         _ => None,
@@ -764,8 +767,9 @@ impl Req {
             "error" => Req::Error,
             "done" => Req::Done,
             "off" => Req::Off(None),
-            "interrupted" => Req::Interrupted(Vec::new(), Vec::new()),
-            "input-ended" => Req::InputEnded(Vec::new(), Vec::new()),
+            "interrupted" => Req::Interrupted(Vec::new()),
+            "input-ended" => Req::InputEnded(Vec::new()),
+            "typed" => Req::Typed(Vec::new()),
             "turn-start" => Req::TurnStart,
             _ => return None,
         })
@@ -1251,6 +1255,7 @@ fn owns(r: &Req) -> bool {
             | Req::PreTool(_)
             | Req::PostTool(..)
             | Req::Batch(_)
+            | Req::Typed(_)
             | Req::Asked(_)
             | Req::Failed(_)
             | Req::Stopped(_)
@@ -1332,7 +1337,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 /// - off runs from any state and ends the session: [`off_unset`] and [`ended_unset`].
 ///   interrupted runs from any state too, with off's idle body, so the marks and counts stay
 ///   (#1330). input-ended is interrupted's, only over needs-input with an open ask of the main
-///   thread or of an agent the turn waited for (#1332, #1403).
+///   thread (#1332, #1403).
 /// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
 ///   (running, wake, turn-start, off, interrupted, input-ended, idle) drops the asks.
 ///
@@ -1379,7 +1384,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Prompt(..) => (waited(true, RUNS), unreviewed(pane, set("running"))),
         // the hooks of one turn come in any order, so a batch says nothing of a pane that does not wait
         Req::Batch(Caller::Main) => (waited(false, "0"), running(pane, mark, now)),
-        Req::Batch(_) => (waited(false, "0"), after(pane, AFTER, mark, now)),
+        Req::Batch(_) | Req::Typed(_) => (waited(false, "0"), after(pane, AFTER, mark, now)),
         Req::Running | Req::PreTool(Caller::Main) | Req::PostTool(Caller::Main, ..) => (waited(true, RUNS), running(pane, mark, now)),
         Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) => (waited(true, &runs_after()), after(pane, AFTER, mark, now)),
         Req::Wake(_) => (
@@ -1431,8 +1436,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::AgentEnded(id) => dropped(pane, id),
         // the turn is over also where an agent's ask stays open
         Req::Idle(ended) => turn_cut(pane, IDLE_WHEN, now, ended),
-        Req::Interrupted(ended, _) => turn_cut(pane, "1", now, ended),
-        Req::InputEnded(ended, _) => turn_cut(pane, INPUT_OVER, now, ended),
+        Req::Interrupted(ended) => turn_cut(pane, "1", now, ended),
+        Req::InputEnded(ended) => turn_cut(pane, INPUT_OVER, now, ended),
         _ => Vec::new(),
     };
     // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`]). The sums count by `work`
@@ -1666,11 +1671,14 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
         }
     }
     let mut r = r;
-    if let Req::Interrupted(ended, over) | Req::InputEnded(ended, over) = &mut r {
-        let (_, read, _) =
-            crate::data::options_and_reads("task read", &[], Some(pane), &[tasks_read!(), asks_read!()]).map_err(|f| f.why)?;
-        *ended = ended_tasks(&read[0]);
-        *over = crate::hook::subs::over(&read[1], crate::hook::subs::Moment::Cut);
+    let read = |what: &'static str| {
+        let (_, mut read, _) = crate::data::options_and_reads("task read", &[], Some(pane), &[what]).map_err(|f| f.why)?;
+        Ok::<_, String>(read.swap_remove(0))
+    };
+    match &mut r {
+        Req::Interrupted(ended) | Req::InputEnded(ended) => *ended = ended_tasks(&read(tasks_read!())?),
+        Req::Typed(over) => *over = crate::hook::subs::over(&read(asks_read!())?, None),
+        _ => {}
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
     let left = !rs.is_empty();
@@ -1775,7 +1783,7 @@ fn sets(r: &Req) -> Option<&'static [&'static str]> {
         | Req::Batch(Caller::Main)
         | Req::Wake(_)
         | Req::TurnStart => Some(&["running"]),
-        Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) | Req::Batch(_) => Some(&["running", "behind", "done"]),
+        Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) | Req::Batch(_) | Req::Typed(_) => Some(&["running", "behind", "done"]),
         Req::Behind(..) => Some(&["behind"]),
         Req::Error | Req::Failed(_) => Some(&["error"]),
         Req::Done | Req::Stopped(_) => Some(&["done"]),
@@ -2152,7 +2160,7 @@ pub fn main(args: &[String]) -> i32 {
         },
         _ => {
             out::err_line(
-                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto|retry %N",
+                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|typed|turn-start|auto|retry %N",
             );
             2
         }

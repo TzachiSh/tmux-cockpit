@@ -49,7 +49,7 @@ use crate::behind::Kind;
 use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
-use crate::hook::subs::{self, Moment, asked};
+use crate::hook::subs::{self, asked};
 use crate::panestate::{Ask, Caller, End, Msg, Req, Task, ask_text};
 use serde_json::value::RawValue;
 
@@ -123,7 +123,7 @@ impl Plugin for PaneState {
         let r = match &ev.body {
             Body::TeammateIdle(e) => Req::Wake(e.agent_id.map(String::from)),
             Body::UserPromptSubmit(e) if e.woken() => Req::Prompt(true, Vec::new()),
-            Body::UserPromptSubmit(_) => Req::Prompt(false, subs::over(&rest, Moment::Typed)),
+            Body::UserPromptSubmit(_) => Req::Prompt(false, subs::over(&rest, None)),
             Body::SubagentStart(e) => {
                 let word = |w: Option<&str>| w.unwrap_or_default().to_string();
                 Req::SubagentStart(word(e.agent_id), word(e.agent_type))
@@ -150,9 +150,10 @@ impl Plugin for PaneState {
                 _ => return Ok(Effects::default()),
             },
             Body::Stop(e) => {
-                let was = rest.rsplit('\u{1f}').next().unwrap_or("");
-                let h = subs::held(e, was, cx.now);
-                let over = subs::over(&rest, Moment::Stop(&h.agents));
+                let mut read = rest.splitn(3, '\u{1f}').skip(1);
+                let (mates, was) = (read.next().unwrap_or(""), read.next().unwrap_or(""));
+                let h = subs::held(e, was, mates, cx.now);
+                let over = subs::over(&rest, Some(&h.agents));
                 if h.record.is_empty() {
                     Req::Stopped(over)
                 } else {
