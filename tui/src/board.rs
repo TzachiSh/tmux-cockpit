@@ -494,8 +494,8 @@ fn rows_at(at: Rect, top: usize) -> u64 {
 /// The board's name in its border, or in the first row of a window of its own.
 const BOARD: &str = "Board";
 
-/// Who waits, what failed and what works, for the border, in the `w` cells it has with the name. What does not fit drops
-/// whole, those that work first and those that wait last.
+/// Who waits, what failed, what works and what left something running, for the border, in the `w` cells it has with the name.
+/// What does not fit drops whole, from the last one up.
 fn counts(v: &View, w: u16) -> String {
     let many = |s: State| v.panes.iter().filter(|p| !p.ended && p.state == s).count();
     let wait = many(State::NeedsInput);
@@ -503,6 +503,7 @@ fn counts(v: &View, w: u16) -> String {
         (wait, waits(wait)),
         (many(State::Error), "failed"),
         (many(State::Running), "working"),
+        (many(State::Behind), "in background"),
     ]
     .into_iter()
     .filter(|(n, _)| *n > 0)
@@ -877,11 +878,11 @@ fn blinks_from(p: &Pane, now: u64) -> Option<u64> {
     p.opened.is_none_or(|o| o < began + from).then_some(from)
 }
 
-/// For how long agent `p` has been as it is, at `now`: since its turn began, since the oldest of what still runs began, or
-/// since its last words. None where nobody saw a turn's start.
+/// For how long agent `p` has been as it is, at `now`: since its turn began, since it ended with something
+/// still running, or since its last words. None where nobody saw a turn's start.
 fn lasts(p: &Pane, now: u64) -> Option<u64> {
     match p.state {
-        State::Running if !p.ended => p.turn.map(|(start, _)| now.saturating_sub(start)),
+        State::Running if !p.ended => p.turn.0.map(|start| now.saturating_sub(start)),
         State::Behind if !p.ended => p.began().map(|(t, _)| now.saturating_sub(t)),
         // idle has no age worth reading
         State::Unknown => None,
@@ -923,7 +924,7 @@ fn runs(p: &Pane, b: &crate::behind::Behind) -> String {
     kind.to_string()
 }
 
-/// What still runs behind the ended turn of `p`, the oldest of it, and how many more do.
+/// What still runs behind the ended turn of `p`, the newest of it, and how many more do.
 fn left_running(p: &Pane) -> Option<(String, usize)> {
     let (first, rest) = p.behind.split_first()?;
     Some((runs(p, first), rest.iter().map(count).sum()))
@@ -937,13 +938,22 @@ fn count(b: &crate::behind::Behind) -> usize {
     }
 }
 
-/// [`left_running`] with its age, on one line.
+/// The age of the oldest task of `p` beside the one that is shown, once that is old enough for a half circle. None while the
+/// start of one isn't known, as that may be the oldest.
+fn oldest(p: &Pane, now: u64) -> Option<String> {
+    let all = p.behind.get(1..).filter(|_| p.behind.iter().all(|b| b.start.is_some()))?;
+    let b = all.last()?;
+    let old = now.saturating_sub(b.start?) >= crate::theme::SINCE[0];
+    old.then(|| format!("oldest {}", task_time(b, now)))
+}
+
+/// [`left_running`] with its own age, on one line.
 pub(crate) fn still_runs(p: &Pane, now: u64) -> String {
     let Some((what, more)) = left_running(p) else {
         return String::new();
     };
     let more = if more > 0 { format!(", {more} more") } else { String::new() };
-    format!("{what} {}{more}", time_of(p, now))
+    format!("{what} {}{more}", p.behind.first().map_or(String::new(), |b| task_time(b, now)))
 }
 
 /// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
@@ -964,7 +974,7 @@ fn doing(p: &Pane) -> (&'static str, String) {
 }
 
 /// What the agent does at this moment, by the word of its sign ([`crate::theme::ACTS`]), for its row and the part over the
-/// list. Behind a turn it is the oldest of what still runs, whose time the row has. Empty for an agent that waits or rests.
+/// list. Behind a turn it is the newest of what still runs. Empty for an agent that waits or rests.
 fn act(p: &Pane) -> &'static str {
     use crate::behind::Kind;
     match p.state {
@@ -1453,10 +1463,10 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         (mark(th.sign(State::Behind, None)), "the turn ended and something still runs"),
         (
             mark(th.sign(State::Behind, Some(SINCE[0]))),
-            "the same for 3 hours or more. It blinks gently until you open the pane",
+            "the same, and the agent is quiet for 3 hours or more. It blinks gently until you open the pane",
         ),
         (
-            mark(th.sign(State::Behind, Some(crate::theme::SINCE[1]))),
+            mark(th.sign(State::Behind, Some(SINCE[1]))),
             "the same for 5 hours or more. It blinks like the ! until you open the pane, in the tabs and borders too",
         ),
         state(State::Done),
@@ -1503,7 +1513,7 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
     }
     all.push((
         age(300, th),
-        "for how long: the turn, or the oldest of what runs after it. The details have the time of each command",
+        "on a row: how long the turn runs, or since it ended or newer work began. In the frame and in i: the command's own time",
     ));
     all.extend([
         (

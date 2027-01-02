@@ -68,7 +68,7 @@ const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 // window: needs-input, error, running, behind, done, then idle for an agent with no state.
 const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:%P%}},error,#{?#{m:*running*,#{P:%P%}},running,#{?#{m:*behind*,#{P:%P%}},behind,#{?#{m:*done*,#{P:%P%}},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}}";
 const SHOWN: &str = "#{?%O%,#{@panestate},} ";
-// The start of each of the window's panes in `behind`, as `@cockpit_since_pane` (statusbar.conf) has it, for its tab's circle,
+// The second from which each of the window's panes in `behind` counts, as `@cockpit_since_pane` (statusbar.conf) has it, for its tab's circle,
 // while that is the window's state. [`summed`] leaves the oldest one.
 const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{E:@cockpit_since_pane}},#{E:@cockpit_since_pane} ,}},}";
 // The same of the panes that nobody opened since their circle is empty: a tab's circle blinks once its start here is as
@@ -185,8 +185,13 @@ fn quoted(s: &str) -> String {
 /// wake of every board, `run-shell -C` of `@cockpit_board_wake` (crate::push). The pin row
 /// compares it with agent-state's.
 pub fn tail(pane: &str) -> String {
+    tail_with(pane, &win_sums(pane))
+}
+
+/// [`tail`] with `win` as the window's sums.
+fn tail_with(pane: &str, win: &str) -> String {
     let mut b = format!(" ; {}", defs());
-    b += &win_sums(pane);
+    b += win;
     b += &cells(pane);
     b += &fleet_sums(pane);
     b += " ; run-shell -C '#{@cockpit_board_wake}'";
@@ -866,26 +871,29 @@ const AFTER: &str = "#{?#{m:* [0-9]*,#{@cockpit_turn}},#{?#{@cockpit_behind},beh
 /// Room for one more entry in [`BEHIND`], well inside what tmux's client takes.
 const ROOM: &str = "#{e|<:#{n:@cockpit_behind},2500}";
 
-/// `b` added to [`BEHIND`], for the Stop to find its start. In a record with no [`ROOM`] it takes the
-/// place of all. It ends with tmux's `;`.
+/// The value of [`BEHIND`] with `line` at its end, as a format. With no [`ROOM`] the oldest entry goes for it, and the
+/// record says how many are left out.
+fn added(line: &str) -> String {
+    let n = format!("#{{?#{{m:more *,#{{{BEHIND}}}}},#{{s/^more - - ([0-9]+).*$/\\1/:{BEHIND}}},0}}");
+    let rest = format!("#{{s/^[|]?(more [^|]*[|])?[^|]*//:{BEHIND}}}");
+    format!("#{{?{ROOM},#{{{BEHIND}}},more - - #{{e|+:1,{n}}}{rest}}}|{line}")
+}
+
+/// `b` added to [`BEHIND`], for the Stop to find its start. Its id is plain, as it goes into a format. It ends with tmux's `;`.
 fn began(pane: &str, b: &Behind) -> Vec<String> {
-    let set = |flags: &str| {
-        let line = format!("|{}", b.line());
-        crate::data::branch_body(&["set-option", flags, "-t", pane, BEHIND, &line].map(String::from))
-    };
-    ["if-shell", "-F", "-t", pane, ROOM, &set("-pqa"), &set("-pq"), ";"]
+    ["set-option", "-pqF", "-t", pane, BEHIND, &added(&b.line()), ";"]
         .map(String::from)
         .into()
 }
 
-/// The agent `id` of the type `ty` added to [`BEHIND`], unless it is there or there is no [`ROOM`]. One of
+/// The agent `id` of the type `ty` added to [`BEHIND`], unless it is there. One of
 /// [`MATES`] is a teammate, and so is one that starts after the lead's turn. Any other is a call until its result
 /// names it ([`agent_named`]). `id` and `ty` are plain, as both go into a format.
 fn agent_began(pane: &str, id: &str, ty: &str, now: Option<u64>) -> Vec<String> {
     let now = now.map_or("-".into(), |n| n.to_string());
     let mate = format!("#{{||:#{{m:* [0-9]*,#{{{TURN}}}}},#{{m:* {id} *,#{{{MATES}}}}}}}");
-    let line = format!("#{{{BEHIND}}}|#{{?{mate},teammate,call}} {now} {id} {ty}");
-    let test = format!("#{{&&:{ROOM},#{{!:#{{m:* {id} *,#{{{BEHIND}}}}}}}}}");
+    let line = added(&format!("#{{?{mate},teammate,call}} {now} {id} {ty}"));
+    let test = format!("#{{!:#{{m:* {id} *,#{{{BEHIND}}}}}}}");
     let set = format!("set-option -pqF -t {pane} {BEHIND} '{line}'");
     ["if-shell", "-F", "-t", pane, &test, &set, ";"].map(String::from).into()
 }
@@ -896,7 +904,7 @@ fn agent_named(pane: &str, id: &str, kind: Kind, now: Option<u64>) -> Vec<String
     let (now, word) = (now.map_or("-".into(), |n| n.to_string()), kind.word());
     let there = format!("#{{m:* {id} *,#{{{BEHIND}}}}}");
     let set = format!("set-option -pqF -t {pane} {BEHIND} '#{{s/(^|[|])call ([0-9+-]+ {id} )/\\1{word} \\2/:{BEHIND}}}'");
-    let add = format!("if -F -t {pane} '{ROOM}' {{ set-option -pqa -t {pane} {BEHIND} '|{word} {now} {id} ' }}");
+    let add = format!("set-option -pqF -t {pane} {BEHIND} '{}'", added(&format!("{word} {now} {id} ")));
     let mut c: Vec<String> = ["if-shell", "-F", "-t", pane, &there, &set, &add, ";"].map(String::from).into();
     if kind == Kind::Teammate {
         let known = format!("#{{m:* {id} *,#{{{MATES}}}}}");
@@ -936,7 +944,7 @@ pub(crate) fn ended_tasks(read: &str) -> Vec<String> {
     if held.is_empty() {
         return Vec::new();
     }
-    let start = crate::behind::turn(turn).map_or(0, |t| t.0);
+    let start = crate::behind::turn(turn).0.unwrap_or(0);
     let roots = crate::data::transcript::roots(&crate::data::accounts::listed());
     let ended = crate::data::transcript::ended_tasks(&roots, path, start);
     let over = |b: &crate::behind::Behind| ended.iter().any(|(id, at)| *id == b.id && b.over(*at));
@@ -1331,21 +1339,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         body += &ask_unset(pane);
     }
     body += more;
-    // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`])
-    let sums = if matches!(r, Req::Left(_)) { String::new() } else { tail(pane) };
-    let mut body = quoted(&body) + &sums;
-    if matches!(r, Req::Killed(_)) {
-        // last, and inside the guard, as the done may be refused: [`end_held`] reads it
-        body += &format!(" ; display-message -p -t {pane} ran");
-    }
-    if let Some(held) = mark.and_then(|m| m.held) {
-        return resend(pane, &when, held, &body);
-    }
-    let call = match r {
-        Req::Gone(_) | Req::Left(_) | Req::Killed(_) | Req::AgentEnded(_) => guard_whole(pane, &when, &body),
-        _ => guard(pane, &when, &body),
-    };
-    let ahead: Vec<String> = match r {
+    // what the turn and the work behind it have changed
+    let mut work: Vec<String> = match r {
         Req::Done | Req::Stopped => counts(pane, 0, "").into_iter().chain(turn_write(pane, &over(now))).collect(),
         Req::Behind(subs, record) => counts(pane, *subs, record)
             .into_iter()
@@ -1358,17 +1353,44 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PostTool(_, _, Task::Named(id, kind)) => agent_named(pane, id, *kind, now),
         Req::PostTool(_, _, Task::Ended(id)) | Req::Wake(Some(id)) => dropped(pane, id),
         Req::Killed(ids) => ids.iter().flat_map(|id| dropped(pane, id)).collect(),
+        Req::AgentEnded(id) => dropped(pane, id),
         _ => Vec::new(),
+    };
+    // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`]). A tab counts by `work`,
+    // also of a pane whose state stays, so a call with some has its window's sums last, outside the guard, and only there
+    let sums = match r {
+        Req::Left(_) => String::new(),
+        _ if !work.is_empty() && mark.is_none_or(|m| m.held.is_none()) => tail_with(pane, ""),
+        _ => tail(pane),
+    };
+    let mut body = quoted(&body) + &sums;
+    if matches!(r, Req::Killed(_)) {
+        // last, and inside the guard, as the done may be refused: [`end_held`] reads it
+        body += &format!(" ; display-message -p -t {pane} ran");
+    }
+    if let Some(held) = mark.and_then(|m| m.held) {
+        return resend(pane, &when, held, &body);
+    }
+    let call = match r {
+        Req::Gone(_) | Req::Left(_) | Req::Killed(_) | Req::AgentEnded(_) => guard_whole(pane, &when, &body),
+        _ => guard(pane, &when, &body),
+    };
+    let resum = if work.is_empty() {
+        Vec::new()
+    } else {
+        [";", "if-shell", "-F", "1", &win_sums(pane)[" ; ".len()..]]
+            .map(String::from)
+            .into()
     };
     match r {
         Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) | Req::Left(_) => queued_drop(pane, &when).into_iter().chain(call).collect(),
-        // its entry goes after the test that asks for it. Others may still run, and the tab shows the oldest start.
-        Req::AgentEnded(id) => {
-            let rest = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
-            call.into_iter().chain([";".into()]).chain(dropped(pane, id)).chain(rest).collect()
+        // its entry goes after the test that asks for it
+        Req::AgentEnded(_) => {
+            work.pop();
+            call.into_iter().chain([";".into()]).chain(work).chain(resum).collect()
         }
-        _ => ahead.into_iter().chain(call).collect(),
+        _ => work.into_iter().chain(call).chain(resum).collect(),
     }
 }
 

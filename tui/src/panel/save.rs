@@ -13,6 +13,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+/// How the note of a save that failed begins.
+pub const NOT_SAVED: &str = "Not saved while you type";
+
 /// How long nothing must happen in the panel before what changed is written.
 pub const PAUSE_MS: u64 = 300;
 /// The longest that a change waits for such a pause.
@@ -47,6 +50,24 @@ pub fn open(to: &Path) {
 /// The panel read `to` and holds the work that is in it, so it may write the file from now on.
 pub fn took(to: &Path) {
     own(to, stamp(to));
+}
+
+fn mark(saw: Option<Stamp>) -> String {
+    let nanos = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    saw.map_or("none".into(), |(len, at)| format!("{len} {}", nanos(at)))
+}
+
+/// What this panel knows of `to`, for the panel that comes back after its send ([`same`]): the file as it is
+/// now when it is the panel's, and none when it is another's.
+pub fn knows(to: &Path) -> Option<String> {
+    let all = OWN.lock().ok()?;
+    let (_, saw) = all.iter().find(|(p, _)| p == to)?;
+    (*saw == stamp(to)).then(|| mark(*saw))
+}
+
+/// Whether `to` is a file, and still the one that the panel before knew as `knew` ([`knows`]).
+pub fn same(to: &Path, knew: &str) -> bool {
+    stamp(to).is_some_and(|now| mark(Some(now)) == knew)
 }
 
 /// The kept file's text: the state `body`, a line with "pane:" and the `claude`, the `folder` up to a NUL, and the
@@ -104,8 +125,9 @@ pub fn go() {
 /// disk holds back neither a key nor the screen.
 pub struct Saver {
     jobs: Sender<Option<String>>,
-    /// how each write went, in their order
-    went: Receiver<Result<(), String>>,
+    /// how each write went, in their order: whether it wrote, and an error says whether the same write may work
+    /// later
+    went: Receiver<Result<bool, (bool, String)>>,
     /// writes that the thread has not answered for, and when the loop looks for the answer next
     out: (usize, u64),
     /// the first and the last thing that happened since the last write, in the loop's milliseconds
@@ -125,8 +147,13 @@ impl Saver {
             for text in todo {
                 let _writing = WRITING.lock();
                 let stopped = STOPPED.load(Ordering::SeqCst);
-                let went = if stopped { Ok(()) } else { put(&to, text.as_deref()).map(drop) };
-                let _ = says.send(went.map_err(|e| e.to_string()));
+                let went = if stopped {
+                    Ok(false)
+                } else {
+                    put(&to, text.as_deref()).map(|_| true)
+                };
+                // what the module's rule refuses stays refused, and the disk's own error may pass
+                let _ = says.send(went.map_err(|e| (e.kind() != std::io::ErrorKind::Other, e.to_string())));
             }
         });
         Self {
@@ -144,6 +171,13 @@ impl Saver {
         self.waits = Some((self.waits.map_or(now, |w| w.0), now));
     }
 
+    /// What the panel holds is written once more, at the latest time: the write of before failed, or a way out
+    /// that had begun skipped it and the panel stays.
+    pub fn again(&mut self, now: u64) {
+        self.wrote = None;
+        self.waits = Some((now, now + LATEST_MS));
+    }
+
     /// When the next write is due.
     fn write_due(&self) -> Option<u64> {
         self.waits.map(|(first, last)| (last + PAUSE_MS).min(first + LATEST_MS))
@@ -157,12 +191,23 @@ impl Saver {
 
     /// Hands the thread a write when one is due at `now` and the file would change. `of` gives the file's text
     /// for a time in seconds, none with nothing to keep, and an error for work that no file can keep: then
-    /// nothing is written and the file of before stays. What a person is to be told comes back, once.
-    pub fn save(&mut self, of: impl Fn(u64) -> Result<Option<String>, &'static str>, now: u64, clock: u64) -> Option<String> {
-        let mut failed = None;
+    /// nothing is written and the file of before stays. What a person is to be told comes back, once: an error
+    /// with the note, and `Ok` when a write worked after such a note, so the note goes and a later fault says so
+    /// again.
+    pub fn save(&mut self, of: impl Fn(u64) -> Result<Option<String>, &'static str>, now: u64, clock: u64) -> Option<Result<(), String>> {
+        let (mut failed, mut well) = (None, false);
         while let Ok(went) = self.went.try_recv() {
             self.out.0 = self.out.0.saturating_sub(1);
-            failed = failed.or(went.err());
+            match went {
+                Ok(wrote) => well |= wrote,
+                Err((later, why)) => {
+                    if later {
+                        self.again(now);
+                    }
+                    well = false;
+                    failed = failed.or(Some(why));
+                }
+            }
         }
         // a slow disk answers later: the loop looks again, a few times a second
         self.out.1 = now + PAUSE_MS;
@@ -179,7 +224,12 @@ impl Saver {
                 _ => {}
             }
         }
-        let why = failed.filter(|_| !std::mem::replace(&mut self.said, true))?;
-        Some(format!("Not saved while you type: {why}. esc puts yours in tmux's paste list"))
+        match failed {
+            Some(why) if !std::mem::replace(&mut self.said, true) => {
+                Some(Err(format!("{NOT_SAVED}: {why}. esc puts yours in tmux's paste list")))
+            }
+            None if well && std::mem::take(&mut self.said) => Some(Ok(())),
+            _ => None,
+        }
     }
 }
