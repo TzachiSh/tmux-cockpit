@@ -130,6 +130,10 @@ pub(crate) fn tells(p: &Pane, now: u64, w: usize, th: &Theme) -> Tells {
     let beside = beside(p).map(|first| {
         let mut row = vec![Span::styled(format!("{:<NAMES$}", "Runs"), meta)];
         row.extend(in_turn(p, first, now, w.saturating_sub(NAMES), "", th));
+        if s.color == th.needs {
+            // nothing is as bright as what waits for the person
+            row.iter_mut().for_each(|s| s.style = meta);
+        }
         Line::from(row)
     });
     Tells {
