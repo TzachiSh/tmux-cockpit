@@ -1148,8 +1148,14 @@ for min in 1 2; do
     "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_behind "shell 1 b1 |shell $(($(date +%s) - 10800)) b2 "
     miturn "${MIP[min]}" '1 -'
     midrawn unseen
+    # 6 hours after the turn a job with no start changes nothing, and a teammate that the person wakes then has only just begun
+    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_behind "shell 1 b1 |monitor - m1 The log"
+    miturn "${MIP[min]}" "1 $(($(date +%s) - 21600))"
+    midrawn nostart
+    mih "${MIP[min]}" sub-start '{"hook_event_name":"SubagentStart","agent_id":"scout","agent_type":"x"}'
+    midrawn woken
     is "a circle is half 3 hours after the turn and empty after 5, in the tab, the border and on the board, agents in the window: $min" \
-        '●●● ●●● ◑◑◑ ◑◑◑ ○○○ ○○○ ◑◑◑ ' "$migot"
+        '●●● ●●● ◑◑◑ ◑◑◑ ○○○ ○○○ ◑◑◑ ○○○ ●●● ' "$migot"
 done
 # The first of the two asks, and then moves into a window that stays as its own does.
 TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1

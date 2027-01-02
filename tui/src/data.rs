@@ -1997,14 +1997,16 @@ impl Pane {
     }
 
     /// The second from which an agent in [`State::Behind`] counts: the end of its turn, as it may work again and again beside a
-    /// task that is meant never to end. With no known end it is the start of the newest task, and whether cockpit only saw it
-    /// then. None in any other state. `@cockpit_since_pane` in statusbar.conf has the same for the tabs and the borders.
+    /// task that is meant never to end. It is the start of the newest task where that is later, as for a teammate that you wake
+    /// yourself, or where the end isn't known, and whether cockpit only saw it then. None in any other state. `@cockpit_since_pane` in statusbar.conf has the same for the tabs and the borders.
     pub fn began(&self) -> Option<(u64, bool)> {
         if self.state != State::Behind {
             return None;
         }
-        let newest = || self.behind.first().and_then(|b| b.start.map(|t| (t, b.seen)));
-        self.turn.1.map(|end| (end, false)).or_else(newest)
+        let newest = self.behind.iter().find_map(|b| b.start.map(|t| (t, b.seen)));
+        newest
+            .filter(|(t, _)| Some(*t) > self.turn.1)
+            .or(self.turn.1.map(|end| (end, false)))
     }
 
     /// The command of its task `b`, when it is known.

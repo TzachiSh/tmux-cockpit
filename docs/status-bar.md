@@ -16,7 +16,7 @@ happening.
 
 - **The bottom line holds only the window tabs.** Each tab shows the
   window's worst agent state: `!` waiting for you, `✕` failed, a green `●` works, a yellow circle when the turn ended and something it started still runs, `✓` done, `·` idle.
-  The circle goes by the time since that work began: `●`, `◑` from 3 hours on, `○` from 5.
+  The circle goes by the time since the turn ended, or since the newest of that work began where that is later: `●`, `◑` from 3 hours on, `○` from 5.
   The `!` blinks, and so does an empty circle, here and in the border, until you open that pane. This is the terminal's own blinking: one that
   does not show it, as some on a phone, keeps the signs steady. A tab with an unread review also shows `◆`. The current tab's
   number is in the accent colour.

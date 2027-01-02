@@ -95,7 +95,7 @@ task begin, in this turn or an earlier one. For one that no hook saw it
 is when cockpit first saw the task, and the time has a `+`, as in `5m+`.
 
 A task that never ends, such as a dev server, keeps the pane in `behind` until
-the session ends. The circle and the time of its row count from the end of the agent's last turn, and the board says how long the
+the session ends. The circle and the time of its row count from the end of the agent's last turn, or from newer work, and the board says how long the
 task itself has run.
 
 A turn that you end with Esc is no different: with a shell, a teammate or a background subagent left

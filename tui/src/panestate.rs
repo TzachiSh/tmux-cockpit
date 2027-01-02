@@ -1363,14 +1363,14 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Killed(ids) => ids.iter().flat_map(|id| dropped(pane, id)).collect(),
         _ => Vec::new(),
     };
+    // a pane that stays in `behind` has other work now, by which its tab may count
+    let resum = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
     match r {
         Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) | Req::Left(_) => queued_drop(pane, &when).into_iter().chain(call).collect(),
-        // its entry goes after the test that asks for it. Others may still run, and the tab shows the oldest start.
-        Req::AgentEnded(id) => {
-            let rest = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
-            call.into_iter().chain([";".into()]).chain(dropped(pane, id)).chain(rest).collect()
-        }
+        // its entry goes after the test that asks for it
+        Req::AgentEnded(id) => call.into_iter().chain([";".into()]).chain(dropped(pane, id)).chain(resum).collect(),
+        Req::SubagentStart(..) | Req::Killed(_) => ahead.into_iter().chain(call).chain([";".into()]).chain(resum).collect(),
         _ => ahead.into_iter().chain(call).collect(),
     }
 }

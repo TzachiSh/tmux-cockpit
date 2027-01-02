@@ -2,10 +2,10 @@
 //! ([`crate::panestate`]) and the board, the poller and the tabs read.
 //!
 //! - [`TURN`], `<start> <end>`: unix seconds, the end `-` while the turn runs, the start `-` when nobody saw it. An agent in
-//!   `behind` counts from that end.
+//!   `behind` counts from that end, or from a task that began later.
 //! - [`BEHIND`], the tasks, `|` between two: `<kind> <start or -> <id> <words>`. A start that no hook saw is the time of
 //!   the first Stop that listed the task, with a `+` behind it. The Stop that leaves the pane
-//!   in `behind` writes it whole, in the order of time, those with no start first. While a turn runs each new task goes to
+//!   in `behind` writes it whole, in the order of time. While a turn runs each new task goes to
 //!   its end, for the starts that Stop needs, and it may name a task that has ended: the board asks the transcript too
 //!   (`data/fold.rs`), and shows the newest first ([`newest`]).
 //! - [`MATES`], the ids of the session's teammates, a space around each: Claude Code lists a teammate at each Stop
@@ -139,17 +139,26 @@ pub fn sort(all: &mut [Behind]) {
     all.sort_by_key(|b| (b.kind == Kind::More, b.start.is_none(), std::cmp::Reverse(b.start)));
 }
 
-/// [`BEHIND`]'s value for `all`: the newest that fit, in the order of time.
-pub fn record(mut all: Vec<Behind>) -> String {
-    all.sort_by_key(|b| b.start);
+/// [`BEHIND`]'s value for `all`, in the order the Stop lists them: the newest that fit, in the order of time. One with no start
+/// keeps its place behind the one listed before it, so a monitor that just began is not the first to go.
+pub fn record(all: Vec<Behind>) -> String {
+    let mut last = None;
+    let mut all: Vec<_> = all
+        .into_iter()
+        .map(|b| {
+            last = b.start.or(last);
+            (last, b)
+        })
+        .collect();
+    all.sort_by_key(|(at, _)| *at);
     let mut bytes = 0;
-    let fit = all.iter().rev().take(MAX).take_while(|b| {
+    let fit = all.iter().rev().take(MAX).take_while(|(_, b)| {
         bytes += b.line().len() + 1;
         bytes <= BYTES
     });
     let rest = all.len() - fit.count();
     let more = (rest > 0).then(|| format!("{} - - {rest}", Kind::More.word()));
-    let fit = all[rest..].iter().map(Behind::line);
+    let fit = all[rest..].iter().map(|(_, b)| b.line());
     more.into_iter().chain(fit).collect::<Vec<_>>().join("|")
 }
 

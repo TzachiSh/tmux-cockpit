@@ -178,9 +178,9 @@ one that runs longest, and its bottom border says `1 more, i`. A command that ru
 of its own under the folder, `Runs`, which says `in the background`, or `>` where there is no room, with its own time. Of several it is the newest, with `2 more, i`. When the turn has ended, what still runs stands in
 the frame the same way, the newest first, whose border says what the agent waits for: `Runs in the background` for a command, `Waits for a subagent`, `a teammate`, `a monitor` or `a workflow`. When the oldest of the others has run for 3 hours or more, its age stands there too, as `1 more, oldest 20h, i`, in
 plain text. In the `Runs` row it gives way where there is no room. `i` lists them all in full, the newest first, each with its
-own time. Cockpit keeps the 16 newest, or fewer with long descriptions, and `i` ends with how many more there are. An older one that
-comes back to the list when others end has no time until the board finds its start in the transcript, and until then no
-`oldest` is shown. Work of any kind that ended leaves the board at the next read, about a
+own time. Cockpit keeps the 16 newest, or fewer with long descriptions, and `i` ends with how many more there are. Once some
+are left out, cockpit may not know when a job began. Such a job stands after the others with no time, and no `oldest` is shown. It can be an older
+command that comes back when others end, until the board finds its start in the transcript, or a new monitor or workflow, as no hook tells when one begins. Work of any kind that ended leaves the board at the next read, about a
 second later. Claude Code leaves out the end of about 1 in 100 commands of subagents, and such a row stays until the turn ends.
 
 The time counts from the agent's call, so a command that waited for your yes has that wait in it. The command is read
@@ -212,7 +212,7 @@ does not count it. A board opened from a pane with no agent has no `←`.
 
 **A row** has the agent's sign, its name, its account where there are two or more, its description, the sign of what it does now and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
-question. An agent that did nothing new for 12 minutes says so in yellow before that sign, as `quiet 14m`. One whose turn ended while something of it still runs has the time since the turn ended, so a watcher that never ends doesn't make it look stuck. What runs stands in the part over the list, with its own time. Each turn starts the count again, one that the background work woke too. From 3 hours on that time is yellow. A `+` after the time of something that runs, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
+question. An agent that did nothing new for 12 minutes says so in yellow before that sign, as `quiet 14m`. One whose turn ended while something of it still runs has the time since the turn ended, so a watcher that never ends doesn't make it look stuck. What runs stands in the part over the list, with its own time. Each turn starts the count again, one that the background work woke too, and so does work that begins after it, such as a teammate that you wake yourself. From 3 hours on that time is yellow. A `+` after the time of something that runs, as in `2m+`, says that cockpit does not know the start and counts from when it first saw the work. The description is the one that the agent
 gave of its work with its name, and it stands there in every state. With none it is the session's title, and with no title the
 folder. An agent that waits for you or failed has `Asks`, `Allow?` or `Failed` in red beside its time. `Allow?` is for a permission or a plan, `Asks` for the rest, also for a permission whose tool the hooks could not name. The question itself
 stands in the part over the list while you are on that agent, and `i` shows all of it. In a window of 154 columns or more a row also has the agent's newest commit, and the

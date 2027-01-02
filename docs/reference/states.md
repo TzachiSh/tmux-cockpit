@@ -574,7 +574,7 @@ Three pane options say what the state word cannot. `tui/src/behind.rs` has their
 `@cockpit_turn` is `<start> <end>` in unix seconds. The end is `-` while the turn runs, and the start is
 `-` when no hook saw it. A prompt writes a new start. The wake by a task that ended keeps the old one,
 as the work goes on. `Stop`, `StopFailure` and an interrupt write the end. In `behind` the circle and the time of the tabs, the
-borders and the board count from that end, and with no known one from the start of the newest entry of `@cockpit_behind`.
+borders and the board count from that end, or from the newest start in `@cockpit_behind` where that is later or the end isn't known.
 
 `@cockpit_opened` is the unix second when a terminal last came to the pane, from another pane, window or session or from
 the board. It is written only while the pane is `behind`. The board and the tabs stop the blinking of a circle by it.
@@ -582,8 +582,8 @@ the board. It is written only while the pane is `behind`. The board and the tabs
 `@cockpit_behind` is what still runs, with `|` between two entries: `<kind> <start or -> <id> <words>`. A `+` after the
 start says that no hook saw it, and that it is when cockpit first saw the entry. The kind
 is `shell`, `agent`, `teammate`, `monitor`, `workflow` or, during a turn, `call`. The words are the task's description as
-Claude Code gives it, cut to 40 characters, with secrets hidden. The entries stand in the order of time, those with no
-start first. It holds the 16 newest or 1000 bytes, and `more - - <number>` before them for the older ones. After such a cut the next `Stop`
+Claude Code gives it, cut to 40 characters, with secrets hidden. The entries stand in the order of time, and one with no
+start after the one that the `Stop` lists before it. It holds the 16 newest or 1000 bytes, and `more - - <number>` before them for the older ones. After such a cut the next `Stop`
 gives a task that the record doesn't name no start, as it can be an old one.
 
 - A tool call that starts a background shell and a `SubagentStart` add an entry with its start at the end while the
