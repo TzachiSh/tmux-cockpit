@@ -1385,6 +1385,8 @@ pub struct Pane {
     /// claude named, that of a row that has not ended: its job's, or the one found for an agent with none of
     /// cockpit's hooks. Empty with none.
     pub holds: String,
+    /// The session of its agent is still asked for ([`agents::asking`]), so `holds` may yet get one.
+    pub looks: bool,
     /// `@cockpit_claude_pid`, the claude its hooks named ([`agents::named_now`])
     pub claude: String,
     /// `@cockpit_agent_cmd`, the command tmux named the pane by when the hooks named that claude
@@ -1827,6 +1829,7 @@ impl Hash for Pane {
             sess,
             // nothing on a row shows it: the message box reads it at its own pace
             holds: _,
+            looks: _,
             claude,
             claude_cmd: _,
             path,
@@ -3445,10 +3448,16 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         let named = !p.sess.is_empty();
         if !named && !p.other {
             p.sess = find_session(&p.pid, &mut procs_t);
-            // an agent with none of cockpit's hooks names no claude: the session found for it is what it runs
-            if p.holds.is_empty() && !p.ended {
-                p.holds = p.sess.clone();
-            }
+        }
+        // An agent that names no claude, with none of cockpit's hooks or with the @cockpit_session that an ended
+        // one left in the pane: the session found for it is what it runs. Until the answer is there the row says so
+        if p.holds.is_empty() && !p.ended && !p.other {
+            p.holds = if named {
+                find_session(&p.pid, &mut procs_t)
+            } else {
+                p.sess.clone()
+            };
+            p.looks = p.holds.is_empty() && agents::asking(&lineage(&p.pid, &mut procs_t));
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
         if !read_subs && !p.other {
