@@ -316,6 +316,18 @@ pub fn open(store: &LocalStore, transcript: &Path, use_id: &str) -> Open {
     }
 }
 
+impl Ask {
+    /// Whether the board can answer it now, `at` being the transcript it is read from.
+    pub fn takes(&self, at: Option<&Path>) -> Open {
+        match (LocalStore::at_default_root(), at) {
+            // a plan whose window in the pane has no answer that the board knows gets none here
+            _ if self.plan && self.questions[0].options.is_empty() => Open::No,
+            (Some(store), Some(at)) => open(&store, at, &self.use_id),
+            _ => Open::No,
+        }
+    }
+}
+
 /// Why [`put`] handed nothing over.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused {

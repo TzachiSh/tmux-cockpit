@@ -27,6 +27,13 @@ test('map: a main turn.start gives a turn.start line, without the prompt (#2799)
     .toStrictEqual({ ...BASE, kind: 'turn.start' })
 })
 
+test('map: a prompt typed in the terminal gives prompt.typed without its text, and no other origin does (#3477)', () => {
+  const sent = (kind: string) => toEvent('prompt.submit', { text: 'typed words', wait: false, origin: { kind } }, CTX)
+  expect(sent('composer')).toStrictEqual({ ...BASE, kind: 'prompt.typed' })
+  for (const kind of ['bridge', 'slack-ping', 'peer', 'scheduled-trigger', 'plugin', 'unclassified'])
+    expect(sent(kind)).toBeNull()
+})
+
 test('map: a refusal gives null', () => {
   expect(toEvent('turn.complete', done('refusal'), CTX)).toBeNull()
 })

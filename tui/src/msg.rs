@@ -40,6 +40,13 @@ pub(crate) const SOCKET: &str = "@cockpit_socket";
 /// What the receiver's mod said of itself, `<claude> open` or `<claude> full`: it is loaded, and whether it
 /// still lets a wake through ([`back`], [`full`]).
 const MAIL: &str = "@cockpit_mail";
+/// 1 where the claude there now has cockpit's mod loaded, else 0, as a format.
+macro_rules! mod_loaded {
+    () => {
+        "#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}"
+    };
+}
+pub(crate) use mod_loaded;
 /// How many messages wait for the pane's session ([`count`]).
 pub(crate) const UNREAD: &str = "@cockpit_unread";
 /// How long [`back`] waits for the SessionStart hook to give the pane its session, which may run after the

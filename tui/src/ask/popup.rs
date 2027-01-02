@@ -229,7 +229,8 @@ impl Popup {
     /// `file`: where what is typed for it is kept.
     pub fn open(ask: Ask, pane: &str, who: &str, at: Option<PathBuf>, file: Option<PathBuf>) -> Self {
         let n = ask.questions.len();
-        let cur = vec![if ask.plan { UNLIT } else { 0 }; n];
+        // an Enter by habit, or the second of two, answers nothing
+        let cur = vec![UNLIT; n];
         let mut p = Self {
             given: Given::of(&ask, &clean(who), at.as_deref()),
             ask,
@@ -322,8 +323,11 @@ impl Popup {
             KeyCode::Left | KeyCode::BackTab => self.go(self.step.saturating_sub(1)),
             KeyCode::Right | KeyCode::Tab => self.go((self.step + 1).min(self.ask.questions.len().saturating_sub(1))),
             KeyCode::Up | KeyCode::Down if boxed.is_some() => {
-                let c = self.row();
-                let to = if code == KeyCode::Up { c.saturating_sub(1) } else { c + 1 };
+                let to = match self.row() {
+                    UNLIT => 0,
+                    c if code == KeyCode::Up => c.saturating_sub(1),
+                    c => c + 1,
+                };
                 self.light_row(to.min(self.rows().saturating_sub(1)));
             }
             KeyCode::Up | KeyCode::Down if self.ask.plan => self.scroll(th, area, code == KeyCode::Up, 1),
@@ -419,7 +423,8 @@ impl Popup {
 
     /// ↑ (`up`) or ↓ over `area`. On a question: a line within the cursor's option while it runs
     /// past the view, else the cursor to the next option, brought into view; ↑ on the first
-    /// option scrolls on up to the question's head. In the risks: a line.
+    /// option scrolls on up to the question's head. With none lit it comes to the first once the question is read. In the
+    /// risks: a line.
     fn mv(&mut self, th: &Theme, area: Rect, up: bool) {
         let b = self.lay(th, area);
         let s = self.step;
@@ -430,7 +435,8 @@ impl Popup {
         }
         let c = self.row();
         // with no options the head is all there is to read
-        let at = b.options.get(c).map(|o| o.at.clone()).unwrap_or(0..b.lines.len());
+        let head = || 0..b.options.first().map_or(b.lines.len(), |o| o.at.start);
+        let at = b.options.get(c).map(|o| o.at.clone()).unwrap_or_else(head);
         self.top[s] = if up && at.start < t {
             t - 1
         } else if !up && at.end > t + b.rows {
@@ -438,7 +444,11 @@ impl Popup {
         } else if up && c == 0 {
             t.saturating_sub(1)
         } else {
-            let next = if up { c - 1 } else { c + 1 };
+            let next = match c {
+                UNLIT => 0,
+                _ if up => c - 1,
+                _ => c + 1,
+            };
             if next < b.options.len() {
                 return self.light(th, area, next, t);
             }
@@ -633,7 +643,7 @@ impl Popup {
                 kv("letters", &OWN_NO.to_lowercase()),
             ],
             false => vec![
-                kv("Enter", "give this answer, and send when it is the last one"),
+                kv("Enter", "give the answer you are on, and send when it is the last one"),
                 kv("1-9", "go to an answer, or pick it where you can choose several"),
                 kv("space", "pick the answer you are on, where you can choose several"),
                 kv("letters", "type your own answer"),

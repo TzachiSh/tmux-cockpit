@@ -27,6 +27,7 @@ hooks keep every other state change.
 | `turn.complete` on the main loop, reason `error` (an API error) | `turn.end`, outcome `error` |
 | `turn.complete` on the main loop, reason `answer` | `input.ended` |
 | `turn.start` on the main loop | `turn.start`, which lifts `done` or `error` to `running`: a prompt queued during a turn runs its `UserPromptSubmit` at Enter, so the next turn it starts after `Stop` gets no settings hook, and without the mod reads `done` until its first tool call (#2799) |
+| `prompt.submit`, origin `composer`: typed in the terminal, or sent there by cockpit | `prompt.typed`, which ends the asks that no other event ends ([whose](how-it-works.md#the-ask-on-a-waiting-pane), #3477). One from a phone, from Slack or from another session gives no line, as an ask may still be open |
 | anything else: a refusal, a subagent's turn, any other event | nothing |
 
 Settings `Stop` does not fire on an interrupted turn, so before the mod the
@@ -38,7 +39,7 @@ and leaves `@cockpit_subs` and `@cockpit_behind` alone: those are `Stop`'s.
 Each line is one agent-event object, `schema_version` 2, with `agent` `claude`,
 the pane from `TMUX_PANE`, the session id with its dashes taken out, and the
 time in UTC. It carries no answer, prompt or tool text. `map.js` reads only
-`reason` and `agentId` from the event, and the schema refuses any other key.
+`reason`, `agentId` and the kind of `origin` from the event, and the schema refuses any other key.
 
 ## Esc on a permission prompt
 
@@ -49,11 +50,13 @@ Before `input.ended` the pane stayed on `needs-input` until the next prompt.
 The mod sends `input.ended` at every main-loop answer and keeps no state. It
 does not tell a refused ask from one the person approved whose command then
 failed: both end the call with `isError` (#1337 review). The core tells them
-apart by the ask's key (#1403). The approved call's `PostToolUseFailure` has
-already ended its ask (#1341), so `input.ended` finds none and changes nothing.
-A refused ask fires no hook, so its key is still there, and `input.ended` ends
-it. Only a main-thread key, `/<tool>`, is ended: a subagent's ask, an ask with
-no key and every state but `needs-input` stay.
+apart by the list of open asks (#1403, #3477). The approved call's
+`PostToolUseFailure` has already ended its ask (#1341), so `input.ended` finds
+none and changes nothing. A refused ask fires `PostToolBatch`, before
+or after `input.ended`, and the pane is idle in both orders: a batch writes
+nothing on a pane that does not wait, and it leaves `@cockpit_refused`, by which
+`input.ended` ends the turn after it. The main
+thread's asks end. One of an agent, one with no entry and every state but these stay.
 
 Known limits (#1332):
 
@@ -69,10 +72,10 @@ Known limits (#1332):
   nothing waits for them, and the settings hooks write outside the mod's queue,
   so a late second try could write over a newer state.
 - While the lead waits on its own prompt, a teammate's prompt forwarded to the
-  same pane shares its `!`, and Esc on the lead's prompt clears both (the
-  two-asks limit of #1403).
+  same pane shares its `!`. Each has its own entry, so Esc on the lead's prompt ends
+  the lead's alone (#3477).
 - Not verified: if Claude Code ran a `PermissionRequest` in the lead's process
-  for a forwarded teammate request with no `agent_id`, its key would read as the
+  for a forwarded teammate request with no `agent_id`, its entry would read as the
   lead's, and the lead's turn end would clear that teammate's `!`.
 
 What the tests do not cover: the `.catch(() => {})` around the end's push.

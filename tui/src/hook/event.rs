@@ -13,7 +13,7 @@
 //! fields still read. A key with an escape in it names no field, as the walk reads keys as
 //! written.
 use super::Verb;
-use super::subs::{Members, plain_id};
+use super::subs::{Members, plain_id, plain_id_str};
 use crate::panestate::Caller;
 use serde::Deserialize;
 use serde::de::value::MapDeserializer;
@@ -50,6 +50,7 @@ pub enum Body<'a> {
     TeammateIdle(TeammateIdle<'a>),
     PreToolUse(PreToolUse),
     PostToolUse(PostToolUse<'a>),
+    PostToolBatch(PostToolBatch),
     PermissionRequest(PermissionRequest<'a>),
     PostToolUseFailure(PostToolUseFailure<'a>),
     StopFailure(StopFailure<'a>),
@@ -71,6 +72,7 @@ pub enum Event {
     TeammateIdle,
     PreToolUse,
     PostToolUse,
+    PostToolBatch,
     PermissionRequest,
     PostToolUseFailure,
     StopFailure,
@@ -92,6 +94,7 @@ impl Event {
             Event::TeammateIdle => "TeammateIdle",
             Event::PreToolUse => "PreToolUse",
             Event::PostToolUse => "PostToolUse",
+            Event::PostToolBatch => "PostToolBatch",
             Event::PermissionRequest => "PermissionRequest",
             Event::PostToolUseFailure => "PostToolUseFailure",
             Event::StopFailure => "StopFailure",
@@ -115,6 +118,7 @@ impl Body<'_> {
             Body::TeammateIdle(_) => Event::TeammateIdle,
             Body::PreToolUse(_) => Event::PreToolUse,
             Body::PostToolUse(_) => Event::PostToolUse,
+            Body::PostToolBatch(_) => Event::PostToolBatch,
             Body::PermissionRequest(_) => Event::PermissionRequest,
             Body::PostToolUseFailure(_) => Event::PostToolUseFailure,
             Body::StopFailure(_) => Event::StopFailure,
@@ -176,10 +180,16 @@ pub struct TeammateIdle<'a> {
     pub agent_id: Option<&'a str>,
 }
 
-/// PreToolUse, as `pre-tool` reads it: who calls the tool, which a waiting ask's key names (#1403).
+/// PreToolUse, as `pre-tool` reads it: who calls the tool.
 /// The caller is read from the walk ([`caller`]), not by serde.
 #[derive(Debug)]
 pub struct PreToolUse {
+    pub caller: Caller,
+}
+
+/// PostToolBatch, as `tool-batch` reads it: whose calls are all over (#3477). The caller is read as [`PreToolUse`]'s is.
+#[derive(Debug)]
+pub struct PostToolBatch {
     pub caller: Caller,
 }
 
@@ -199,7 +209,7 @@ pub struct PostToolUse<'a> {
     pub tool_response: Option<TaskStopResponse<'a>>,
 }
 
-/// A PostToolUse's `tool_input`: a TaskStop's task id, a Skill's name (#3238), and the file a file tool wrote, `file_path`
+/// A PostToolUse's `tool_input`: a TaskStop's task id, a Skill's name (#3238), a Bash call's command ([`AskInput`]), and the file a file tool wrote, `file_path`
 /// or a NotebookEdit's `notebook_path`, each read as [`SessionStart`]'s folder is (#1658).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -212,6 +222,8 @@ pub struct ToolInput<'a> {
     pub notebook_path: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub skill: Option<&'a str>,
+    #[serde(borrow)]
+    pub command: Option<&'a RawValue>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -234,7 +246,7 @@ pub struct TaskStopResponse<'a> {
 }
 
 /// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls
-/// it, which the ask's key names (#1403), its input, and the transcript, which the ask plugin finds
+/// it, which the ask's entry names (#1403), its input, and the transcript, which the ask plugin finds
 /// its ask in (#1507). `input` is the whole `tool_input` as sent, none when the payload was cut in
 /// it. That and the caller are read from the walk ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]
@@ -252,7 +264,7 @@ pub struct PermissionRequest<'a> {
     pub transcript_path: Option<&'a str>,
 }
 
-/// A PermissionRequest's `tool_input`: a Bash call's command, as its raw JSON value, which the
+/// A PermissionRequest's and a failed call's `tool_input`: a Bash call's command, as its raw JSON value, which the
 /// ask's program rule reads with its escapes as written (#1330, #1334).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -261,7 +273,7 @@ pub struct AskInput<'a> {
     pub command: Option<&'a RawValue>,
 }
 
-/// PostToolUseFailure, as `error` reads it: the failed tool and its caller, as [`PostToolUse`]'s,
+/// PostToolUseFailure, as `error` reads it: the failed tool, its input and its caller, as [`PostToolUse`]'s,
 /// and whether the person stopped it with Esc, `is_interrupt`, a top-level member only (#1330).
 /// The caller is read from the walk ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]
@@ -271,6 +283,8 @@ pub struct PostToolUseFailure<'a> {
     pub tool_name: Option<&'a str>,
     #[serde(skip)]
     pub caller: Caller,
+    #[serde(borrow, deserialize_with = "object")]
+    pub tool_input: Option<AskInput<'a>>,
     #[serde(deserialize_with = "lenient")]
     pub is_interrupt: Option<bool>,
 }
@@ -345,10 +359,10 @@ pub struct UserPromptSubmit<'a> {
     pub title: Title,
 }
 
-impl UserPromptSubmit<'_> {
-    /// Whether Claude Code sent it, as a task ended or spoke, and no person.
-    pub fn woken(&self) -> bool {
-        self.prompt.is_some_and(|p| p.get().starts_with("\"<task-notification>"))
+impl<'a> UserPromptSubmit<'a> {
+    /// Who began the turn, by the frame Claude Code puts a prompt in that it did not get from the prompt box.
+    pub fn began(&self) -> Began<'a> {
+        self.prompt.map_or(Began::NoFrame, |p| began(p.get()))
     }
 
     /// Whether Claude Code runs a shell command of this prompt's turn without stopping to ask the user (#3404), by
@@ -356,6 +370,53 @@ impl UserPromptSubmit<'_> {
     /// does hangs on settings the payload does not show. A mode not known here, or none, counts as one that asks.
     pub fn runs_unasked(&self) -> bool {
         matches!(self.permission_mode, Some("auto" | "bypassPermissions"))
+    }
+}
+
+/// Who began a turn, the one rule for it (#3477, #3482). The payload names no origin, so the frame at the prompt's start tells,
+/// each as the transcripts of December 2026 hold it. A person who types a frame's words at the start of a prompt reads as that frame.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Began<'a> {
+    /// No frame. Mostly a person who typed, but it never proves one: what a schedule or a `/loop` step
+    /// looks like is not known.
+    NoFrame,
+    /// A frame of Claude Code's that doesn't read as one of those below.
+    Unread,
+    /// Another session's message, by cockpit or by Claude Code's own SendMessage.
+    Session,
+    /// A mod's own prompt, by the mod's name. cockpit's tells that messages wait.
+    Plugin(&'a str),
+    /// The reports of the session's own subagents, by id or name, or of its teammates, by name. More than one can come at once.
+    Helpers(Vec<&'a str>),
+    /// A task in the background ended or spoke, by its id: a command, a monitor, or a subagent.
+    Task(&'a str),
+}
+
+/// [`UserPromptSubmit::began`] on the raw JSON string of a prompt. A mod's name that is not plain makes it no frame.
+fn began(prompt: &str) -> Began<'_> {
+    let helpers = |open: &str| {
+        let ids = prompt
+            .split(open)
+            .skip(1)
+            .map(|s| s.split_once("\\\"").and_then(|(id, _)| plain_id_str(id)));
+        let ids = ids.collect::<Option<Vec<_>>>().filter(|v| !v.is_empty());
+        ids.map_or(Began::Unread, Began::Helpers)
+    };
+    let text = prompt.strip_prefix('"').unwrap_or_default();
+    if let Some(rest) = text.strip_prefix("Another Claude session sent a message:\\n") {
+        if rest.starts_with("<cross-session-message ") {
+            Began::Session
+        } else if rest.starts_with("<agent-message ") {
+            helpers("\\n<agent-message from=\\\"")
+        } else {
+            helpers("\\n<teammate-message teammate_id=\\\"")
+        }
+    } else if let Some(rest) = text.strip_prefix("<task-notification>") {
+        let id = rest.strip_prefix("\\n<task-id>").and_then(|r| r.split_once('<'));
+        id.and_then(|(id, _)| plain_id_str(id)).map_or(Began::Unread, Began::Task)
+    } else {
+        let name = text.strip_prefix("The ").and_then(|r| r.split_once(" plugin sent a message:\\n"));
+        name.and_then(|(n, _)| plain_id_str(n)).map_or(Began::NoFrame, Began::Plugin)
     }
 }
 
@@ -487,6 +548,7 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
         Verb::Error => named(&m, &head, &FAILURE)?,
         Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
         Verb::PostTool => post(&m)?,
+        Verb::ToolBatch => Body::PostToolBatch(PostToolBatch { caller: caller(&m) }),
         Verb::NeedsInput => ask(&m)?,
         Verb::Notify => Body::Notification(Notification {
             text: payload,
@@ -598,4 +660,50 @@ fn ask<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
     e.caller = caller(m);
     e.input = m.get("tool_input");
     Ok(Body::PermissionRequest(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claim 7 and the main flow of an answer not seen: a prompt is taken for a person's only where no frame names another
+    /// sender, and each frame names it. The task's payload is recorded. The others are written by the frames that
+    /// transcripts of December 2026 hold, with made-up words.
+    #[test]
+    fn each_frame_of_a_prompt_names_who_began_the_turn() {
+        let began = |text: &str| {
+            let p = serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": text}).to_string();
+            let Body::UserPromptSubmit(e) = read(Verb::Session, p.as_bytes()).unwrap().body else {
+                panic!("{p}")
+            };
+            format!("{:?}", e.began())
+        };
+        let from = |frames: &str| format!("Another Claude session sent a message:\n{frames}\n\nThis came from another session.");
+        let mate = |n: &str| format!("<teammate-message teammate_id=\"{n}\" color=\"blue\">\nDone.\n</teammate-message>");
+        for (text, who) in [
+            (
+                from("<cross-session-message from=\"uds:/x.sock\" from-name=\"Lead\">\nGo on.\n</cross-session-message>"),
+                "Session",
+            ),
+            (from("<agent-message from=\"a1\">\nDone.\n</agent-message>"), r#"Helpers(["a1"])"#),
+            (from(&mate("Ann")), r#"Helpers(["Ann"])"#),
+            (from(&[mate("Ann"), mate("Bob")].join("\n\n")), r#"Helpers(["Ann", "Bob"])"#),
+            (
+                "The cockpit-events plugin sent a message:\n1 message waits from an agent".into(),
+                r#"Plugin("cockpit-events")"#,
+            ),
+            ("fix the tests".into(), "NoFrame"),
+            ("The plugin sent a message:\nwhy?".into(), "NoFrame"),
+            ("what does <task-notification>\n<task-id>b1</task-id> mean?".into(), "NoFrame"),
+            (from("<new-frame from=\"a1\">"), "Unread"),
+            ("<task-notification>\n<new-frame>".into(), "Unread"),
+        ] {
+            assert_eq!(began(&text), who, "{text}");
+        }
+        let task = include_bytes!("../../../tests/fixtures/hook-payloads/wake-shell-finished.json");
+        let Body::UserPromptSubmit(e) = read(Verb::Session, task).unwrap().body else {
+            panic!()
+        };
+        assert_eq!(e.began(), Began::Task("bbdehs0jn"));
+    }
 }
