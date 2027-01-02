@@ -310,6 +310,7 @@ describes.
 | `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the panes, space-separated, whose kept work no panel can open, as the pane is gone or the old files make no whole: `%N=<buffer>`, the tmux buffer that has the text now. The panel's note names the buffers. Any other word is ignored. A text that tmux did not take stays in the kept file for the next open, and the log says so |
 | `COCKPIT_PANEL_WD` | set by `scripts/cockpit-panel` for the binary: the work folder of the pane the panel is for, kept with an answer or a filled template. Unset is empty |
 | `COCKPIT_PANEL_CLAUDE` | set by `scripts/cockpit-panel` for the binary: the line `panel-claude` printed for that pane, kept with an answer or a filled template. Unset or empty: no claude that its hooks named |
+| `COCKPIT_PANEL_KEPT` | set by `scripts/cockpit-panel` for the binary: the pane's kept file, which the panel writes while it is open and as it closes (#3428). Unset or empty: the panel keeps no file, and its work goes to a tmux buffer |
 | `COCKPIT_CLIENT` | set by `scripts/cockpit-panel` and `scripts/tmux-open-path` for the binary: the tmux client the panel or the viewer was opened from. A copy goes to its terminal. Unset or empty, tmux picks the client |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 | `COCKPIT_TUI_BIN` | the full path of the `cockpit-tui` the scripts run. Unset, it is `bin/cockpit-tui` in the plugin's folder |

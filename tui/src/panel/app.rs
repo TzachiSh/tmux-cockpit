@@ -931,6 +931,8 @@ pub struct App {
     popped: bool,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
     pub hide_taken: bool,
+    /// The pane's kept file, which this panel writes as it goes and at each way out ([`super::save`]).
+    pub kept_file: Option<PathBuf>,
     /// The pane's prompt basket (#365 child 5), read at open: the refs a send
     /// from Compose carries, expanded after the draft.
     pub basket: Vec<crate::refs::Ref>,
@@ -1101,6 +1103,7 @@ impl App {
             said: 0,
             action: None,
             hide_taken: false,
+            kept_file: None,
             basket: vec![],
             basket_raw: String::new(),
             claude: false,
@@ -1168,19 +1171,32 @@ impl App {
         }
     }
 
-    /// The panel that sent something, back where it was: `back` is its [`hide_body`](super::action::hide_body).
-    /// When that can't be read, the words that were kept beside the send at `action` are in the box, as text.
+    /// The panel that sent something, back where it was: `back` is its [`hide_body`](super::action::hide_body),
+    /// which has all that the run before held, so the kept file that it wrote beside the send is this panel's
+    /// once it reads too. When `back` can't be read, the words that were kept beside the send come back: from
+    /// the kept file, or from the text at `action` when no file could keep them.
     fn comes_back(&mut self, back: &Path, now: u64, action: &Path) -> Result<(), String> {
         let read = super::action::read_hidden(back, &self.pane, now).map(|h| self.unhide_in(h, None));
         self.note = None;
-        if let Err(e) = &read {
-            let f = back.display();
-            crate::out::err_line(format_args!("cockpit-tui: cannot bring the panel back from {f}: {e}"));
-            self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
+        let kept = self.kept_file.clone().filter(|f| f.exists());
+        match (&read, kept) {
+            (Ok(()), Some(kept)) => {
+                if super::action::read_kept(&kept, &self.pane, now).0.is_ok() {
+                    super::save::took(&kept);
+                }
+            }
+            (Ok(()), None) => {}
+            (Err(e), kept) => {
+                let f = back.display();
+                crate::out::err_line(format_args!("cockpit-tui: cannot bring the panel back from {f}: {e}"));
+                self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
+                if let Some(kept) = kept {
+                    self.unhide_file(&kept, now, action);
+                }
+            }
         }
-        // both are held here now
-        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
-        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
+        // held here now
+        self.unhid.extend(Some(action.with_extension("draft")).filter(|f| f.exists()));
         read
     }
 
@@ -1351,6 +1367,8 @@ impl App {
                 }
                 self.unhide_in(h, was.as_deref());
                 self.unhid.push(file.into());
+                // its work is held here now, so the panel may write it
+                super::save::took(file);
             }
             Err(e) => {
                 let f = file.display();
@@ -1366,14 +1384,17 @@ impl App {
                 let to = "its text goes to a tmux buffer as this panel closes";
                 self.say(Level::Error, format!("the kept work was dropped: {e}; {to}"));
                 drop_state(file);
+                super::save::open(file);
             }
         }
     }
 
     /// #3008: the state [`App::unhide_file`] read goes, as does the draft a refused send left, once [`keep_set`](super::action::keep_set)
     /// holds what it brought back.
-    pub fn unhid_held(&mut self) {
-        self.unhid.drain(..).for_each(|f| drop_state(&f));
+    /// `own` is the pane's kept file, which stays: the panel writes it from now on ([`super::save`]).
+    pub fn unhid_held(&mut self, own: Option<&Path>) {
+        let gone = self.unhid.drain(..).filter(|f| Some(f.as_path()) != own);
+        gone.for_each(|f| drop_state(&f));
     }
 
     /// Back where it was, `was` being the work folder the panel was hidden on, as
@@ -5241,7 +5262,7 @@ impl App {
     }
 
     /// `text` after the note on screen, never in its place. A warning or an error stays one.
-    fn say_too(&mut self, level: Level, text: String) {
+    pub(super) fn say_too(&mut self, level: Level, text: String) {
         match self.note.take() {
             Some(n) => self.say(if n.level == Level::Info { level } else { n.level }, format!("{}; {text}", n.text)),
             None => self.say(level, text),
