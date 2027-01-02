@@ -12,7 +12,7 @@
 //!   mark as it is, as an older answer of the person's may be unseen. The board reads it only while the pane is done.
 //! - SessionStart of a new conversation drops both. One that goes on, as after an account switch, keeps them.
 //!
-//! Opening the pane takes the mark off too (`@cockpit_opened_mark` in cockpit.tmux), and so does the board.
+//! Opening the pane takes the mark off too (`@cockpit_seen_mark` in cockpit.tmux), and so does the board.
 use crate::hook::event::{Began, Body, Event, HookEvent};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 
@@ -93,15 +93,16 @@ fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> boo
     match ev {
         Body::SessionStart(e) if matches!(e.source, Some("startup" | "clear")) => [UNSEEN, ASKED].map(unset).into(),
         Body::UserPromptSubmit(e) => {
-            let drop = |name: &str, on: bool| on.then(|| unset(name));
+            // another prompt's hook may write after this one's read: the message asks tmux again as it writes, and the
+            // person's prompt drops the note whatever was read
             match e.began() {
-                Began::Session | Began::Plugin(MOD) => {
-                    let all = had.state == "done" && !had.agents;
-                    all.then(|| set(ASKED, "agent")).into_iter().collect()
+                Began::Session | Began::Plugin(MOD) if had.state == "done" && !had.agents => {
+                    let set = format!("set-option -pq -t {pane} {ASKED} agent");
+                    vec![call(&["if-shell", "-F", "-t", pane, "#{==:#{@panestate},done}", &set])]
                 }
-                Began::Helpers(_) | Began::Task(_) => Vec::new(),
-                Began::NoFrame => [drop(ASKED, had.agents), drop(UNSEEN, had.unseen)].into_iter().flatten().collect(),
-                Began::Unread | Began::Plugin(_) => drop(ASKED, had.agents).into_iter().collect(),
+                Began::Session | Began::Plugin(MOD) | Began::Helpers(_) | Began::Task(_) => Vec::new(),
+                Began::NoFrame if had.unseen => [ASKED, UNSEEN].map(unset).into(),
+                Began::NoFrame | Began::Unread | Began::Plugin(_) => vec![unset(ASKED)],
             }
         }
         // who looks is asked only where it changes something
@@ -154,6 +155,7 @@ mod tests {
             };
             for c in plan("%1", &ev.body, &had, 100, || looked) {
                 match (c[1].as_str(), &c[4..]) {
+                    ("-F", [_, set]) => drop(self.0.insert(ASKED.into(), set.rsplit(' ').next().unwrap().into())),
                     ("-pqu", [n]) => drop(self.0.remove(n)),
                     ("-pq", [n, v]) => drop(self.0.insert(n.clone(), v.clone())),
                     _ => panic!("{c:?}"),
