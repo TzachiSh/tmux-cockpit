@@ -822,9 +822,9 @@ no_num='display-message "cockpit: no session has that number"'
 {
     for d in 1 2 3 4 5 6 7 8 9; do cat <<EOF
 bind-key -T cockpit-go $d if-shell -F '#{S:#{?#{==:#{@cockpit_num},$d},1,}}' {
-    set-option -gqF @cockpit_act 'switch-client -t #{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}} # end#{pid}'
+    set-option -gqF @cockpit_act 'switch-client -t #{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}} ; switch-client -T cockpit-go-window # end#{pid}'
+    switch-client -T cockpit-go-none
     $act
-    switch-client -T cockpit-go-window
     $(go_wait 2)
 } {
     switch-client -T cockpit-go-none
