@@ -5500,6 +5500,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (mut sel, mut top, mut loaded) = (0usize, 0usize, false);
     // a read of the panes worked once: before that nobody can say which conversations run
     let mut read_well = false;
+    // the last note that the message box told, which the next one waits behind
+    let mut told: Option<String> = None;
     // the highest digit given since the order was set, `None` to have the next read sort ([`arrange`])
     let mut last_num = None;
     let mut help: Option<usize> = None;
@@ -5728,10 +5730,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
             if let Some(said) = nav.msg.note() {
                 note = Some(Note::failed(said, Instant::now()));
-            // one that says what went wrong stays until it is read: this one waits for its turn
-            } else if !note.as_ref().is_some_and(|n| n.failed)
+            // one that says what went wrong stays until it is read, and so does the one told before: this one
+            // waits for its turn
+            } else if !note.as_ref().is_some_and(|n| n.failed || told.as_ref() == Some(&n.text))
                 && let Some(text) = nav.msg.told()
             {
+                told = Some(text.clone());
                 note = Some(Note {
                     text,
                     at: Instant::now(),
