@@ -46,11 +46,18 @@ pub const ID_MAX: usize = 81;
 /// to 128 bytes (#1489).
 pub const TOOL_MAX: usize = 128;
 
-/// A tool name as a waiting ask's key holds it (#1403, #1489): a [`plain`] name of [`TOOL_MAX`]
+/// A tool name as an open ask holds it (#1403, #1489): a [`plain`] name of [`TOOL_MAX`]
 /// bytes at most, the whole name or none, never a cut one, which two tools of one long prefix
 /// share.
 pub fn plain_tool(name: &str) -> Option<&str> {
     (plain(name) && name.len() <= TOOL_MAX).then_some(name)
+}
+/// The words of an ask for the call of `tool` (#1330): the tool's name, or for Bash the word Bash, a colon and its
+/// [`program`] when it names one. None for a name [`plain_tool`] refuses.
+pub fn asked(tool: &str, command: Option<&RawValue>) -> Option<String> {
+    let tool = plain_tool(tool)?;
+    let prog = if tool == "Bash" { program(command) } else { None };
+    Some(prog.map_or_else(|| tool.to_string(), |p| format!("Bash: {p}")))
 }
 /// A Stop's `background_tasks` array, its text between the brackets, is read up to 64 KB, and
 /// up to [`ENTRIES_MAX`] entries (#423). The set is a part of the array, so the board reads a
@@ -423,6 +430,49 @@ const TYPES: [(&str, Option<Kind>); 7] = [
 pub struct Held {
     pub subs: u32,
     pub record: String,
+    /// The ids of its subagents and of the teammates that work.
+    pub agents: Vec<String>,
+}
+
+/// What [`over`] reads of a pane.
+macro_rules! asks_read {
+    () => {
+        "#{@panestate_ask}\u{1f}#{@cockpit_mates}\u{1f}#{@cockpit_behind}"
+    };
+}
+pub(crate) use asks_read;
+
+/// The agents in `read`, the pane's [`asks_read`], whose open asks are over, by whose they are (#3477), at a Stop with the agents
+/// `run` that it leaves running, or with none at a prompt that was typed in this terminal: an open ask has its keys, so none
+/// was open. `""` is the main thread. An agent is in the background when the main thread's own call, or a Stop, said so. Any
+/// other is not known, also one the turn waits for, as its start doesn't say who made it. Where nothing tells, an ask stays,
+/// as a `!` that stays too long is better than one that goes too early.
+pub fn over(read: &str, run: Option<&[String]>) -> Vec<String> {
+    let mut f = read.splitn(3, '\u{1f}');
+    let (asks, mates, held) = (
+        f.next().unwrap_or(""),
+        f.next().unwrap_or(""),
+        behind::parse(f.next().unwrap_or("")),
+    );
+    let ends = |id: &str| {
+        let known = is_mate(mates, id) || held.iter().any(|b| b.id == id && b.kind == Kind::Agent);
+        match run {
+            _ if id.is_empty() => true,
+            // a killed one fires no hook of its own
+            Some(run) => known && !run.iter().any(|r| r == id),
+            None => !known,
+        }
+    };
+    let mut ids: Vec<&str> = asks.split('|').filter_map(|a| a.split_once('/')).map(|a| a.0).collect();
+    ids.sort();
+    ids.dedup();
+    ids.retain(|id| (id.is_empty() || plain_id_str(id).is_some()) && ends(id));
+    ids.into_iter().map(String::from).collect()
+}
+
+/// Whether `id` is in `mates`, the pane's [`crate::behind::MATES`].
+fn is_mate(mates: &str, id: &str) -> bool {
+    mates.split_whitespace().any(|m| m == id)
 }
 
 /// How the description of a monitor starts that Claude Code itself runs for an open page. Nobody waits for one.
@@ -436,8 +486,8 @@ const WATCHES: [&str; 2] = ["live updates for artifact", "presence on artifact"]
 /// read that failed is (#320).
 ///
 /// Claude Code lists a teammate for the life of its team, idle or not (#403). So one works only while `was` holds
-/// a teammate: it started and did not stop.
-pub fn held(e: &Stop, was: &str, now: u64) -> Held {
+/// a teammate: it started and did not stop. Those in `known`, the pane's [`crate::behind::MATES`], come first.
+pub fn held(e: &Stop, was: &str, known: &str, now: u64) -> Held {
     let entries: Vec<&RawValue> = e
         .background_tasks
         .and_then(|a| serde_json::from_str(a.get()).ok())
@@ -482,8 +532,13 @@ pub fn held(e: &Stop, was: &str, now: u64) -> Held {
             words,
         });
     }
-    all.extend(was.into_iter().filter(|b| b.kind == Kind::Teammate).take(mates));
+    // an agent that starts after the turn is in the record as a teammate too
+    was.retain(|b| b.kind == Kind::Teammate);
+    was.sort_by_key(|b| !is_mate(known, &b.id));
+    all.extend(was.into_iter().take(mates));
+    let works = all.iter().filter(|b| matches!(b.kind, Kind::Agent | Kind::Teammate));
     Held {
+        agents: works.map(|b| b.id.clone()).collect(),
         subs,
         record: behind::record(all),
     }
@@ -569,7 +624,7 @@ mod tests {
             let new = (now > 9000).then(|| r#"{"id":"mon","type":"monitor","description":"New"}"#.to_string());
             let tasks = tasks.chain(new);
             let p = format!(r#"{{"background_tasks":[{}]}}"#, tasks.collect::<Vec<_>>().join(","));
-            held(&serde_json::from_str(&p).unwrap(), was, now).record
+            held(&serde_json::from_str(&p).unwrap(), was, "", now).record
         };
         let listed = |record: &str| -> Vec<(String, Option<u64>)> {
             let all = behind::newest(record).into_iter();

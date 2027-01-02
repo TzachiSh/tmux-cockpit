@@ -119,7 +119,7 @@ tui_state() {
 # before it since sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of
 # agent-state's wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's
 # session-id, gone, into the session plugin under sub-reconcile (#2112).
-HOOK_ABI=32
+HOOK_ABI=33
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
@@ -309,10 +309,10 @@ stale_fix() {
 # reads otherwise. So does layout's: its caller, install.sh's layout-save row, gives layout every
 # one value, which a current board never answers with usage. So does state's: its caller,
 # agent-state's request, gives state <verb> %N for a verb a current board takes, which it never
-# answers with usage, and the current board's usage line names each verb, so the five lines
+# answers with usage, and the current board's usage line names each verb, so the six lines
 # match only an older board: one with recount and sweep alone, one with running alone, one from
 # before turn-start, whose last verb is wake (#2799), one from before auto, whose last verb is
-# turn-start (#2806), and one from before retry, whose last verb is auto (#2673). No release
+# turn-start (#2806), one from before retry, whose last verb is auto (#2673), and one from before typed (#3477). No release
 # prints any: up to 0.8.5-rc.4 a board has no state verb and says unknown screen. A board below
 # TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
@@ -330,6 +330,7 @@ tui_stale() {
             "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|wake %N") return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start %N") return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto %N") return 0 ;;
+            "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto|retry %N") return 0 ;;
         esac
     done < "$2"
     return 1

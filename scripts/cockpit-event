@@ -68,6 +68,7 @@ event() {
         '"tool.start"') REQ=running ;;
         '"tool.end"') REQ=running ;;    # failed or not: a tool's failure is not the turn's (#1331)
         '"input.needed"') REQ=needs-input ;;
+        '"prompt.typed"') REQ=typed ;;    # an ask with the keys was over by then (#3477)
         '"input.ended"') REQ=input-ended ;;    # an ask that ended with no answer (#1332)
         '"turn.end"')
             case $f_outcome in

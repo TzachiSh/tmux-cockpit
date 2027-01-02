@@ -245,11 +245,58 @@ pub(crate) fn line(kind: &str, text: &str) -> String {
     if kind.is_empty() { text.into() } else { format!("{kind}  {text}") }
 }
 
-/// What the user is asked for, when `ask`, `@panestate_ask`, says the main thread waits for one of the `open`
+/// One open ask of a pane that waits for you (#3477).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Wait {
+    /// as `@panestate_ask` has it, `<agent>/<text>`
+    pub(crate) ask: String,
+    /// what it is for, where it is not the one that shows
+    pub text: String,
+    /// the board shows this one, with the words of the pane
+    pub shown: bool,
+}
+
+impl Wait {
+    /// Whether it waits for a yes ([`permit`]).
+    pub fn permit(&self) -> bool {
+        permit(&self.ask)
+    }
+}
+
+/// The open asks of `asks`, `@panestate_ask`, the oldest first. The board shows the question or the plan of the main thread
+/// while the transcript has it open (`own`), as the board takes its answer, else the oldest. `open` are the main thread's calls.
+pub(super) fn waits(asks: &str, own: bool, open: &[Call]) -> Vec<Wait> {
+    let mut all: Vec<&str> = asks.split('|').filter(|a| !a.is_empty()).collect();
+    let main = |a: &&str| a.strip_prefix('/').is_some_and(|t| t == ASK || t == crate::ask::model::PLAN);
+    let mut at = 0;
+    if own {
+        at = all.iter().position(main).unwrap_or(all.len());
+        // the list is read at another moment than the transcript
+        if at == all.len() {
+            all.push("");
+        }
+    }
+    let text = |a: &str| asked(open, a).unwrap_or_else(|| a.split_once('/').map_or("", |(_, t)| t).into());
+    all.iter()
+        .enumerate()
+        .map(|(i, a)| Wait {
+            ask: a.to_string(),
+            text: text(a),
+            shown: i == at,
+        })
+        .collect()
+}
+
+/// The one of `waits` that the board shows, as `@panestate_ask` has it.
+pub(super) fn shown(waits: &[Wait]) -> &str {
+    waits.iter().find(|w| w.shown).map_or("", |w| &w.ask)
+}
+
+/// What the user is asked for, when `ask`, of [`shown`], says the main thread waits for one of the `open`
 /// calls. The hook names the tool and no id, so with two open calls of it nothing tells which one waits: `None`,
 /// and the row keeps the hook's own text. A subagent's ask has the subagent before the `/`, and none of these calls is its.
 pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
-    let tool = ask.strip_prefix('/')?;
+    let tool = ask.strip_prefix('/')?.split(':').next()?;
     let mut of = open.iter().filter(|c| c.name == tool);
     let c = of.next()?;
     if of.next().is_some() {
@@ -272,7 +319,7 @@ pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
     Some(format!("to {to} {}", c.what))
 }
 
-/// Whether `ask`, `@panestate_ask`, names a call that waits for a yes: any but a question's, whoever makes it.
+/// Whether `ask`, of [`shown`], names a call that waits for a yes: any but a question's, whoever makes it.
 pub(super) fn permit(ask: &str) -> bool {
     ask.split_once('/').is_some_and(|(_, tool)| tool != ASK)
 }
