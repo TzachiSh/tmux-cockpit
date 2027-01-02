@@ -96,6 +96,8 @@ struct Says {
     more: String,
     /// the command behind the text, on one row of its own
     command: String,
+    /// what stands behind the text, also where that is cut
+    tail: String,
     /// how many more of its kind there are, which `i` lists
     also: usize,
     /// the age of the oldest of those, where it is worth a word
@@ -115,6 +117,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         text: text.into(),
         more: more.into(),
         command: String::new(),
+        tail: String::new(),
         also: 0,
         oldest: None,
         choices: 0,
@@ -125,6 +128,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         _ if needs(p) => match &p.question {
             Some(q) => Says {
                 choices: q.choices.len(),
+                tail: p.and_more(),
                 ..of(
                     urgent_word(p),
                     th.needs,
@@ -133,7 +137,10 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
                     age(p.since),
                 )
             },
-            None => of(urgent_word(p), th.needs, &p.msg, "", age(p.since)),
+            None => Says {
+                tail: p.and_more(),
+                ..of(urgent_word(p), th.needs, &p.msg, "", age(p.since))
+            },
         },
         State::Error if !p.ended => of(urgent_word(p), th.needs, &p.msg, "", age(p.since)),
         _ if runs && !p.commands.is_empty() => {
@@ -218,15 +225,16 @@ fn rows_of(s: &Says, most: usize, w: usize, th: &Theme) -> Vec<Line<'static>> {
     let mut out: Vec<Line> = vec![];
     let command = !s.command.is_empty() && (most > 1 || s.text.is_empty());
     let most = most - usize::from(command);
-    for (text, color) in [(&s.text, th.value), (&s.more, th.meta)] {
+    for (text, tail, color) in [(&s.text, s.tail.as_str(), th.value), (&s.more, "", th.meta)] {
         let room = most - out.len();
         if text.is_empty() || room == 0 {
             continue;
         }
-        let mut rows = wrap(text, w);
+        let mut rows = wrap(&format!("{text}{tail}"), w);
         if rows.len() > room {
-            let rest = rows.split_off(room - 1).join(" ");
-            rows.push(th.g.trunc(&rest, w));
+            let rest = wrap(text, w).into_iter().skip(room - 1).collect::<Vec<_>>().join(" ");
+            rows.truncate(room - 1);
+            rows.push(th.g.trunc(&rest, w.saturating_sub(tail.width())) + tail);
         }
         out.extend(rows.into_iter().map(|r| Line::styled(r, Style::new().fg(color))));
     }
@@ -458,7 +466,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, b
         most = most.min(THINKS);
     }
     // the question comes first, and choices that don't all fit under it are only counted
-    let counted = s.choices > 0 && wrap(&s.text, w).len() + wrap(&s.more, w).len() > most;
+    let counted = s.choices > 0 && wrap(&format!("{}{}", s.text, s.tail), w).len() + wrap(&s.more, w).len() > most;
     if counted {
         s.more.clear();
     }
@@ -698,7 +706,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
         );
     } else if !rests && s.word != "Said" {
         let time = Span::styled(s.time.clone(), if s.color == th.needs { Style::new().fg(s.color) } else { meta });
-        let mut rows = wrap(&s.text, room.saturating_sub(time.width() + 2)).into_iter();
+        let mut rows = wrap(&format!("{}{}", s.text, s.tail), room.saturating_sub(time.width() + 2)).into_iter();
         let first = Span::styled(rows.next().unwrap_or_default(), value);
         let mut rows: Vec<Line> = rows.map(|r| Line::from(Span::styled(r, value))).collect();
         rows.insert(0, ends(vec![first], vec![time], room));

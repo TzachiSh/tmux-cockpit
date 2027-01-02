@@ -41,30 +41,39 @@ left alone by `done` since a done pane has no border alert to read it on.
 `permission_prompt` notification that follows about 6 s later leaves that text
 in place on a pane still waiting, and writes its own on any other pane.
 
-`PermissionRequest` also keeps the ask's key in `@panestate_ask`:
-`<agent_id>/<tool_name>`, with no agent on the main thread (#1403). The agent
-id is the whole id or none, by the subagent log's rule for a plain id
-([reference/states.md, "Subagent event log"](reference/states.md#subagent-event-log)):
-two agents of one long label differ only in the id's last 16 hex digits, so a
-cut id could be both agents' key (#1487). The tool name is whole too, up to
-128 bytes of `[A-Za-z0-9_-]`: Claude Code builds an MCP tool name,
-`mcp__<server>__<tool>`, with no length cut, and its own checks take a tool
-name up to 128 bytes. A longer one names no tool (#1489). Other
-agents and parallel calls fire tool hooks while an ask waits, and the payload
-carries no `tool_use_id` to tie them to it. So while a key is set, a
-`PostToolUse` or `PostToolUseFailure` ends the ask only with the same key, a
-`PreToolUse` only from the same agent (the next call after an ask the person
-refused, which fires no hook of its own), and a `SubagentStart` never. A typed
-prompt, `off` and an interrupt end it as before, and the key goes with the
-text. With the Claude mod, the end of a main turn ends an ask whose key is the
-main thread's (#1332, [docs/mod.md](mod.md)). An ask with no key, from a
-`Notification` alone or a `PermissionRequest` that names no tool or an agent
-whose id that rule refuses, ends on any `running`, as before. A tool hook of
-such an agent ends no ask that has a key. Known limits: two
-concurrent calls of the same tool in one agent share a key. A sibling's
-`PreToolUse` that lands after the `PermissionRequest` ends the ask. With two
-asks waiting the key is the newer one's, so answering that one first ends the
-wait while the older one still waits.
+Two agents of one session can ask at the same time: the main thread and its subagents, or two subagents. Claude Code
+shows one dialog after the other, in an order of its own. So `PermissionRequest` also adds the ask to `@panestate_ask`, the list
+of the open ones (#3477), the oldest first: `<agent_id>/<text>|` each, with no agent for the main thread, and the text
+that `@panestate_msg` shows. Both parts are plain, letters, digits and `-_.+` with the `: ` of `Bash: git`, so no name can split
+the list or run as a format. The pane waits until the last one is over. Until then it shows the oldest, and how many more there
+are: `Bash: git and 1 more`. The board shows an open question or plan of the main thread first, as you can answer it there.
+
+One function says which asks an event ends, `ends` in `tui/src/panestate.rs`, and tmux takes them out itself, so two hooks at once
+lose nothing:
+
+| event | ends |
+|-------|------|
+| `PostToolUse`, `PostToolUseFailure` | the one ask of that agent with that text |
+| `PostToolBatch` | all of its agent's: each call of the batch is over, also one you refused, which fires nothing else |
+| `SubagentStop`, a subagent's `StopFailure`, `TeammateIdle`, a `TaskStop` | all of that agent's |
+| `Stop` | those of agents that it does not list as running: a killed one fires nothing of its own |
+| a prompt, and with the mod the end of a main turn | the main thread's |
+| Esc, as the mod tells it | the main thread's, and those of the agents the turn waited for |
+| a session's start or end, `off` | all |
+
+`PreToolUse` and `SubagentStart` end none, as they fire while another call of the batch waits.
+
+An agent runs one batch at a time, so none of its asks is open once its batch is over. Two calls of one agent with the same
+text count as two, and the first that ends takes the older one.
+
+An ask with no entry, from a `Notification` alone or an agent whose id is not plain (#1487), ends with any `running`. Known limits:
+
+- Where an end is missed the `!` stays too long, never too short. A subagent's ends at the latest with the `Stop` at which no
+  agent runs. A subagent of a subagent is in no `Stop`'s list, so its ask stays while any agent runs.
+- Esc on the dialog of a subagent that the turn waited for may come as the end of the turn and not as Esc. Then its `!` stays
+  until such a `Stop`.
+- A claude that started before its settings had `PostToolBatch` fires none. Its refused ask stays until the next prompt, or for a
+  subagent's until its end.
 
 ## Background work
 

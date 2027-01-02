@@ -52,6 +52,13 @@ pub const TOOL_MAX: usize = 128;
 pub fn plain_tool(name: &str) -> Option<&str> {
     (plain(name) && name.len() <= TOOL_MAX).then_some(name)
 }
+/// The words of an ask for the call of `tool` (#1330): the tool's name, or for Bash the word Bash, a colon and its
+/// [`program`] when it names one. None for a name [`plain_tool`] refuses.
+pub fn asked(tool: &str, command: Option<&RawValue>) -> Option<String> {
+    let tool = plain_tool(tool)?;
+    let prog = if tool == "Bash" { program(command) } else { None };
+    Some(prog.map_or_else(|| tool.to_string(), |p| format!("Bash: {p}")))
+}
 /// A Stop's `background_tasks` array, its text between the brackets, is read up to 64 KB, and
 /// up to [`ENTRIES_MAX`] entries (#423). The set is a part of the array, so the board reads a
 /// `.live` file up to the same figure (#1472).
@@ -423,6 +430,21 @@ const TYPES: [(&str, Option<Kind>); 7] = [
 pub struct Held {
     pub subs: u32,
     pub record: String,
+    /// The ids of its subagents and of the teammates that work.
+    pub agents: Vec<String>,
+}
+
+/// The agents in `asks`, the pane's open asks, that run no more at a Stop that leaves `run`: a killed one fires no hook of its
+/// own (#3477). One that `was`, the pane's record, doesn't name as in the background may be a subagent's own, which no Stop
+/// lists, so it stays while any agent runs.
+pub fn gone(asks: &str, was: &str, run: &[String]) -> Vec<String> {
+    let known = behind::parse(was);
+    let known = |id: &str| known.iter().any(|b| b.id == id && matches!(b.kind, Kind::Agent | Kind::Teammate));
+    let mut ids: Vec<&str> = asks.split('|').filter_map(|a| a.split_once('/')).map(|a| a.0).collect();
+    ids.sort();
+    ids.dedup();
+    ids.retain(|id| plain_id_str(id).is_some() && !run.iter().any(|r| r == id) && (run.is_empty() || known(id)));
+    ids.into_iter().map(String::from).collect()
 }
 
 /// How the description of a monitor starts that Claude Code itself runs for an open page. Nobody waits for one.
@@ -483,7 +505,9 @@ pub fn held(e: &Stop, was: &str, now: u64) -> Held {
         });
     }
     all.extend(was.into_iter().filter(|b| b.kind == Kind::Teammate).take(mates));
+    let works = all.iter().filter(|b| matches!(b.kind, Kind::Agent | Kind::Teammate));
     Held {
+        agents: works.map(|b| b.id.clone()).collect(),
         subs,
         record: behind::record(all),
     }

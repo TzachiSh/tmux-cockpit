@@ -50,6 +50,7 @@ pub enum Body<'a> {
     TeammateIdle(TeammateIdle<'a>),
     PreToolUse(PreToolUse),
     PostToolUse(PostToolUse<'a>),
+    PostToolBatch(PostToolBatch),
     PermissionRequest(PermissionRequest<'a>),
     PostToolUseFailure(PostToolUseFailure<'a>),
     StopFailure(StopFailure<'a>),
@@ -71,6 +72,7 @@ pub enum Event {
     TeammateIdle,
     PreToolUse,
     PostToolUse,
+    PostToolBatch,
     PermissionRequest,
     PostToolUseFailure,
     StopFailure,
@@ -92,6 +94,7 @@ impl Event {
             Event::TeammateIdle => "TeammateIdle",
             Event::PreToolUse => "PreToolUse",
             Event::PostToolUse => "PostToolUse",
+            Event::PostToolBatch => "PostToolBatch",
             Event::PermissionRequest => "PermissionRequest",
             Event::PostToolUseFailure => "PostToolUseFailure",
             Event::StopFailure => "StopFailure",
@@ -115,6 +118,7 @@ impl Body<'_> {
             Body::TeammateIdle(_) => Event::TeammateIdle,
             Body::PreToolUse(_) => Event::PreToolUse,
             Body::PostToolUse(_) => Event::PostToolUse,
+            Body::PostToolBatch(_) => Event::PostToolBatch,
             Body::PermissionRequest(_) => Event::PermissionRequest,
             Body::PostToolUseFailure(_) => Event::PostToolUseFailure,
             Body::StopFailure(_) => Event::StopFailure,
@@ -176,10 +180,16 @@ pub struct TeammateIdle<'a> {
     pub agent_id: Option<&'a str>,
 }
 
-/// PreToolUse, as `pre-tool` reads it: who calls the tool, which a waiting ask's key names (#1403).
+/// PreToolUse, as `pre-tool` reads it: who calls the tool.
 /// The caller is read from the walk ([`caller`]), not by serde.
 #[derive(Debug)]
 pub struct PreToolUse {
+    pub caller: Caller,
+}
+
+/// PostToolBatch, as `tool-batch` reads it: whose calls are all over (#3477). The caller is read as [`PreToolUse`]'s is.
+#[derive(Debug)]
+pub struct PostToolBatch {
     pub caller: Caller,
 }
 
@@ -199,7 +209,7 @@ pub struct PostToolUse<'a> {
     pub tool_response: Option<TaskStopResponse<'a>>,
 }
 
-/// A PostToolUse's `tool_input`: a TaskStop's task id, a Skill's name (#3238), and the file a file tool wrote, `file_path`
+/// A PostToolUse's `tool_input`: a TaskStop's task id, a Skill's name (#3238), a Bash call's command ([`AskInput`]), and the file a file tool wrote, `file_path`
 /// or a NotebookEdit's `notebook_path`, each read as [`SessionStart`]'s folder is (#1658).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -212,6 +222,8 @@ pub struct ToolInput<'a> {
     pub notebook_path: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub skill: Option<&'a str>,
+    #[serde(borrow)]
+    pub command: Option<&'a RawValue>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -252,7 +264,7 @@ pub struct PermissionRequest<'a> {
     pub transcript_path: Option<&'a str>,
 }
 
-/// A PermissionRequest's `tool_input`: a Bash call's command, as its raw JSON value, which the
+/// A PermissionRequest's and a failed call's `tool_input`: a Bash call's command, as its raw JSON value, which the
 /// ask's program rule reads with its escapes as written (#1330, #1334).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -261,7 +273,7 @@ pub struct AskInput<'a> {
     pub command: Option<&'a RawValue>,
 }
 
-/// PostToolUseFailure, as `error` reads it: the failed tool and its caller, as [`PostToolUse`]'s,
+/// PostToolUseFailure, as `error` reads it: the failed tool, its input and its caller, as [`PostToolUse`]'s,
 /// and whether the person stopped it with Esc, `is_interrupt`, a top-level member only (#1330).
 /// The caller is read from the walk ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]
@@ -271,6 +283,8 @@ pub struct PostToolUseFailure<'a> {
     pub tool_name: Option<&'a str>,
     #[serde(skip)]
     pub caller: Caller,
+    #[serde(borrow, deserialize_with = "object")]
+    pub tool_input: Option<AskInput<'a>>,
     #[serde(deserialize_with = "lenient")]
     pub is_interrupt: Option<bool>,
 }
@@ -487,6 +501,7 @@ pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, String> {
         Verb::Error => named(&m, &head, &FAILURE)?,
         Verb::PreTool => Body::PreToolUse(PreToolUse { caller: caller(&m) }),
         Verb::PostTool => post(&m)?,
+        Verb::ToolBatch => Body::PostToolBatch(PostToolBatch { caller: caller(&m) }),
         Verb::NeedsInput => ask(&m)?,
         Verb::Notify => Body::Notification(Notification {
             text: payload,

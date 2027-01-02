@@ -934,7 +934,7 @@ pub(crate) fn still_runs(p: &Pane, now: u64) -> String {
 /// with, what failed, the last thing it said once it is done, else its newest tool call.
 fn doing(p: &Pane) -> (&'static str, String) {
     match p.state {
-        State::NeedsInput if !p.msg.is_empty() => ("Ask", p.msg.clone()),
+        State::NeedsInput if !p.msg.is_empty() => ("Ask", p.asks()),
         State::Error if !p.msg.is_empty() => ("Failed", p.msg.clone()),
         State::Error => ("Failed", p.does()),
         State::Done if !p.said.is_empty() => ("Said", p.said.clone()),

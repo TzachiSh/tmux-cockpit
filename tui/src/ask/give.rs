@@ -462,7 +462,11 @@ impl Popup {
                     return Some(Step::Chose);
                 }
             }
-            KeyCode::Char(' ') if self.ask.questions[self.step].multi => self.pick(self.row()),
+            KeyCode::Char(' ') if self.ask.questions[self.step].multi => {
+                if self.row() != UNLIT {
+                    self.pick(self.row());
+                }
+            }
             KeyCode::Char(c) if !ctrl && !c.is_whitespace() && !k.modifiers.contains(KeyModifiers::ALT) => {
                 self.point_own();
                 self.change(|text, cur| edit(text, cur, k, ctrl, true));

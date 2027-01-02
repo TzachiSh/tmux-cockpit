@@ -1242,7 +1242,7 @@ SX="cockpit-sx-$$"; SOCKS="$SOCKS $SX"
 SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
 "$TMUX_REAL" -L "$SX" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$SXH" \
     'exec -a claude sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$SX" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+"$TMUX_REAL" -L "$SX" set -g @cockpit_agents_glob '|claude|' \; set -g @cockpit_plugin_ask off >/dev/null 2>&1
 SXP=$("$TMUX_REAL" -L "$SX" list-panes -t t -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_current_command}' \
     >/dev/null
@@ -1252,20 +1252,24 @@ sxh() {                       # <verb>...: one hook from its pane, its payload o
 sxs() {                       # the pane's state, idle when it has none
     local s; s=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}')
     printf %s "${s:-idle}"; }
+sxl() {                       # the open ask it shows and how many there are, none with no text
+    "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" \
+        '#{?#{@panestate_msg}#{@panestate_ask},#{@panestate_msg} #{n:#{s~[|]*[^|]+[|]*~x~:@panestate_ask}},none}'; }
 # The recorded run of one background shell, in the order its hooks fired: the turn ends with
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
 # with a UserPromptSubmit. Then a page that Claude Code watches is no work, and a subagent's call
 # after the turn lifts no pane to running. Then an idle teammate, which Claude Code lists for the life of its
 # team, holds no pane, and neither does a subagent that ended beside it or a teammate whose turn failed. Esc ends the agent the turn waits for and
-# leaves a shell running.
+# leaves a shell running. Then two asks at once (#3477), a question and a subagent's Write, from a run of 2.1.358: only the
+# last one that ends takes the wait away, also when it was refused, killed with its agent, or Esc ended it ahead of its batch.
 sxh session < "$SXF/session-start.json"; sxn=0
-while read -r sxv sxf sxw <&3; do
+while read -r sxv sxf sxw sxa <&3; do
     sxn=$((sxn + 1))
     case $sxv in
-        interrupted) sxh request interrupted "$SXP" < /dev/null ;;    # Esc, as cockpit's mod sends it
+        interrupted|input-ended) sxh request "$sxv" "$SXP" < /dev/null ;;    # as cockpit's mod sends them
         *) sxh "$sxv" < "$SXF/$sxf.json" ;;
     esac
-    is "the background shell run, step $sxn $sxf" "$sxw" "$(sxs)"
+    is "the background shell run, step $sxn $sxf" "$sxw $sxa" "$(sxs) $([ -z "$sxa" ] || sxl)"
 done 3<<'EOT'
 session user-prompt running
 pre-tool pre-tool-bash-background running
@@ -1309,6 +1313,42 @@ sub-reconcile stop-teammate-listed done
 session user-prompt running
 post-tool post-tool-bash-background running
 interrupted - behind
+interrupted - behind
+session session-start idle
+session user-prompt running
+sub-start asks-agent-start running
+post-tool asks-agent-launched running
+needs-input asks-agent-write needs-input Write 1
+pre-tool pre-tool-bash-background needs-input Write 1
+needs-input asks-question needs-input Write 2
+post-tool asks-question-answered needs-input Write 1
+tool-batch asks-question-batch needs-input Write 1
+sub-reconcile asks-stop-agent-runs needs-input Write 1
+session wake-shell-finished needs-input Write 1
+interrupted - needs-input Write 1
+pre-tool asks-agent-pre-tool needs-input Write 1
+post-tool asks-agent-wrote behind none
+tool-batch asks-agent-batch behind none
+session user-prompt running
+needs-input asks-question needs-input AskUserQuestion 1
+needs-input asks-agent-write needs-input AskUserQuestion 2
+tool-batch asks-agent-batch needs-input AskUserQuestion 1
+post-tool asks-question-answered running none
+needs-input asks-agent-write needs-input Write 1
+needs-input asks-question needs-input Write 2
+sub-stop asks-agent-stop needs-input AskUserQuestion 1
+tool-batch asks-question-batch running none
+input-ended - idle
+session user-prompt running
+needs-input asks-question needs-input AskUserQuestion 1
+input-ended - idle
+tool-batch asks-question-batch idle
+session user-prompt running
+sub-start asks-agent-start running
+post-tool asks-agent-launched running
+needs-input asks-agent-write needs-input Write 1
+session wake-shell-finished needs-input Write 1
+sub-reconcile asks-stop-agent-gone done none
 EOT
 # A pane says quiet by the transcript of its own claude, and by none once that claude ended and a job is in front.
 mkdir -p "$SXH/claude/projects/-p"; SXT="$SXH/claude/projects/-p/s.jsonl"
@@ -1327,7 +1367,7 @@ sxh sub-end < "$SXF/session-end.json"
     set -p -t "$SXP" @cockpit_job j1
 is "a job in front of an ended claude is not quiet by the old transcript" "running|" "$(sxq)"
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
-unset -f sxh sxs sxq
+unset -f sxh sxs sxl sxq
 fi
 
 

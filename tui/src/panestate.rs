@@ -304,7 +304,7 @@ pub fn since_clear(pane: &str) -> String {
         .concat()
 }
 
-/// The clause that drops the ask and its key (#1403).
+/// The clause that drops every open ask and the text shown.
 pub fn ask_unset(pane: &str) -> String {
     format!(" ; set-option -pqu -t {pane} @panestate_msg ; set-option -pqu -t {pane} @panestate_ask")
 }
@@ -513,7 +513,9 @@ pub enum Req {
     /// #2976: [`Req::Gone`] when another agent in the pane sends a state of its own ([`request()`]):
     /// without the sums, which that state's own call writes.
     Left(String),
-    Interrupted(Vec<String>),
+    /// Esc, with the tasks that ended and the agents the turn waited for.
+    Interrupted(Vec<String>, Vec<String>),
+    /// A main turn that ended with an answer, with the tasks that ended.
     InputEnded(Vec<String>),
     /// TeammateIdle's wake, with the teammate's id, which leaves [`BEHIND`]: done, behind, or no state, to
     /// running, with the review mark and an error kept.
@@ -532,17 +534,18 @@ pub enum Req {
     /// sends as a task ends or speaks, which goes on with the turn that left the task running.
     Prompt(bool),
     /// SubagentStart, with the agent's id and type: the agent goes into [`BEHIND`], and the pane to
-    /// [`AFTER`]'s state, but never over a waiting ask with a key (#1403).
+    /// [`AFTER`]'s state, but never over an open ask (#1403).
     SubagentStart(String, String),
     /// SubagentStop, with the agent's id: it leaves [`BEHIND`] ([`dropped`]).
     AgentEnded(String),
-    /// PreToolUse: running, over a waiting ask with a key only for a call of the agent that asked
-    /// (#1403).
+    /// PreToolUse: running. It ends no ask, as calls of one batch run while another of them waits for its answer.
     PreTool(Caller),
-    /// PostToolUse: running, over a waiting ask with a key only for the asking agent's call of the
-    /// asked tool, the tool's name by [`crate::hook::subs::plain_tool`], empty for one it refuses
-    /// (#1403, #1489), and what the call did to the tasks.
+    /// PostToolUse: running. It ends the caller's ask with this text ([`Ask`]), empty for a tool the plain rule
+    /// refuses, and has what the call did to the tasks.
     PostTool(Caller, String, Task),
+    /// PostToolBatch: each call of the caller's batch is over, so all its asks are, also a refused one, which fires no
+    /// hook of its own.
+    Batch(Caller),
     /// PermissionRequest: needs-input, after its ask is written ([`ask_writes`], #1330, #1403), or
     /// after the ask's key alone is unset when the payload names no tool.
     Asked(Option<Ask>),
@@ -551,11 +554,13 @@ pub enum Req {
     /// true: the turn failed on its rate limit.
     Failed(bool),
     /// Stop with no task in flight that holds the pane (#310, #1561): done, as [`Req::Done`], after
-    /// which the dispatcher starts auto mode's account-auto with no limit ([`auto_start`], #1604).
-    Stopped,
+    /// which the dispatcher starts auto mode's account-auto with no limit ([`auto_start`], #1604). With the agents
+    /// that are gone, whose asks end ([`crate::hook::subs::gone`]).
+    Stopped(Vec<String>),
     /// Stop while something it started still runs (#310, #313, #1561): behind, after the count of its
-    /// subagents and [`BEHIND`]'s value ([`crate::hook::subs::held`]) are written.
-    Behind(u32, String),
+    /// subagents and [`BEHIND`]'s value ([`crate::hook::subs::held`]) are written. With the agents
+    /// that are gone, as [`Req::Stopped`].
+    Behind(u32, String, Vec<String>),
     /// The ids of the tasks that left [`BEHIND`] as they were killed (#1565), the poller's ([`held_ended`]):
     /// done once none is left, with a line printed last, on which the poller starts auto mode's
     /// account-auto ([`end_held`]). A turn that runs by then keeps its state.
@@ -564,7 +569,7 @@ pub enum Req {
     /// [`Msg`] does with the ask's text. The ask's key stays as it is.
     Notice(Msg),
     /// A Notification at idle (#157, #1561): off's unset, refused while the pane is done, waits on
-    /// a prompt, failed, or something still runs behind it, and with the ask and its key
+    /// a prompt, failed, or something still runs behind it, and with the ask's text
     /// dropped. A turn that Esc ended is over by then, with the tasks that ended, as [`Req::Interrupted`].
     /// The review marks and the counts stay, as the lead idles while its subagents work.
     Idle(Vec<String>),
@@ -622,41 +627,115 @@ fn msg_writes(pane: &str, m: &Msg) -> Vec<String> {
     w
 }
 
-/// The ask a PermissionRequest leaves (#1330, #1403, #1489): who asked, the tool by
-/// [`crate::hook::subs::plain_tool`], and the text `@panestate_msg` shows, which the
-/// pane-state plugin builds.
+/// The ask a PermissionRequest leaves (#1330, #1403, #1489): who asked, and the tool by
+/// [`crate::hook::subs::asked`], the text `@panestate_msg` shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
     pub caller: Caller,
-    pub tool: String,
     pub text: String,
 }
 
-/// The writes of PermissionRequest's ask on `pane`, each a tmux command that ends with tmux's `;`,
-/// ahead of the pane's own part in the one call. The key is the asking agent's id, empty on the
-/// main thread, a slash and the tool (#1403), and only a call of that agent ends the ask. An agent
-/// whose id the plain rule refuses gives no key (#1487), and the text still names the tool. With no
-/// tool the key is unset and the text left as it is, so a notification's text stays. Each set
-/// carries -q, so a cut option name loses that set alone and not the state after it (#1450).
+/// The pane's open asks (#3477), the oldest first, each `<agent>/<text>|`, with no agent for the main thread. Agent and text are
+/// plain ([`crate::hook::subs::plain_id`], [`crate::hook::subs::asked`]), so neither holds a `|`, a `/` or a format. A
+/// PermissionRequest adds one, and only [`ends`] says what goes. An entry that goes may leave its `|`.
+pub(crate) const ASKS_OPEN: &str = "@panestate_ask";
+
+/// Set while a turn goes on after a batch with a refused ask of the main thread. Esc on an ask ends the turn and fires the same
+/// batch, in any order with the mod's `input-ended`, which ends such a turn by this.
+pub(crate) const REFUSED: &str = "@cockpit_refused";
+
+/// The writes of PermissionRequest's ask on `pane`, each a tmux command that ends with tmux's `;`, ahead of the pane's own part
+/// in the one call. An agent whose id the plain rule refuses (#1487) gives no entry, and its text shows while there is none.
+/// With no tool nothing is written, so a notification's text stays. Each set carries -q, so a cut option name loses that
+/// set alone and not the state after it (#1450). A list past 2500 bytes takes no more, well inside what tmux's client takes.
 fn ask_writes(pane: &str, ask: &Option<Ask>) -> Vec<String> {
-    let w = |v: &[&str]| v.iter().map(|s| s.to_string()).chain([";".to_string()]).collect::<Vec<_>>();
-    let unkey = w(&["set-option", "-pqu", "-t", pane, "@panestate_ask"]);
     let Some(a) = ask else {
-        return unkey;
+        return Vec::new();
     };
-    let key = match &a.caller {
-        Caller::Main => w(&["set-option", "-pq", "-t", pane, "@panestate_ask", &format!("/{}", a.tool)]),
-        Caller::Agent(id) => w(&["set-option", "-pq", "-t", pane, "@panestate_ask", &format!("{id}/{}", a.tool)]),
-        Caller::Refused => unkey,
+    let when = |test: &str, body: &str| ["if-shell", "-F", "-t", pane, test, "", body, ";"].map(String::from);
+    let id = match &a.caller {
+        Caller::Main => "",
+        Caller::Agent(id) => id,
+        Caller::Refused => return when(OPEN, &format!("set-option -pq -t {pane} @panestate_msg '{}'", a.text)).into(),
     };
-    key.into_iter()
-        .chain(w(&["set-option", "-pq", "-t", pane, "@panestate_msg", &a.text]))
-        .collect()
+    let add = format!("set-option -pqa -t {pane} {ASKS_OPEN} '{id}/{}|' ; {}", a.text, shows(pane));
+    when(&format!("#{{e|>=:#{{n:{ASKS_OPEN}}},2500}}"), &add).into()
+}
+
+/// The clause that shows the oldest open ask, while there is one.
+fn shows(pane: &str) -> String {
+    format!(
+        "if -F -t {pane} '{}' {{ set-option -pqF -t {pane} @panestate_msg '#{{s~^[|]*[^|/]*/([^|]*).*$~\\1~:{ASKS_OPEN}}}' }}",
+        OPEN
+    )
+}
+
+/// The asks that `r` ends.
+enum Ends {
+    /// The oldest of one agent's asks with this text, as `<agent>/<text>`.
+    One(String),
+    /// Each ask of these patterns.
+    All(Vec<String>),
+}
+
+/// The one place that says which asks a request ends, none for one that ends none of them alone. Off, an ended session and
+/// a claude that is gone drop the whole list ([`ask_unset`]).
+fn ends(r: &Req) -> Option<Ends> {
+    let of = |id: &str| format!("{id}/[^|]*");
+    let all = |c: &Caller| match c {
+        Caller::Main => Some(Ends::All(vec![of("")])),
+        Caller::Agent(id) => Some(Ends::All(vec![of(id)])),
+        Caller::Refused => None,
+    };
+    match r {
+        // the agent it stopped fires no hook of its own
+        Req::PostTool(c, text, Task::Ended(id)) => {
+            let own = if *c == Caller::Main { format!("/{text}") } else { of(id) };
+            Some(Ends::All(vec![of(id), own]))
+        }
+        Req::PostTool(Caller::Main, text, _) => Some(Ends::One(format!("/{text}"))),
+        Req::PostTool(Caller::Agent(id), text, _) => Some(Ends::One(format!("{id}/{text}"))),
+        Req::Batch(c) => all(c),
+        Req::AgentEnded(id) | Req::Wake(Some(id)) => Some(Ends::All(vec![of(id)])),
+        Req::Stopped(gone) | Req::Behind(_, _, gone) if !gone.is_empty() => Some(Ends::All(gone.iter().map(|id| of(id)).collect())),
+        Req::Running | Req::Prompt(_) | Req::InputEnded(_) => all(&Caller::Main),
+        // the agents that the turn waited for end with it
+        Req::Interrupted(_, calls) => Some(Ends::All([of("")].into_iter().chain(calls.iter().map(|id| of(id))).collect())),
+        _ => None,
+    }
+}
+
+/// The test of an open ask in the list.
+const OPEN: &str = "#{m/r:[^|],#{@panestate_ask}}";
+
+/// What `r` ends taken out of the list, ahead of its state's call, which then reads what is left. The list is read at the write, so an ask that came
+/// since stays. The oldest that is left is shown, and the last one leaves its `|`, by which [`waited`] tells that there was one.
+fn fewer(pane: &str, r: &Req) -> Vec<String> {
+    let left = match ends(r) {
+        None => return Vec::new(),
+        // a pattern of tmux can't hold a `:`, and a `.` or a `+` stands for itself in brackets
+        Some(Ends::One(it)) => {
+            let it = it.replace('.', "[.]").replace('+', "[+]").replace(':', ".");
+            format!(
+                "#{{?#{{m/r:^[|]*{it}[|],#{{{ASKS_OPEN}}}}},#{{s~^[|]*{it}[|]~|~:{ASKS_OPEN}}},#{{s~^(.+)[|]{it}[|]~\\1|~:{ASKS_OPEN}}}}}"
+            )
+        }
+        Some(Ends::All(of)) => format!("#{{s~(^|[|])({})~~:{ASKS_OPEN}}}", of.join("|")),
+    };
+    let body = format!("set-option -pqF -t {pane} {ASKS_OPEN} '{left}' ; {}", shows(pane));
+    ["if-shell", "-F", "-t", pane, OPEN, &body, ";"].map(String::from).into()
+}
+
+/// The test of a state over a pane that waits: no ask is open any more. With `bare` also over a wait that had none,
+/// as a notification leaves. Over any other state `test` decides.
+fn waited(bare: bool, test: &str) -> String {
+    let none = if bare { "1" } else { "#{?#{@panestate_ask},1,0}" };
+    format!("#{{?#{{==:#{{@panestate}},needs-input}},#{{?{OPEN},0,{none}}},{test}}}")
 }
 
 /// Who calls a tool, as a tool event's payload names it by its own `agent_id` (#1403, #1487): the
 /// main thread, an agent by its plain id, or an id the plain rule refuses, whose call ends no ask
-/// with a key.
+/// of the list.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Caller {
     #[default]
@@ -674,7 +753,7 @@ impl Req {
             "error" => Req::Error,
             "done" => Req::Done,
             "off" => Req::Off(None),
-            "interrupted" => Req::Interrupted(Vec::new()),
+            "interrupted" => Req::Interrupted(Vec::new(), Vec::new()),
             "input-ended" => Req::InputEnded(Vec::new()),
             "turn-start" => Req::TurnStart,
             _ => return None,
@@ -712,6 +791,7 @@ pub fn ended_unset(pane: &str) -> String {
         BEHIND,
         MATES,
         QUIET,
+        REFUSED,
     ]
     .map(|o| format!(" ; set-option -pqu -t {pane} {o}"))
     .concat()
@@ -853,9 +933,13 @@ fn over(now: Option<u64>) -> String {
     format!("#{{?#{{m/r:^[0-9]+ ,#{{{TURN}}}}},#{{s/ .*//:{TURN}}},-}} {now}")
 }
 
-/// [`TURN`]'s write of the format `value`, ahead of a guard. It ends with tmux's `;`.
+/// [`TURN`]'s write of the format `value`, ahead of a guard, as a turn starts or ends. It ends with tmux's `;`.
 fn turn_write(pane: &str, value: &str) -> Vec<String> {
-    ["set-option", "-pqF", "-t", pane, TURN, value, ";"].map(String::from).into()
+    let w = ["set-option", "-pqF", "-t", pane, TURN, value, ";"];
+    w.into_iter()
+        .chain(["set-option", "-pqu", "-t", pane, REFUSED, ";"])
+        .map(String::from)
+        .collect()
 }
 
 /// The state of a pane whose subagent or teammate works, as a format: running while the lead's own turn
@@ -916,10 +1000,10 @@ fn dropped(pane: &str, id: &str) -> Vec<String> {
     ["set-option", "-pqF", "-t", pane, BEHIND, &set, ";"].map(String::from).into()
 }
 
-/// The test of a pane in `behind` for the teammate `id` alone. Its end leaves nothing to wait for. A subagent's
+/// The test of the teammate `id` alone in [`BEHIND`]. Its end leaves nothing to wait for. A subagent's
 /// end wakes the lead, so the pane stays in `behind` until that turn.
 fn last_mate(id: &str) -> String {
-    format!("#{{&&:#{{==:#{{@panestate}},behind}},#{{m/r:^[|]?teammate [0-9+-]+ {id} [^|]*$,#{{{BEHIND}}}}}}}")
+    format!("#{{m/r:^[|]?teammate [0-9+-]+ {id} [^|]*$,#{{{BEHIND}}}}}")
 }
 
 /// What [`ended_tasks`] reads of a pane, in its order.
@@ -946,17 +1030,34 @@ pub(crate) fn ended_tasks(read: &str) -> Vec<String> {
     held.into_iter().filter(over).map(|b| b.id).collect()
 }
 
-/// The body of a turn's end that no Stop tells of, Esc's: the turn's end, then [`BEHIND`] without the agents the
-/// turn waited for, which Esc ends, and without the tasks `ended`, then `behind` for what is left, else off's.
-fn cut_off(pane: &str, now: Option<u64>, ended: &[String]) -> String {
+/// The agents that the turn waits for, from `read`, as [`ended_tasks`] has it.
+fn called(read: &str) -> Vec<String> {
+    let held = crate::behind::parse(read.rsplit('\u{1f}').next().unwrap_or(""));
+    held.into_iter().filter(|b| b.kind == Kind::Call).map(|b| b.id).collect()
+}
+
+/// The writes of a turn's end that no Stop tells of, Esc's, over a pane that `when` names: the turn's end, then [`BEHIND`]
+/// without the agents the turn waited for, which Esc ends, and without the tasks `ended`.
+fn turn_cut(pane: &str, when: &str, now: Option<u64>, ended: &[String]) -> Vec<String> {
     let ids: String = ended.iter().map(|i| format!("|[a-z]+ [0-9+-]+ {i} ")).collect();
+    let body = format!(
+        "{} ; set-option -pqF -t {pane} {BEHIND} '#{{s/(^|[|])(call {ids})[^|]*//:{BEHIND}}}'",
+        over_set(pane, now)
+    );
+    guard(pane, when, &quoted(&body)).into_iter().chain([";".into()]).collect()
+}
+
+/// The body of that end: `behind` for what is left, else off's.
+fn cut_off(pane: &str) -> String {
     format!(
-        "{} ; set-option -pqF -t {pane} {BEHIND} '#{{s/(^|[|])(call {ids})[^|]*//:{BEHIND}}}' ; \
+        "set-option -pqu -t {pane} {REFUSED} ; \
          if -F -t {pane} '#{{{BEHIND}}}' {{ set-option -pq -t {pane} @panestate behind }} {{ {} }}",
-        over_set(pane, now),
         off_unset(pane)
     )
 }
+
+/// The panes that a Notification at idle sets off.
+const IDLE_WHEN: &str = "#{?#{m/r:^(done|behind|needs-input|error)$,#{@panestate}},0,1}";
 
 /// The test of a pane in `behind` with nothing left there.
 const EMPTIED: &str = "#{&&:#{==:#{@panestate},behind},#{==:#{@cockpit_behind},}}";
@@ -1147,9 +1248,10 @@ fn owns(r: &Req) -> bool {
             | Req::SubagentStart(..)
             | Req::PreTool(_)
             | Req::PostTool(..)
+            | Req::Batch(_)
             | Req::Asked(_)
             | Req::Failed(_)
-            | Req::Stopped
+            | Req::Stopped(_)
             | Req::Behind(..)
             | Req::Off(_)
             | Req::Own
@@ -1215,9 +1317,10 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 /// - running is refused when the pane already reads running, and drops the review mark, as entering
 ///   running means a turn started. wake lifts done, or no state, to running and keeps the mark.
 ///   turn-start lifts done, error or no state to running and drops the mark (#2799).
-///   Prompt is running after the turn's new start. A main thread's PreTool and PostTool are running that ends
-///   an ask only on its key ([`keyed`], [`ask_test`], #1403). A SubagentStart and an agent's calls give the
-///   pane [`AFTER`]'s state instead ([`keyed_after`]).
+///   Prompt is running after the turn's new start. A SubagentStart and an agent's calls give the
+///   pane [`AFTER`]'s state instead ([`runs_after`]).
+/// - Over an open ask each of them writes its state only when the asks it ends are the last ones ([`ends`],
+///   [`waited`]). Else they alone go ([`fewer`], #3477).
 /// - needs-input is the poller's call ([`needs_call`]): refused when already waiting, with the
 ///   stamp. A Notification's Notice is that call too.
 /// - A Notification's Idle is off's unset, refused on done, needs-input and error, and while a task
@@ -1229,7 +1332,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 ///   (#1330). input-ended is interrupted's, only over needs-input whose ask's key is the main
 ///   thread's, `/<tool>` (#1332, #1403).
 /// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
-///   (running, wake, turn-start, off, interrupted, input-ended, idle) drops the ask and its key.
+///   (running, wake, turn-start, off, interrupted, input-ended, idle) drops the asks.
 ///
 /// `mark` is the state write's place among the marked calls of its tmux call ([`mark_clause`],
 /// #2719), none for no mark.
@@ -1237,47 +1340,24 @@ pub fn request_call(pane: &str, r: Req, now: Option<u64>, mark: Option<usize>) -
     call_with(pane, &r, now, "", mark.map(|at| Mark { at, held: None }))
 }
 
-/// The guard of a running that a waiting ask with a key holds back (#1403): over needs-input with
-/// an ask's key, `test` decides, else running's own guard.
-fn keyed(test: &str) -> String {
-    [
-        "#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_ask}},",
-        test,
-        ",#{!=:#{@panestate},running}}",
-    ]
-    .concat()
-}
+/// The test of a running over a pane that does not wait.
+const RUNS: &str = "#{!=:#{@panestate},running}";
 
-/// [`keyed`] for a call of a subagent or a teammate, whose state is [`AFTER`]'s. It ends an ask as `test`
-/// says. Else it writes only a state that is not there yet, and past the lead's turn it leaves an error, and
-/// says done only of a pane that waited.
-fn keyed_after(test: &str) -> String {
+/// [`RUNS`] for a call of a subagent or a teammate, whose state is [`AFTER`]'s: only one that is not there yet. Past the
+/// lead's turn it leaves an error, and never says done.
+fn runs_after() -> String {
     let is = |w: &str| format!("#{{==:{AFTER},{w}}}");
-    let held = |w: &str| format!("#{{==:#{{@panestate}},{w}}}");
     format!(
-        "#{{?#{{&&:{waits},#{{@panestate_ask}}}},{test},#{{&&:#{{!=:#{{@panestate}},{AFTER}}},#{{||:{running},#{{||:#{{&&:{behind},#{{!:{error}}}}},#{{&&:{done},{waits}}}}}}}}}}}",
-        waits = held("needs-input"),
-        error = held("error"),
-        running = is("running"),
-        behind = is("behind"),
-        done = is("done"),
+        "#{{&&:#{{!=:#{{@panestate}},{AFTER}}},#{{||:{},#{{&&:{},#{{!=:#{{@panestate}},error}}}}}}}}",
+        is("running"),
+        is("behind")
     )
 }
 
-/// The test a tool call passes to end a waiting ask with a key (#1403, #1487, #1489). PreToolUse's,
-/// with no `tool`, needs the asking agent alone: an ask the person refused fires no hook of its
-/// own, and that agent's next call ends it. PostToolUse's needs the agent and the tool. The main
-/// thread's agent is empty, and a refused caller's call never passes.
-fn ask_test(c: &Caller, tool: Option<&str>) -> String {
-    let a = match c {
-        Caller::Main => "",
-        Caller::Agent(a) => a,
-        Caller::Refused => return "0".into(),
-    };
-    match tool {
-        None => ["#{m:", a, "/*,#{@panestate_ask}}"].concat(),
-        Some(t) => ["#{==:#{@panestate_ask},", a, "/", t, "}"].concat(),
-    }
+/// The test of an `input-ended`: the main thread waits, or its turn ended with the ask that a batch has ended already.
+fn input_over() -> String {
+    let main = format!("#{{m/r:(^|[|])/,#{{{ASKS_OPEN}}}}}");
+    format!("#{{||:#{{&&:#{{==:#{{@panestate}},needs-input}},{main}}},#{{&&:#{{==:#{{@panestate}},running}},#{{{REFUSED}}}}}}}")
 }
 
 /// [`request_call`] with `more`, clauses that each start with tmux's ` ; `, at the end of its
@@ -1293,17 +1373,19 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         }
         Req::Relayed { msg: None, .. } | Req::Own => return Vec::new(),
         Req::Recount => return recount_call(pane),
-        Req::Behind(..) => ("#{?#{m/r:^(behind|needs-input|error)$,#{@panestate}},0,1}".into(), set("behind")),
-        Req::Running => ("#{!=:#{@panestate},running}".into(), running(pane, mark, now)),
+        Req::Behind(..) => (waited(false, "#{?#{m/r:^(behind|error)$,#{@panestate}},0,1}"), set("behind")),
         // its own start is written ahead of the guard
-        Req::Prompt(_) => ("#{!=:#{@panestate},running}".into(), unreviewed(pane, set("running"))),
-        Req::SubagentStart(..) => (keyed_after("0"), after(pane, mark, now)),
-        Req::PreTool(Caller::Main) => (keyed(&ask_test(&Caller::Main, None)), running(pane, mark, now)),
-        Req::PreTool(c) => (keyed_after(&ask_test(c, None)), after(pane, mark, now)),
-        Req::PostTool(Caller::Main, t, _) => (keyed(&ask_test(&Caller::Main, Some(t))), running(pane, mark, now)),
-        Req::PostTool(c, t, _) => (keyed_after(&ask_test(c, Some(t))), after(pane, mark, now)),
+        Req::Prompt(_) => (waited(true, RUNS), unreviewed(pane, set("running"))),
+        // the hooks of one turn come in any order, so a batch says nothing of a pane that does not wait
+        Req::Batch(Caller::Main) => (
+            waited(false, "0"),
+            format!("{} ; set-option -pq -t {pane} {REFUSED} 1", running(pane, mark, now)),
+        ),
+        Req::Batch(_) => (waited(false, "0"), after(pane, AFTER, mark, now)),
+        Req::Running | Req::PreTool(Caller::Main) | Req::PostTool(Caller::Main, ..) => (waited(true, RUNS), running(pane, mark, now)),
+        Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) => (waited(true, &runs_after()), after(pane, AFTER, mark, now)),
         Req::Wake(_) => (
-            "#{?#{@panestate},#{m/r:^(done|behind)$,#{@panestate}},1}".into(),
+            waited(false, "#{?#{@panestate},#{m/r:^(done|behind)$,#{@panestate}},1}"),
             format!("{} ; {}", turn_set(pane, now), set("running")),
         ),
         Req::TurnStart => (
@@ -1311,26 +1393,24 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
             running(pane, mark, now),
         ),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
-        Req::Done | Req::Stopped => (DONE_WHEN.into(), set("done")),
+        Req::Done | Req::Stopped(_) => (waited(false, DONE_WHEN), set("done")),
         Req::Killed(_) => (EMPTIED.into(), set("done")),
-        Req::AgentEnded(id) => (last_mate(id), set("done")),
+        Req::AgentEnded(id) => {
+            let last = last_mate(id);
+            let state = format!("#{{?{last},done,{AFTER}}}");
+            (
+                waited(false, &format!("#{{&&:#{{==:#{{@panestate}},behind}},{last}}}")),
+                after(pane, &state, mark, now),
+            )
+        }
         Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
         Req::Gone(m) | Req::Left(m) => (format!("#{{==:#{{@cockpit_claude_pid}},{m}}}"), named_unset(pane)),
-        Req::Idle(ended) => (
-            "#{?#{m/r:^(done|behind|needs-input|error)$,#{@panestate}},0,1}".into(),
-            cut_off(pane, now, ended),
-        ),
-        Req::Interrupted(ended) => ("1".into(), cut_off(pane, now, ended)),
-        Req::InputEnded(ended) => (
-            "#{&&:#{==:#{@panestate},needs-input},#{m:/*,#{@panestate_ask}}}".into(),
-            cut_off(pane, now, ended),
-        ),
+        Req::Idle(_) => (IDLE_WHEN.into(), cut_off(pane)),
+        Req::Interrupted(..) => (waited(true, "1"), cut_off(pane)),
+        Req::InputEnded(_) => (waited(false, &input_over()), cut_off(pane)),
     };
     body += &since_clear(pane);
-    if !matches!(
-        r,
-        Req::Error | Req::Failed(_) | Req::Done | Req::Stopped | Req::Behind(..) | Req::Killed(_) | Req::AgentEnded(_)
-    ) {
+    if !matches!(r, Req::Error | Req::Failed(_) | Req::Killed(_)) {
         body += &ask_unset(pane);
     }
     body += more;
@@ -1349,8 +1429,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         _ => guard(pane, &when, &body),
     };
     let ahead: Vec<String> = match r {
-        Req::Done | Req::Stopped => counts(pane, 0, "").into_iter().chain(turn_write(pane, &over(now))).collect(),
-        Req::Behind(subs, record) => counts(pane, *subs, record)
+        Req::Done | Req::Stopped(_) => counts(pane, 0, "").into_iter().chain(turn_write(pane, &over(now))).collect(),
+        Req::Behind(subs, record, _) => counts(pane, *subs, record)
             .into_iter()
             .chain(turn_write(pane, &over(now)))
             .collect(),
@@ -1361,7 +1441,16 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PostTool(_, _, Task::Named(id, kind)) => agent_named(pane, id, *kind, now),
         Req::PostTool(_, _, Task::Ended(id)) | Req::Wake(Some(id)) => dropped(pane, id),
         Req::Killed(ids) => ids.iter().flat_map(|id| dropped(pane, id)).collect(),
+        // the turn is over also where an agent's ask stays open
+        Req::Idle(ended) => turn_cut(pane, IDLE_WHEN, now, ended),
+        Req::Interrupted(ended, _) => turn_cut(pane, "1", now, ended),
+        Req::InputEnded(ended) => turn_cut(pane, &input_over(), now, ended),
         _ => Vec::new(),
+    };
+    let call: Vec<String> = match r {
+        // sent ahead ([`send_with`])
+        Req::Stopped(_) | Req::Behind(..) => call,
+        _ => fewer(pane, r).into_iter().chain(call).collect(),
     };
     // a pane that stays in `behind` has other work now, by which its tab may count
     let resum = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
@@ -1489,11 +1578,11 @@ fn unreviewed(pane: &str, body: String) -> String {
     format!("{body} ; set-option -pqu -t {pane} @cockpit_review")
 }
 
-/// The body of an agent's call: [`AFTER`]'s state, with [`running`]'s other writes when that is running.
-fn after(pane: &str, mark: Option<Mark>, now: Option<u64>) -> String {
+/// The body of an agent's call: the state of the format `state`, with [`running`]'s other writes when that is running.
+fn after(pane: &str, state: &str, mark: Option<Mark>, now: Option<u64>) -> String {
     let started = unreviewed(pane, turn_set(pane, now));
     format!(
-        "set-option -pqF -t {pane} @panestate '{AFTER}'{} ; if -F -t {pane} '#{{==:#{{@panestate}},running}}' {{ {started} }}",
+        "set-option -pqF -t {pane} @panestate '{state}'{} ; if -F -t {pane} '#{{==:#{{@panestate}},running}}' {{ {started} }}",
         mark_clause(pane, mark)
     )
 }
@@ -1555,9 +1644,12 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
         }
     }
     let mut r = r;
-    if let Req::Interrupted(ended) | Req::InputEnded(ended) = &mut r {
+    if let Req::Interrupted(ended, _) | Req::InputEnded(ended) = &mut r {
         let (_, read, _) = crate::data::options_and_reads("task read", &[], Some(pane), &[tasks_read!()]).map_err(|f| f.why)?;
         *ended = ended_tasks(&read[0]);
+        if let Req::Interrupted(_, calls) = &mut r {
+            *calls = called(&read[0]);
+        }
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
     let left = !rs.is_empty();
@@ -1623,6 +1715,13 @@ pub fn send_with(
         argv.extend(call);
     }
     let mut report: Report = None;
+    // a Stop may end many, and its own call is near what tmux's client takes
+    for r in marked.iter().filter(|r| matches!(r, Req::Stopped(_) | Req::Behind(..))) {
+        let gone = fewer(pane, r);
+        if !gone.is_empty() {
+            sent(&gone[..gone.len() - 1], shown)?;
+        }
+    }
     if !argv.is_empty() {
         let said = sent(&argv, shown)?;
         for (at, r) in marked.iter().enumerate() {
@@ -1648,13 +1747,17 @@ pub fn send_with(
 fn sets(r: &Req) -> Option<&'static [&'static str]> {
     match r {
         Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => Some(&["needs-input"]),
-        Req::Running | Req::Prompt(_) | Req::PreTool(Caller::Main) | Req::PostTool(Caller::Main, ..) | Req::Wake(_) | Req::TurnStart => {
-            Some(&["running"])
-        }
-        Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) => Some(&["running", "behind", "done"]),
+        Req::Running
+        | Req::Prompt(_)
+        | Req::PreTool(Caller::Main)
+        | Req::PostTool(Caller::Main, ..)
+        | Req::Batch(Caller::Main)
+        | Req::Wake(_)
+        | Req::TurnStart => Some(&["running"]),
+        Req::SubagentStart(..) | Req::PreTool(_) | Req::PostTool(..) | Req::Batch(_) => Some(&["running", "behind", "done"]),
         Req::Behind(..) => Some(&["behind"]),
         Req::Error | Req::Failed(_) => Some(&["error"]),
-        Req::Done | Req::Stopped => Some(&["done"]),
+        Req::Done | Req::Stopped(_) => Some(&["done"]),
         _ => None,
     }
 }

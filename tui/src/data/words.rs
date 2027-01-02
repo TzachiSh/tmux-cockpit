@@ -245,11 +245,25 @@ pub(crate) fn line(kind: &str, text: &str) -> String {
     if kind.is_empty() { text.into() } else { format!("{kind}  {text}") }
 }
 
-/// What the user is asked for, when `ask`, `@panestate_ask`, says the main thread waits for one of the `open`
+/// Of `asks`, `@panestate_ask`, the one that the board shows, as `<agent>/<text>`, and how many more there are (#3477): the
+/// question or the plan of the main thread while the transcript has it open (`own`), as the board takes its answer, else
+/// the oldest.
+pub(super) fn shown(asks: &str, own: bool) -> (&str, usize) {
+    let all: Vec<&str> = asks.split('|').filter(|a| !a.is_empty()).collect();
+    let main = |a: &&str| a.strip_prefix('/').is_some_and(|t| t == ASK || t == crate::ask::model::PLAN);
+    match all.iter().copied().find(main).filter(|_| own) {
+        Some(a) => (a, all.len() - 1),
+        // the list is read at another moment than the transcript
+        None if own => ("", all.len()),
+        None => (all.first().copied().unwrap_or(""), all.len().saturating_sub(1)),
+    }
+}
+
+/// What the user is asked for, when `ask`, of [`shown`], says the main thread waits for one of the `open`
 /// calls. The hook names the tool and no id, so with two open calls of it nothing tells which one waits: `None`,
 /// and the row keeps the hook's own text. A subagent's ask has the subagent before the `/`, and none of these calls is its.
 pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
-    let tool = ask.strip_prefix('/')?;
+    let tool = ask.strip_prefix('/')?.split(':').next()?;
     let mut of = open.iter().filter(|c| c.name == tool);
     let c = of.next()?;
     if of.next().is_some() {
@@ -272,7 +286,7 @@ pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
     Some(format!("to {to} {}", c.what))
 }
 
-/// Whether `ask`, `@panestate_ask`, names a call that waits for a yes: any but a question's, whoever makes it.
+/// Whether `ask`, of [`shown`], names a call that waits for a yes: any but a question's, whoever makes it.
 pub(super) fn permit(ask: &str) -> bool {
     ask.split_once('/').is_some_and(|(_, tool)| tool != ASK)
 }

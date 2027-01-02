@@ -115,12 +115,13 @@ lib_fault() {
 # runs the pane-state plugin, which lifts a finished lead to running with one guarded call, as an
 # idle teammate's message wakes its lead with no hook of its own, and sub-start's SubagentStart runs
 # it to write running (#2112). So their lost words name the state too. pre-tool and post-tool:
-# PreToolUse and PostToolUse run the pane-state plugin, which writes running with the pane's own part
-# and ends an ask with a key only on its key (#1403), and PostToolUse also the writes plugin, which
+# PreToolUse and PostToolUse run the pane-state plugin, which writes running with the pane's own part,
+# and ends no ask but its own call's (#1403), and PostToolUse also the writes plugin, which
 # lists a file tool's file (#1658), the used plugin, which notes a skill's or an MCP server's first
 # use in the session's file in used/ (#3238), and subagent-log on TaskStop, each in cockpit-tui's hook under
-# the dispatcher (#2112). needs-input: PermissionRequest runs the pane-state plugin, which writes
-# the ask's key and text, then needs-input with the pane's own part, in one tmux call (#1330,
+# the dispatcher (#2112). tool-batch: PostToolBatch runs the pane-state plugin, which ends the asks of
+# the agent whose batch is over (#3477). needs-input: PermissionRequest runs the pane-state plugin, which writes
+# the ask, then needs-input with the pane's own part, in one tmux call (#1330,
 # #1403). error: PostToolUseFailure runs the pane-state plugin for PostToolUse's running, and
 # StopFailure for the turn's error with auto mode's account-auto, nothing for a subagent's or a
 # tool the person stopped (#1331, #1604, #1704). A payload of another event is the verb's error.
@@ -146,14 +147,14 @@ lib_fault() {
 # the board's poller through the wake plugin (#2112, #2255). The hook asks the launch gate itself
 # (#1992). Its pane argument, session's alone, is refused on stderr before any hook runs when it
 # is no pane id (lib/pane.sh's is_pane, so %1x too): -t prefix-matches session names, and the hook
-# would take it for a call out of a pane (#2112, #2521). A sub verb, pre-tool, post-tool,
+# would take it for a call out of a pane (#2112, #2521). A sub verb, pre-tool, post-tool, tool-batch,
 # needs-input, error and notify ignore a second argument and keep the hook's own TMUX_PANE. Always
 # exit 0: the code Claude Code documents for JSON on stdout, where a 2 would block.
 case "${1:-}" in
-sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|needs-input|error|notify)
+sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|tool-batch|needs-input|error|notify)
     lost="the subagent log is unchanged" hp=${TMUX_PANE:-}
     case $1 in sub-idle|sub-start|sub-reconcile|sub-end) lost="the subagent log and the pane's state are unchanged" ;; esac
-    case $1 in pre-tool|error|notify) lost="the pane's state is unchanged" ;; esac
+    case $1 in pre-tool|tool-batch|error|notify) lost="the pane's state is unchanged" ;; esac
     [ "$1" != needs-input ] || lost="the pane's state and its ask are unchanged"
     [ "$1" != post-tool ] || lost="the pane's state, the subagent log and the session's file list are unchanged"
     if [ "$1" = session ]; then
