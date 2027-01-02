@@ -618,6 +618,13 @@ pub fn resolve(lineage: &[(String, String)]) -> String {
     }
 }
 
+/// Whether the session of `lineage` is still asked for: [`resolve`] gave none, and the call that may name it has
+/// not answered. It ends with that call, at its deadline at the latest, as the pids it leaves unnamed then rest.
+pub fn asking(lineage: &[(String, String)]) -> bool {
+    let root = proc_root();
+    with_state(&root, |s| matches!(s.look(&root, lineage), Look::Unknown(ids) if !ids.is_empty()))
+}
+
 /// End of a board fetch: start the call for what [`resolve`] left unknown or
 /// stale, unless one is in flight.
 pub fn flush() {
