@@ -96,7 +96,15 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     let left = store.get(&Key::new("ask.11111111222243338444555555555555").unwrap()).unwrap().0;
     assert_eq!(left["replies"], json!([]), "own words stay in the store");
 
-    // a finished plan (#3467): a yes carries the mode of the words that the person saw, a no their own words, and a plan
+    // a finished plan (#3467): its yeses are the ones in its window, and none while an agent's text stands there in its place
+    let window = " Would you like to proceed?\n\n ❯ 1. Yes, and use auto mode\n   2. Yes, manually approve edits\n   3. Tell Claude what to change\n      shift+tab to approve with this feedback\n\n ctrl+g to edit in Vim · p.md · esc to cancel\n";
+    let labels = |plan: &str, screen: &str| model::offered(plan, screen).into_iter().map(|o| o.label).collect::<Vec<_>>();
+    let both = ["Yes, and use auto mode", "Yes, manually approve edits"];
+    assert_eq!(labels("Paint", &format!("{window}─── shop ─\n\n")), both);
+    assert!(labels("Paint", &format!("{window}\n  Showing detailed transcript\n")).is_empty());
+    assert!(labels(&format!("# Would **you** like to\nproceed?\n{window}"), window).is_empty());
+
+    // a yes carries the mode of the words that the person saw, a no their own words, and a plan
     // that came after the one they saw gets neither
     let yes = |words: &str| Reply {
         yes: words.into(),

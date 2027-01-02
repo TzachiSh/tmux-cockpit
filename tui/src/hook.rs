@@ -159,8 +159,8 @@ pub enum Verb {
     /// (#1658), a skill's or an MCP server's first use in its `used/` file (#3238), and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
     /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
-    /// in one call (#1330, #1403, #2112). For an AskUserQuestion it then waits for the board's answer
-    /// ([`crate::ask::answer`], #1507).
+    /// in one call (#1330, #1403, #2112). For an AskUserQuestion or a finished plan it then waits for the board's answer
+    /// ([`crate::ask::answer`], #1507, #3467).
     NeedsInput,
     /// PostToolUseFailure or StopFailure, as the payload names it: a failed tool's running, as
     /// PostToolUse's, unless the person stopped it, and a failed turn's error with auto mode's

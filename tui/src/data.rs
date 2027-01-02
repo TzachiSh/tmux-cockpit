@@ -2312,7 +2312,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     if p.state == State::NeedsInput
         && let Some(a) = p.ask.as_mut().filter(|a| a.plan)
     {
-        a.questions[0].options = plan_answers(&p.id).unwrap_or_default();
+        let q = &mut a.questions[0];
+        q.options = plan_answers(&p.id, &q.text).unwrap_or_default();
     }
     if p.state == State::Running {
         p.commands = fa.commands;
@@ -5780,9 +5781,9 @@ pub fn screen(id: &str, n: usize, w: usize, asked: &[String]) -> Option<String> 
     Some("\n".repeat(lost) + &kept)
 }
 
-/// The answers that the plan's window in pane `id` has now ([`crate::ask::model::offered`]). `None` when tmux did not say.
-pub fn plan_answers(id: &str) -> Option<Vec<crate::ask::model::Choice>> {
-    tmux(&["capture-pane", "-p", "-t", id]).map(|s| crate::ask::model::offered(&s))
+/// The answers that the window of `plan` in pane `id` has now ([`crate::ask::model::offered`]). `None` when tmux did not say.
+pub fn plan_answers(id: &str, plan: &str) -> Option<Vec<crate::ask::model::Choice>> {
+    tmux(&["capture-pane", "-p", "-t", id]).map(|s| crate::ask::model::offered(plan, &s))
 }
 
 /// A capture's rows, its cursor row, `None` when the cursor is hidden, and the pane's width, off

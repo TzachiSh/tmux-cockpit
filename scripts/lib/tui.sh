@@ -90,7 +90,8 @@ tui_state() {
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and no test compares the two: change both together. A binary with no
 # `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 29 since session
+# number, refuses every hook verb the scripts move to it. 30 since needs-input
+# waits for the board's answer to a finished plan too (#3467), 29 before it since session
 # reads @cockpit_numbers, what its claude named, and its reminder has words on them (#3439), 28 before it since session writes @cockpit_rl_from
 # for a new session, so its limits count from the first answer (#3238), 27 before it since statusline
 # writes @cockpit_pr, the branch's pull request (#3439), 26 before it since hook_run hands needs-input's

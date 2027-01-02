@@ -534,8 +534,10 @@ impl Popup {
         let store = LocalStore::at_default_root();
         let done = match (&sent, &store, &self.at) {
             _ if crate::data::readonly() => Err(Refused::Failed("COCKPIT_READONLY is set".into())),
-            _ if self.ask.plan && !self.stands(&replies) => Err(Refused::MovedOn),
-            (Some(_), Some(store), Some(at)) => answer::put(store, at, &self.ask.use_id, &replies),
+            (Some(_), Some(store), Some(at)) => match self.refuses(at, &replies) {
+                Some(why) => Err(why),
+                None => answer::put(store, at, &self.ask.use_id, &replies),
+            },
             (None, ..) => Err(Refused::Failed(
                 "two of its questions have the same text. Answer in the pane".into(),
             )),
@@ -549,6 +551,8 @@ impl Popup {
             }
             Err(Refused::Answered) => Went::Not("Another answer went out first, so this one did not".into()),
             Err(Refused::MovedOn) => Went::Not("It has moved on, so nothing was sent".into()),
+            Err(Refused::Changed) => Went::Not("Its answers changed, so nothing was sent".into()),
+            Err(Refused::Hidden) => Went::Not("Its answers don't show in its pane now, so nothing was sent".into()),
             Err(Refused::TooLate) => {
                 self.open = Open::Over;
                 Went::None
@@ -557,11 +561,20 @@ impl Popup {
         };
     }
 
-    /// Whether the plan's window in the pane still takes `replies`: it has the yes that the person saw, or any for a no.
-    fn stands(&self, replies: &[Reply]) -> bool {
-        let now = crate::data::plan_answers(&self.pane).unwrap_or_default();
+    /// Why the plan's window in the pane does not take `replies`: the yes that the person saw is not there, or no answer is. A plan that is not open any more is for [`answer::put`] to say.
+    fn refuses(&self, at: &Path, replies: &[Reply]) -> Option<Refused> {
+        if !self.ask.plan || crate::data::transcript::open_ask(at).is_none_or(|o| o.use_id != self.ask.use_id) {
+            return None;
+        }
+        let Some(now) = crate::data::plan_answers(&self.pane, &self.ask.questions[0].text) else {
+            return Some(Refused::Failed("tmux didn't answer. Try again".into()));
+        };
         let yes = replies.first().map_or("", |r| &r.yes);
-        now.iter().any(|o| yes.is_empty() || o.label == yes)
+        match now.iter().any(|o| yes.is_empty() || o.label == yes) {
+            true => None,
+            false if now.is_empty() => Some(Refused::Hidden),
+            false => Some(Refused::Changed),
+        }
     }
 
     /// What stands under the answers, and whether it is bad news.

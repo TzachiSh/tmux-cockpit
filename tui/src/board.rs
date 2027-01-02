@@ -5906,7 +5906,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
             Some(Input::Mouse(m)) => {
                 let down = m.kind == MouseEventKind::ScrollDown;
                 let up = m.kind == MouseEventKind::ScrollUp;
-                if let Some(a) = nav.ask.as_mut().filter(|a| a.on && a.ask.plan && (down || up) && confirm.is_none()) {
+                if let Some(a) = nav
+                    .ask
+                    .as_mut()
+                    .filter(|a| a.on && a.scrolls() && (down || up) && confirm.is_none())
+                {
                     a.scroll(&th, screen(here), up, WHEEL);
                     dirty = true;
                     continue;

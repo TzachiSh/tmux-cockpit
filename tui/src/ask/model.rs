@@ -76,26 +76,41 @@ pub fn mode(label: &str) -> Option<&'static str> {
     YES.iter().find(|(l, _)| *l == label).map(|(_, m)| *m)
 }
 
-/// The yeses that stand in the plan's window on a pane's `screen`, in its order: the rows under its last question whose words
-/// are one of [`YES`]. None where no such window shows. Claude Code offers others where auto mode is not allowed.
-pub fn offered(screen: &str) -> Vec<Choice> {
-    let rows: Vec<&str> = screen.lines().map(str::trim).collect();
-    let Some(asks) = rows.iter().rposition(|r| *r == "Would you like to proceed?") else {
+/// What Claude Code's window for a plan asks, and the end of the key line that is its last row.
+const ASKS: &str = "Would you like to proceed?";
+const LAST: &str = "esc to cancel";
+
+/// The yeses that `plan`'s window has on a pane's `screen`: the numbered rows right under its question, the cursor on one of
+/// them, whose words are one of [`YES`]. None where the window does not show.
+///
+/// An agent can write these rows too, and another view may cover the real window. So they count only where the screen ends as
+/// the window ends it, with its key line and at most the border of the prompt under that: the prompt and each other view have a
+/// line of their own there. A plan that has the question in its own text gets none.
+pub fn offered(plan: &str, screen: &str) -> Vec<Choice> {
+    let letters = |s: &str| s.chars().filter(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
+    let mut rows: Vec<&str> = screen.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
+    rows.pop_if(|r| r.starts_with('─') && r.ends_with('─'));
+    let Some(asks) = rows.iter().rposition(|r| *r == ASKS) else {
         return vec![];
     };
-    let label = |r: &str| {
-        let (n, label) = r.trim_start_matches(['❯', '>', ' ']).split_once(". ")?;
-        let yes = YES.iter().find(|(l, _)| *l == label)?;
-        n.bytes().all(|b| b.is_ascii_digit()).then(|| yes.0.to_string())
+    let choice = |r: &&str| {
+        let (n, label) = r.trim_start_matches(['❯', ' ']).split_once(". ")?;
+        let yes = YES.iter().find(|(l, _)| *l == label).map(|(l, _)| *l);
+        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some((r.starts_with('❯'), yes))
     };
-    let labels = rows[asks + 1..].iter().filter_map(|r| label(r));
-    labels
-        .map(|label| Choice {
-            label,
-            description: String::new(),
-            preview: None,
-        })
-        .collect()
+    let choices: Vec<_> = rows[asks + 1..].iter().map_while(choice).collect();
+    // a narrow pane breaks the key line
+    let end = rows[asks + 1 + choices.len()..].join(" ");
+    if !end.ends_with(LAST) || !choices.iter().any(|(on, _)| *on) || letters(plan).contains(&letters(ASKS)) {
+        return vec![];
+    }
+    let yes = choices.into_iter().filter_map(|(_, yes)| yes);
+    yes.map(|label| Choice {
+        label: label.to_string(),
+        description: String::new(),
+        preview: None,
+    })
+    .collect()
 }
 
 fn read_question(q: &Value) -> Option<Question> {

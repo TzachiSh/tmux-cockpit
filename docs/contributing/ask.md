@@ -11,12 +11,12 @@ order" says how a child joins the module.
 
 | module | child | interface |
 |--------|-------|-----------|
-| `ask::model` | built | `Ask { use_id: String, questions: Vec<Question>, plan: bool }`, `Question { text, header, multi: bool, options: Vec<Choice> }`, `Choice { label, description, preview: Option<String> }`. `parse(use_id: &str, input: &Value) -> Option<Ask>`: `None` on any missing or mistyped field but `multiSelect`, which Claude Code's tool reference calls optional and a missing one reads as `false` (#2855), never a panic. `read(name, use_id, input)` is the one place that says which tools make an ask: a question by `parse`, or a finished plan (#3467), whose text is its one question. `offered(screen)` reads a plan's answers off its window in the pane, and `mode(label)` is the mode that each yes stands for. Both use one table. |
+| `ask::model` | built | `Ask { use_id: String, questions: Vec<Question>, plan: bool }`, `Question { text, header, multi: bool, options: Vec<Choice> }`, `Choice { label, description, preview: Option<String> }`. `parse(use_id: &str, input: &Value) -> Option<Ask>`: `None` on any missing or mistyped field but `multiSelect`, which Claude Code's tool reference calls optional and a missing one reads as `false` (#2855), never a panic. `read(name, use_id, input)` is the one place that says which tools make an ask: a question by `parse`, or a finished plan (#3467), whose text is its one question. `offered(plan, screen)` reads a plan's answers off its window in the pane, and `mode(label)` is the mode that each yes stands for. Both use one table. |
 | `data::transcript` | built | `open_ask(path) -> Option<Ask>`: the newest `tool_use` with no `tool_result` yet, when it is an AskUserQuestion or an ExitPlanMode, by fold's rule (fold.rs:89-93, 193). `question()` builds the row text from `parse`: the first line of the first question. |
 | `ask::tags` | option tags and the action tag built | `option_tags(description: &str) -> (String, Tags)`, the text before the tags, trimmed of trailing spaces and line breaks, with any `[qty: ...]` group kept in it, and the tags (see [ask.md, "Tags"](../ask.md#tags)). `Tags { rec: Option<String>, risk: Option<Risk>, undo: Option<bool>, qty: Option<Qty> }`, `Risk { Low, Medium, High }`, `Qty { name, value: f64, text: String, unit: String, group: String }`, `text` the number and `group` the whole group as written; the popup takes `group` out of the text and gives the qty a line of its own. `bars(&[Option<&Qty>]) -> Option<Vec<u16>>`: one bar per option in eighths of a cell, the largest `BAR_MAX` (80, 10 cells), rounded half up, at least 1 for a value above 0, and `None` unless two options or more all have a qty of one name and one non-empty unit, not all 0. `question_action(text: &str) -> (String, Option<Action>)`: the question's text before a well-formed action tag, trimmed, and the action, or the text and `None`. `Action { kind: rules::ActionKind, args: Vec<(String, String)> }`, exactly the keys the action takes (see [ask.md, "Tags"](../ask.md#tags)). |
 | `ask::give` | #1507 | what a person picks and types in a `Popup`, for the window and the box alike: `enter` takes an answer and sends the last, `over(now, there)` says what became of it when a new snapshot has another ask or none. With a person at it the question stays and keeps the keys until `leave`. The words are kept from the first letter on |
 | `ask::popup` | #1506, the option tags, the bars and the action line built, the answer #1507 | `Popup::open` takes the ask, its pane and transcript and the file that keeps what is typed. `key` and `tap` give a `Step`, `render` draws the window and `boxed` the lines for the box beside the agent's screen (tui/src/board/live.rs). The ask comes from `data::Pane::ask`, which the board's transcript fold fills by fold's rule, and `board::ask_go` decides what `a` does. Each question is drawn by `chrome::question` (see [ask.md, "One question view"](../ask.md#one-question-view)). |
-| `ask::answer` | #1507 | `Reply { picks: Vec<usize>, own: String, yes: String }`, one for each question, `yes` for a plan alone. `put(store, transcript, use_id, replies) -> Result<(), Refused>` hands them to the hook that waits, `Refused { MovedOn, TooLate, Answered, Failed }`. `open(store, transcript, use_id) -> Open` says whether one waits, and `clear` empties an answer that nobody reads any more. `answers(ask: &Ask, replies: &[Reply]) -> Option<Map<String, Value>>`, and `Wait::run(self) -> Result<Option<Value>, String>`, the hook's wait and the decision JSON it gives. |
+| `ask::answer` | #1507 | `Reply { picks: Vec<usize>, own: String, yes: String }`, one for each question, `yes` for a plan alone. `put(store, transcript, use_id, replies) -> Result<(), Refused>` hands them to the hook that waits, `Refused { MovedOn, Changed, Hidden, TooLate, Answered, Failed }`, `Changed` and `Hidden` from the board's own look at a plan's window. `open(store, transcript, use_id) -> Open` says whether one waits, and `clear` empties an answer that nobody reads any more. `answers(ask: &Ask, replies: &[Reply]) -> Option<Map<String, Value>>`, and `Wait::run(self) -> Result<Option<Value>, String>`, the hook's wait and the decision JSON it gives. |
 | `data::transcript` | built | `ask_state(path: &Path, input: &Value) -> AskState`, the hook's lookup. `AskState { NotYet, Open { use_id: String }, Closed { at: Option<SystemTime> } }`: the newest ask whose `input` equals `input`, and whether a `tool_result` for its id closed it, and when. The hook calls it when the transcript changed (see "What the payload holds"). |
 | `ask::rules` | built | The rules vocabulary, which `ask::tags` and `ask::facts` use: `ActionKind { Merge, CleanupLane, ContinueQueue }`, the one fixed action set. `Pred`, the closed predicate list (see [ask.md, "The rules file"](../ask.md#the-rules-file)). `Facts = BTreeMap<Pred, bool>`, a fact set, where an absent predicate is unknown and fails every rule that needs it. And the file: `load(rules: &Path, accepted: &Path) -> Rules`, which fails closed. `Rules { file: Result<(), Off>, rules: Vec<(String, Result<Rule, Off>)> }`, where `Off` is the reason and every rule is off while `file` is an error; `Rules::on()` lists the rules that are on. `Rule { id, action: ActionKind, when: Vec<Pred>, mode: Mode, cap_per_hour: u32, examples: Examples }` and `Rule::matches(&Facts) -> bool`, `Mode { Shadow, Live }`, `Examples { matching: Vec<Facts>, not_matching: Vec<Facts> }`. `accept(rules: &Path, accepted: &Path, yes: impl FnOnce(&Diff) -> bool) -> Result<Diff, Error>`: it reads the file once, refuses it unless every rule is on, asks `yes` with the diff, and writes those same bytes (`yes` sees the diff of the bytes `accept` writes, so a file edited between the diff and the yes is never copied unseen). `paths_from(config_home, state_home, home)` gives both paths by `store::xdg_dir`. CLI: `cockpit-tui ask-rules check` (one line per rule, exit 0 only when every rule is on) and `accept`. |
 | `ask::facts` | #1509 | `read(action: &tags::Action, pane: &Pane) -> rules::Facts`, every fact read at the moment of acting. A fact it cannot read is left out. |
@@ -103,15 +103,6 @@ when the question ended after a killed hook, so own words don't stay there.
   place, as measured with Claude Code 2.1.358.
 - A plan's one reply has `yes`, the words of the yes that the person saw, or `own`, their reason for a no. The hook gives the
   mode by these words (`setMode` for the session), so a window that changed meanwhile can't turn one yes into another.
-
-### A finished plan
-
-Measured with Claude Code 2.1.358 (#3467): the plan's `tool_use` is in the transcript about 0.1 s before the hook starts, with the
-same text as the payload in 10 of 10 plans, one of 120 KB among them. After a yes in the pane Claude Code leaves the hook
-running, and a later answer changes nothing. The payload does not hold the window's answers, so `data::plan_answers` reads
-them off the pane, once for each snapshot while a plan waits and once more at the send. A plan that a Code Mode script hands in
-has no row in the transcript, so the hook finds none to wait for. With `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set the plugin
-plans no wait for a plan, as an answer there was not measured.
 - The hook maps `picks` to labels from its own payload's `tool_input`, joins a multiSelect
   answer with `, `, the own words last, and prints:
   `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior":
@@ -121,6 +112,23 @@ plans no wait for a plan, as an answer there was not measured.
 - The hook does not wait on a payload that names an agent or was cut, and prints nothing for a
   transcript it cannot read. A store it cannot write is the verb's error, which `hook_run` shows
   on the client. agent-state exits 0 either way, so no fault blocks the agent.
+
+### A finished plan
+
+Measured with Claude Code 2.1.358 (#3467): the plan's `tool_use` is in the transcript about 0.1 s before the hook starts, with the
+same text as the payload in 10 of 10 plans, one of 120 KB among them. After a yes in the pane Claude Code leaves the hook
+running, and a later answer changes nothing. The payload does not hold the window's answers, so `data::plan_answers` reads
+them off the pane, once for each snapshot while a plan waits and once more at the send. A plan that a Code Mode script hands in
+has no row in the transcript, so the hook finds none to wait for. With `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set the plugin
+plans no wait for a plan, as an answer there was not measured.
+
+An agent can write the window's words itself, in its plan or in a message, and a view such as the transcript's can cover the
+real window. So `offered` takes the answers only where the screen ends as the window ends it: the question, the numbered rows
+right under it with `❯` on one of them, and the key line that ends in `esc to cancel`, with at most the prompt's border below.
+In all the measured screens with no plan's window the last row was another. A plan that has the question in its own text gets no
+answers on the board at all.
+
+After a no the hook writes running, as Claude Code fires no `PostToolUse` for a refused call. It ends the plan's ask alone.
 
 ### A pane answer while the hook waits
 

@@ -992,7 +992,8 @@ wheel, and its answers stay in sight under it. They are the ones that Claude Cod
 | words that you type | with no yes: it gets them as the reason, and plans again |
 
 No answer is lit when the window opens, so an `Enter` by habit gives no yes. The board looks at the pane's window again as it
-sends, and sends nothing when your answer is not there any more. Other answers, as the one that turns on bypass permissions,
+sends. When your answer is not there any more it says `Its answers changed, so nothing was sent`, or `Its answers don't show in its pane now, so nothing was sent` when
+another view covers them. A plan that quotes Claude Code's question to you gets no answers on the board either. Other answers, as the one that turns on bypass permissions,
 are in the pane alone. Where the board can't read the window, or Code Mode is on, it shows the plan with no answers, and `Enter`
 opens the pane. The box beside the agent's screen has the plan's first line, and `a` shows the rest.
 

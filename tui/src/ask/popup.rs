@@ -334,6 +334,11 @@ impl Popup {
         Step::Stay
     }
 
+    /// Whether a plan is on screen, for the wheel.
+    pub fn scrolls(&self) -> bool {
+        self.ask.plan && self.help.is_none()
+    }
+
     /// Moves the plan `by` lines over `area`.
     pub fn scroll(&mut self, th: &Theme, area: Rect, up: bool, by: usize) {
         let top = self.lay(th, area).top;
@@ -715,7 +720,7 @@ impl Popup {
                 ("Enter", enter),
                 (digits.as_str(), if self.on_own() || !self.takes() { "" } else { "pick" }),
                 ("F2", "risks"),
-                (updown, "move"),
+                (updown, if self.ask.plan { "scroll" } else { "move" }),
                 (th.g.key_tab, "question"),
                 ("F1", "keys"),
                 ("esc", back),

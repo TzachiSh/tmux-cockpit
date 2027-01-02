@@ -321,6 +321,10 @@ pub fn open(store: &LocalStore, transcript: &Path, use_id: &str) -> Open {
 pub enum Refused {
     /// the ask is answered, or a newer one took its place
     MovedOn,
+    /// the plan is open, and its window in the pane has other answers now
+    Changed,
+    /// the plan is open, and its window does not show in the pane
+    Hidden,
     /// no hook waits any more
     TooLate,
     /// another answer went out already, as from a second board. The first one counts
