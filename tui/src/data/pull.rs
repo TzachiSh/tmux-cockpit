@@ -1,6 +1,6 @@
 //! The open pull request of the branch an agent works on (#3439), as Claude Code's status line names it: a pane keeps what
-//! its own line said last, and the board shows an agent the newest of the panes in its folder and on its branch. Nobody
-//! asks GitHub, and no agent is told.
+//! its own line said last, and the board shows an agent the newest of the panes in its folder and on its branch. No agent is
+//! told. [`super::github`] has its state, and the one of a branch that no line names.
 use serde_json::Value;
 
 /// The pane option with [`Said`]: `<kind> <number> <owner/repo> <folder> <branch> <second>`, `none - -` in place of the first
@@ -35,6 +35,20 @@ impl Pull {
             number,
             repo: repo.unwrap_or("-".into()),
         })
+    }
+
+    /// The one with `number` in `repo` on github.com.
+    pub fn on_github(repo: &str, number: u64) -> Pull {
+        Pull {
+            merge: false,
+            number,
+            repo: repo.into(),
+        }
+    }
+
+    /// Its repo and its number, for one on github.com.
+    pub fn github(&self) -> Option<(&str, u64)> {
+        (!self.merge && self.repo != "-").then_some((&self.repo, self.number))
     }
 
     /// Whether it is the one with `number` in `repo`, an `owner/repo` on github.com, which ignores the case of both names.

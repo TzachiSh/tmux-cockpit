@@ -436,10 +436,14 @@ impl Gh {
     /// `gh <args> -R github.com/<repo>`, from `/`, so it never runs git in the
     /// user's repo, whose config could run code. No prompt, no update check.
     fn spawn(&self, args: &[&str], repo: &str) -> std::io::Result<capture::Git> {
+        let repo = format!("github.com/{repo}");
+        self.start(&[args, &["-R", &repo]].concat())
+    }
+
+    /// `gh <args>`, from `/` as [`Gh::spawn`] has it.
+    pub(crate) fn start(&self, args: &[&str]) -> std::io::Result<capture::Git> {
         let mut c = Command::new(&self.program);
         c.args(args)
-            .arg("-R")
-            .arg(format!("github.com/{repo}"))
             .current_dir("/")
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")

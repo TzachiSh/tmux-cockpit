@@ -391,7 +391,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, drawn: &mut D
     }
     let Some(p) = p else { return };
     let word = side.map(|_| "Live");
-    f.render_widget(top::first(p, v.panes, nav.clock, usize::from(who.width), word, th).0, who);
+    f.render_widget(top::first(p, nav.clock, usize::from(who.width), word, th).0, who);
     let pv = v
         .panes
         .iter()
