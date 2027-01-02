@@ -279,12 +279,13 @@ impl Nav {
         if let Some(lines) = a.boxed(th, w + 1, narrow).filter(|l| l.len() <= room) {
             return Holds::Answers(a, lines);
         }
-        let asks = p.question.as_ref().map(|q| th.g.trunc(&q.text, w)).filter(|_| narrow);
+        let (asks, how) = match &a.ask.questions[..] {
+            [q] if a.ask.plan => (Some(crate::data::words::plan(&q.text)), a.says_how()),
+            _ => (p.question.as_ref().map(|q| q.text.clone()), " shows the question and its answers"),
+        };
+        let asks = asks.map(|q| th.g.trunc(&q, w)).filter(|_| narrow);
         let asks = asks.map(|q| Line::styled(format!(" {q}"), Style::new().fg(th.value)));
-        let how = Line::from(vec![
-            Span::styled(" a", Style::new().fg(th.accent)),
-            Span::styled(" shows the question and its answers", dim),
-        ]);
+        let how = Line::from(vec![Span::styled(" a", Style::new().fg(th.accent)), Span::styled(how, dim)]);
         Holds::Says(asks.into_iter().chain([how]).collect())
     }
 
@@ -333,7 +334,7 @@ impl Nav {
             asked: self
                 .ask
                 .iter()
-                .filter(|a| a.pane == p.id)
+                .filter(|a| a.pane == p.id && !a.ask.plan)
                 .flat_map(|a| a.ask.questions.iter().map(|q| q.text.clone()))
                 .collect(),
         })
@@ -391,7 +392,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, drawn: &mut D
     }
     let Some(p) = p else { return };
     let word = side.map(|_| "Live");
-    f.render_widget(top::first(p, v.panes, nav.clock, usize::from(who.width), word, th).0, who);
+    f.render_widget(top::first(p, nav.clock, usize::from(who.width), word, th).0, who);
     let pv = v
         .panes
         .iter()

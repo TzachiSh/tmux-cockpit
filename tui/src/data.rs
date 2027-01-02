@@ -8,6 +8,7 @@ pub mod fleet;
 // the board's transcript fold (#492)
 mod activein;
 mod fold;
+pub mod github;
 pub mod gitsafe;
 pub mod info;
 pub mod numbers;
@@ -1474,6 +1475,8 @@ pub struct Pane {
     pub pr: Option<pull::Said>,
     /// the PR and issue numbers its claude named (Field::Numbers)
     pub numbers: Option<numbers::Numbers>,
+    /// What GitHub knows of both, and its branch's pull request. Set by the board's fetch only ([`github::fill`])
+    pub github: github::Told,
     /// That account's email, or why nobody can tell it
     pub account_more: String,
     /// its claude pays with a key or token of its own (#3408)
@@ -1495,7 +1498,7 @@ pub struct Pane {
     /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
     /// restart, and the window has not ended at the fetch ([`spent_live`], Field::Spent)
     pub spent: bool,
-    /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
+    /// #1506: the open main-thread AskUserQuestion or plan, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
@@ -1859,6 +1862,7 @@ impl Hash for Pane {
             session_num,
             pr,
             numbers,
+            github,
             state_from_transcript,
             turn,
             behind,
@@ -1909,7 +1913,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
-        (pr, numbers, own_key, permit).hash(h);
+        (pr, numbers, github, own_key, permit).hash(h);
         (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
@@ -2295,7 +2299,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     esc_cut(p, || fa.interrupted);
     // #453: the hook's text is generic; an open question says what is owed
     if p.state == State::NeedsInput
-        && let Some(q) = fa.ask.as_ref().and_then(transcript::question)
+        && let Some(q) = fa.ask.as_ref().filter(|a| !a.plan).and_then(transcript::question)
     {
         p.msg = q;
     } else if p.state == State::NeedsInput
@@ -2309,6 +2313,12 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     }
     p.ask_in = fa.ask.is_some().then(|| t.clone());
     (p.ask, p.question) = (fa.ask, fa.question);
+    if p.state == State::NeedsInput
+        && let Some(a) = p.ask.as_mut().filter(|a| a.plan)
+    {
+        let q = &mut a.questions[0];
+        q.options = plan_answers(&p.id, &q.text).unwrap_or_default();
+    }
     if p.state == State::Running {
         p.commands = fa.commands;
     } else if !matches!(p.state, State::Behind | State::NeedsInput) {
@@ -3119,6 +3129,8 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_pr")),
     // Numbers the numbers its claude named ([`numbers::NUMBERS`]). Last, so no reader before it moves.
     concat!("\u{1f}", clean_option!("@cockpit_numbers")),
+    // AskGithub whether the board asks GitHub, the global @cockpit_board_github ([`github::on`]). Last, so no reader before it moves.
+    concat!("\u{1f}", clean_option!("@cockpit_board_github")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3190,6 +3202,7 @@ pub enum Field {
     SessionNum,
     Pr,
     Numbers,
+    AskGithub,
 }
 
 impl Field {
@@ -3199,7 +3212,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Numbers.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::AskGithub.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3268,6 +3281,8 @@ pub struct Fleet {
     /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
     /// "" while it is unset
     pub poll_err: String,
+    /// Whether the board asks GitHub ([`github::on`])
+    pub github: bool,
     /// #2876: how long each part of the read took
     pub parts: Parts,
 }
@@ -3337,6 +3352,7 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     parts.list = spent(start);
     // #1738: the global every row holds; none with no row
     let mut poll_err = "";
+    let mut github = false;
     let (mut procs_t, mut skipped) = (None, 0);
     let (mut ps, mut dirs) = (vec![], vec![]);
     // read once at each fetch, for every pane's name and transcript, so a folder made while the
@@ -3358,6 +3374,7 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             continue;
         }
         poll_err = f[Field::PollErr.i()];
+        github = github::on(f[Field::AskGithub.i()]);
         let Some((mut p, live_by)) = row_pane(&f, &mut procs_t, true) else {
             continue;
         };
@@ -3395,6 +3412,7 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     Ok(Fleet {
         panes: ps,
         poll_err: poll_err.to_string(),
+        github,
         parts,
     })
 }
@@ -5773,6 +5791,11 @@ pub fn screen(id: &str, n: usize, w: usize, asked: &[String]) -> Option<String> 
     let kept = cap(&v);
     let lost = v.matches('\n').count() - kept.matches('\n').count();
     Some("\n".repeat(lost) + &kept)
+}
+
+/// The answers that the window of `plan` in pane `id` has now ([`crate::ask::model::offered`]). `None` when tmux did not say.
+pub fn plan_answers(id: &str, plan: &str) -> Option<Vec<crate::ask::model::Choice>> {
+    tmux(&["capture-pane", "-p", "-t", id]).map(|s| crate::ask::model::offered(plan, &s))
 }
 
 /// A capture's rows, its cursor row, `None` when the cursor is hidden, and the pane's width, off

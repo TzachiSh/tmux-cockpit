@@ -25,7 +25,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
 | 1 | Panel text reaches only its own pane, and Put in pane submits nothing when Enter is pressed again or held | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | Send now submits no words that somebody else typed in Claude's box | `Send now sends nothing while words are typed in Claude's box, until a yes, and a suggestion there is no such words` | tests/run.sh, the cockpit-panel block |
-| 1 | An answer from the board reaches its own ask, and one for an older ask is not sent | `a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not` | tui/tests/ask.rs |
+| 1 | An answer from the board reaches its own ask, a finished plan too, and one for an older ask is not sent | `a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not` | tui/tests/ask.rs |
 | 1 | A message from the board goes once and only to the agent it names, and its words are kept when that agent's pane closes | `a message goes once, to the agent the box names, also when the board closes right after the Enter, and its keys are text` | tests/run.sh |
 | 1 | Words put in a pane run nothing, also with a line end after them | `#3215: words with a line end after them go into a shell that brackets no paste, and are not run` | tests/run.sh, the cockpit-panel block |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
@@ -282,6 +282,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | board | `the_live_screen_leaves_the_list_and_gives_its_rows_back` | tui/tests/board.rs |
 | board | `the_list_never_moves_by_itself` | tui/tests/board.rs |
+| board shows what GitHub says | `a_branch_never_has_the_pull_request_of_a_fork_or_of_another_branch_with_its_name` | tui/src/data/github.rs |
+| board shows what GitHub says | `one_call_is_made_in_two_minutes_and_an_unknown_number_costs_no_other_its_state` | tui/src/data/github.rs |
+| board shows what GitHub says | `two boards make one call, both answer keys while gh hangs, and a branch that was never pushed is not named to GitHub` | tests/run.sh |
 | board shows the branch's pull request | `a_branch_has_the_open_pull_request_that_the_newest_status_line_names` | tui/src/data/pull.rs |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
 | messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |

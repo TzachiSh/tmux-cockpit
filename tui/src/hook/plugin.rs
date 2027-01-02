@@ -196,6 +196,7 @@ pub struct Ctx<'a> {
     pub faulted: bool,
     pub claude_pid: Option<&'a str>,
     pub socket: Option<&'a str>,
+    pub code_mode: bool,
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans
