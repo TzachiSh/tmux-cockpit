@@ -1,8 +1,8 @@
 //! unseen (#3482): the plugin that notes on a pane whether the person has an answer there that they have not looked at,
 //! [`UNSEEN`], for the board to show once the agent lies finished for long. It runs beside pane-state and writes no state.
 //!
-//! - UserPromptSubmit: who began the turn ([`Began`]). A turn is another agent's when its message began it, or a helper or
-//!   a command that such a turn started. [`ASKED`] then holds `agent`. Any other turn is the person's, also one
+//! - UserPromptSubmit: who began the turn ([`Began`]). A turn is another agent's when its message began it, or cockpit's word
+//!   that messages wait, or a helper or a command that such a turn started. [`ASKED`] then holds `agent`. Any other turn is the person's, also one
 //!   nobody can tell of, so that no answer is lost: it holds nothing. The person's prompt takes the mark off. Another agent's
 //!   message that comes into the person's running turn leaves it theirs.
 //! - PostToolUse: the ids of what an agent's turn started go to [`TASKS`]. They stay after its end, as a helper reports
@@ -12,9 +12,9 @@
 //! - SessionStart of a new conversation drops all three. One that goes on, as after an account switch, keeps them.
 //!
 //! Opening the pane takes the mark off too (`@cockpit_opened_mark` in cockpit.tmux), and so does the board.
-use crate::hook::event::{Body, Event, HookEvent, PostToolUse};
+use crate::hook::event::{Began, Body, Event, HookEvent, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
-use crate::hook::subs::{self, plain_id_str};
+use crate::hook::subs;
 
 /// The unix second at which the last turn of the person's ended, while they have not looked at the pane since.
 pub const UNSEEN: &str = "@cockpit_unseen";
@@ -28,6 +28,9 @@ const TASKS_MAX: usize = 1000;
 /// The seconds after a key in which the person still sits at the terminal. A phone that lies on the table shows its pane
 /// all day, and a terminal that tells tmux nothing of its focus always counts as focused.
 const AT_KEYS: u64 = 10 * 60;
+
+/// cockpit's own mod. Its prompt says that messages of other agents wait.
+const MOD: &str = "cockpit-events";
 
 const PANE: &[Cap] = &[Cap::State(Scope::PaneOpts)];
 
@@ -93,11 +96,13 @@ fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> boo
     match ev {
         Body::SessionStart(e) if matches!(e.source, Some("startup" | "clear")) => [UNSEEN, ASKED, TASKS].map(unset).into(),
         Body::UserPromptSubmit(e) => {
-            let began = e.prompt.map_or(Began::Person, |p| began(p.get()));
+            let began = e.began();
+            let theirs = |id: &str| had.tasks.split(' ').any(|t| t == id);
             let agents = match &began {
-                Began::Person => false,
-                Began::Agent => true,
-                Began::Tasks(ids) => ids.iter().all(|i| had.tasks.split(' ').any(|t| t == *i)),
+                Began::Session | Began::Plugin(MOD) => true,
+                Began::Helpers(ids) => ids.iter().all(|i| theirs(i)),
+                Began::Task(id) => theirs(id),
+                Began::NoFrame | Began::Unread | Began::Plugin(_) => false,
             };
             let running = matches!(had.state, "running" | "needs-input");
             let mut all = Vec::new();
@@ -107,7 +112,7 @@ fn plan(pane: &str, ev: &Body, had: &Had, now: u64, looked: impl FnOnce() -> boo
             if !agents && had.agents {
                 all.push(unset(ASKED));
             }
-            if began == Began::Person && had.unseen {
+            if began == Began::NoFrame && had.unseen {
                 all.push(unset(UNSEEN));
             }
             if had.tasks.len() > TASKS_MAX {
@@ -143,45 +148,6 @@ fn started<'a>(e: &PostToolUse<'a>) -> Vec<&'a str> {
     let agent = subs::agent(e).and(r.agent_id);
     let name = agent.and(r.name);
     [r.background_task_id, agent, name].into_iter().flatten().collect()
-}
-
-/// Who began a turn, by the frame Claude Code puts a prompt in that no person typed.
-#[derive(Debug, PartialEq, Eq)]
-enum Began<'a> {
-    /// The person, or nobody can tell.
-    Person,
-    /// Another agent's message.
-    Agent,
-    /// What a turn of this pane started, by id: helpers' reports or a command's end.
-    Tasks(Vec<&'a str>),
-}
-
-/// The first line of a prompt with other agents' messages, as JSON holds it.
-const FROM_AGENTS: &str = "\"Another Claude session sent a message:\\n";
-
-/// Who began the turn of `prompt`, its raw JSON string.
-fn began(prompt: &str) -> Began<'_> {
-    let ids = |open: &str, close: &str| -> Option<Vec<&str>> {
-        let ids = prompt
-            .split(open)
-            .skip(1)
-            .map(|s| s.split_once(close).and_then(|(id, _)| plain_id_str(id)));
-        ids.collect::<Option<Vec<_>>>().filter(|v| !v.is_empty())
-    };
-    let tasks = if let Some(rest) = prompt.strip_prefix(FROM_AGENTS) {
-        if rest.starts_with("<cross-session-message ") {
-            return Began::Agent;
-        } else if rest.starts_with("<agent-message ") {
-            ids("\\n<agent-message from=\\\"", "\\\"")
-        } else {
-            ids("\\n<teammate-message teammate_id=\\\"", "\\\"")
-        }
-    } else if prompt.starts_with("\"<task-notification>") {
-        ids("\\n<task-id>", "</task-id>").map(|v| v[..1].to_vec())
-    } else {
-        None
-    };
-    tasks.map_or(Began::Person, Began::Tasks)
 }
 
 /// What [`looks`] reads of each terminal.
@@ -255,6 +221,8 @@ mod tests {
 
     const PEER: &str = "Another Claude session sent a message:\n<cross-session-message from=\"uds:/x.sock\" from-name=\"Lead\">\nGo on.\n</cross-session-message>";
 
+    const WAITS: &str = "The cockpit-events plugin sent a message:\n2 messages wait.";
+
     fn helper(id: &str) -> String {
         format!("Another Claude session sent a message:\n<agent-message from=\"{id}\">\nDone.\n</agent-message>")
     }
@@ -298,13 +266,17 @@ mod tests {
                 ended("zz"),
                 helper("zz"),
                 mates(&["Ann", "Zed"]),
+                "<task-notification>\n<status>completed</status>".into(),
+                "The other-mod plugin sent a message:\nlook".into(),
                 "/loop 5m look".into(),
                 "next".into(),
             ];
             for t in &not_sure {
                 assert!(after(t), "{first}: {t}");
             }
-            assert!(!after(PEER), "{first}");
+            for t in [PEER, WAITS] {
+                assert!(!after(t), "{first}: {t}");
+            }
         }
         // looked at as it ended
         let mut p = Pane::default();
