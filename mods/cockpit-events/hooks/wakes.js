@@ -168,7 +168,7 @@ export function comeBack($, rest = []) {
     if (n >= LIMIT) return void (await ask($, 'full'))
     const line = await waits($, rest)
     if (line.text === undefined) return show(line)
-    const done = await $.prompt.submit({ text: line.text, wait: false }).catch(err => ({ drop: err?.message }))
+    const done = await $.prompt.submit({ text: line.text, wait: false }).catch(() => ({ drop: 'it failed' }))
     if (done.drop !== undefined) return void notTold($, line.ids)
     show(line)
     await woken($, key, n)
