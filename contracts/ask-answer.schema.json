@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:tmux-cockpit:contracts:ask-answer",
   "title": "ask-answer",
-  "description": "The store's ask.<session>: the board's answer to one AskUserQuestion, as option indices and the person's own words (#1507).",
+  "description": "The store's ask.<session>: the board's answer to one AskUserQuestion, as option indices and the person's own words (#1507), or to one finished plan (#3467).",
   "type": "object",
   "properties": {
     "schema_version": {
@@ -29,9 +29,13 @@
             }
           },
           "own": {
-            "description": "The person's own words, in the place of a label.",
+            "description": "The person's own words, in the place of a label, or as the reason for a no to a plan.",
             "type": "string",
             "minLength": 1
+          },
+          "yes": {
+            "description": "The yes to a plan, in the words of Claude Code's window that the person saw. The mode follows from them.",
+            "enum": ["Yes, and use auto mode", "Yes, auto-accept edits", "Yes, manually approve edits"]
           }
         },
         "required": [

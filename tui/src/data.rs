@@ -1498,7 +1498,7 @@ pub struct Pane {
     /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
     /// restart, and the window has not ended at the fetch ([`spent_live`], Field::Spent)
     pub spent: bool,
-    /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
+    /// #1506: the open main-thread AskUserQuestion or plan, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
@@ -2299,7 +2299,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     esc_cut(p, || fa.interrupted);
     // #453: the hook's text is generic; an open question says what is owed
     if p.state == State::NeedsInput
-        && let Some(q) = fa.ask.as_ref().and_then(transcript::question)
+        && let Some(q) = fa.ask.as_ref().filter(|a| !a.plan).and_then(transcript::question)
     {
         p.msg = q;
     } else if p.state == State::NeedsInput
@@ -2313,6 +2313,12 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     }
     p.ask_in = fa.ask.is_some().then(|| t.clone());
     (p.ask, p.question) = (fa.ask, fa.question);
+    if p.state == State::NeedsInput
+        && let Some(a) = p.ask.as_mut().filter(|a| a.plan)
+    {
+        let q = &mut a.questions[0];
+        q.options = plan_answers(&p.id, &q.text).unwrap_or_default();
+    }
     if p.state == State::Running {
         p.commands = fa.commands;
     } else if !matches!(p.state, State::Behind | State::NeedsInput) {
@@ -5785,6 +5791,11 @@ pub fn screen(id: &str, n: usize, w: usize, asked: &[String]) -> Option<String> 
     let kept = cap(&v);
     let lost = v.matches('\n').count() - kept.matches('\n').count();
     Some("\n".repeat(lost) + &kept)
+}
+
+/// The answers that the window of `plan` in pane `id` has now ([`crate::ask::model::offered`]). `None` when tmux did not say.
+pub fn plan_answers(id: &str, plan: &str) -> Option<Vec<crate::ask::model::Choice>> {
+    tmux(&["capture-pane", "-p", "-t", id]).map(|s| crate::ask::model::offered(plan, &s))
 }
 
 /// A capture's rows, its cursor row, `None` when the cursor is hidden, and the pane's width, off

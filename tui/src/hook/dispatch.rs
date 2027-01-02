@@ -289,6 +289,7 @@ pub fn sub(
         faulted,
         claude_pid: env.claude_pid(),
         socket: env.socket(),
+        code_mode: env.code_mode(),
     };
     let mut said = |_: &str, format: &str| reads.iter().position(|r| *r == format).and_then(|i| answers.get(i).cloned());
     let mut r = run(ev, &cx, plugins, &switches, &mut said);
@@ -445,7 +446,7 @@ pub fn sub(
     } else {
         // the ask's wait comes last, and only when nothing failed
         let waited = done.and_then(|()| match r.wait.map(crate::ask::answer::Wait::run).transpose()?.flatten() {
-            Some(line) => print(out, &line),
+            Some(line) => print(out, &line).and_then(|()| plans_on(cx.pane, &line)),
             None => Ok(()),
         });
         return waited.map_err(crate::data::Fault::from);
@@ -454,6 +455,18 @@ pub fn sub(
         crate::data::log(&why);
     }
     Ok(())
+}
+
+/// Running on `pane` once the board's no to a plan went out: Claude Code fires no hook for the refused call, and the agent plans
+/// on. As its PostToolUse would, it ends that ask alone.
+fn plans_on(pane: Option<&str>, said: &serde_json::Value) -> Result<(), String> {
+    use crate::panestate::{Caller, Req, Task, send_with};
+    let Some(pane) = pane.filter(|_| said["hookSpecificOutput"]["decision"]["behavior"] == "deny") else {
+        return Ok(());
+    };
+    let ended = Req::PostTool(Caller::Main, crate::ask::model::PLAN.into(), Task::Same);
+    let done = send_with(pane, &[], vec![ended], Some(crate::data::sessions::now()), None).map_err(|e| e.to_string())?;
+    done.map_or(Ok(()), Err)
 }
 
 /// One line of Claude Code's hook JSON on the hook's stdout.
