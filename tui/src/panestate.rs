@@ -546,7 +546,7 @@ pub enum Req {
     AgentEnded(String),
     /// PreToolUse: running. It ends no ask, as calls of one batch run while another of them waits for its answer.
     PreTool(Caller),
-    /// PostToolUse: running. It ends the caller's ask with this text ([`Ask`]), empty for a tool the plain rule
+    /// PostToolUse: running. It ends the caller's ask with this `<text>/<mark>` ([`Ask`]), no text for a tool the plain rule
     /// refuses, and has what the call did to the tasks.
     PostTool(Caller, String, Task),
     /// PostToolBatch: each call of the caller's batch is over, so all its asks are, also a refused one, which fires no
@@ -639,9 +639,12 @@ fn msg_writes(pane: &str, m: &Msg) -> Vec<String> {
 pub struct Ask {
     pub caller: Caller,
     pub text: String,
+    /// [`crate::hook::subs::call_mark`]
+    pub call: String,
 }
 
-/// The pane's open asks (#3477), the oldest first, each `<agent>/<text>|`, with no agent for the main thread. Agent and text are
+/// The pane's open asks (#3477), the oldest first, each `<agent>/<text>/<mark>|`, with no agent for the main thread. The mark is
+/// [`crate::hook::subs::call_mark`]'s. Agent and text are
 /// plain ([`crate::hook::subs::plain_id`], [`crate::hook::subs::asked`]), so neither holds a `|`, a `/` or a format. A
 /// PermissionRequest adds one, and only [`ends`] says what goes. An entry that goes may leave its `|`.
 pub(crate) const ASKS_OPEN: &str = "@panestate_ask";
@@ -664,18 +667,23 @@ fn ask_writes(pane: &str, ask: &Option<Ask>) -> Vec<String> {
         Caller::Agent(id) => id,
         Caller::Refused => return when(OPEN, &format!("set-option -pq -t {pane} @panestate_msg '{}'", a.text)).into(),
     };
-    let add = format!("set-option -pqa -t {pane} {ASKS_OPEN} '{id}/{}|' ; {}", a.text, shows(pane));
+    let add = format!(
+        "set-option -pqa -t {pane} {ASKS_OPEN} '{id}/{}/{}|' ; {}",
+        a.text,
+        a.call,
+        shows(pane)
+    );
     when(&format!("#{{e|>=:#{{n:{ASKS_OPEN}}},2500}}"), &add).into()
 }
 
 /// The clause that shows the oldest open ask, while there is one.
 fn shows(pane: &str) -> String {
-    format!("if -F -t {pane} '{OPEN}' {{ set-option -pqF -t {pane} @panestate_msg '#{{s~^[|]*[^|/]*/([^|]*).*$~\\1~:{ASKS_OPEN}}}' }}")
+    format!("if -F -t {pane} '{OPEN}' {{ set-option -pqF -t {pane} @panestate_msg '#{{s~^[|]*[^|/]*/([^|/]*).*$~\\1~:{ASKS_OPEN}}}' }}")
 }
 
 /// The asks that `r` ends.
 enum Ends {
-    /// The oldest of one agent's asks with this text, as `<agent>/<text>`.
+    /// The oldest of one agent's asks with this text and mark, as `<agent>/<text>/<mark>`.
     One(String),
     /// Each ask of these patterns.
     All(Vec<String>),
@@ -1673,7 +1681,7 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     };
     match &mut r {
         Req::Interrupted(ended) | Req::InputEnded(ended) => *ended = ended_tasks(&read(tasks_read!())?),
-        Req::Typed(over) => *over = crate::hook::subs::over(&read(asks_read!())?, None),
+        Req::Typed(over) => *over = crate::hook::subs::over(&read(asks_read!())?, crate::hook::subs::Moment::Typed),
         _ => {}
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());

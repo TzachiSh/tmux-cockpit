@@ -49,7 +49,7 @@ use crate::behind::Kind;
 use crate::hook::event::{Began, Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
-use crate::hook::subs::{self, asked};
+use crate::hook::subs::{self, Moment, asked, call_mark};
 use crate::panestate::{Ask, Caller, End, Msg, Req, Task, ask_text};
 use serde_json::value::RawValue;
 
@@ -130,7 +130,11 @@ impl Plugin for PaneState {
                 // typed, or a turn that begins on its own. A loaded mod says which was typed ([`Req::Typed`])
                 Began::NoFrame => {
                     let (loaded, asks) = rest.split_once('\u{1f}').unwrap_or_default();
-                    let others = if loaded == "1" { Vec::new() } else { subs::over(asks, None) };
+                    let others = if loaded == "1" {
+                        Vec::new()
+                    } else {
+                        subs::over(asks, Moment::Typed)
+                    };
                     Req::Prompt(false, [String::new()].into_iter().chain(others).collect())
                 }
                 // what others send may come while an ask is open
@@ -147,13 +151,13 @@ impl Plugin for PaneState {
             Body::PreToolUse(e) => Req::PreTool(e.caller.clone()),
             Body::PostToolUse(e) => {
                 let command = e.tool_input.as_ref().and_then(|i| i.command);
-                post_tool(&e.caller, e.tool_name, command, task(e, cx.now))
+                post_tool(&e.caller, e.tool_name, command, e.input, task(e, cx.now))
             }
             Body::PostToolBatch(e) => Req::Batch(e.caller.clone()),
             Body::PermissionRequest(e) => Req::Asked(ask(e)),
             Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => {
                 let command = e.tool_input.as_ref().and_then(|i| i.command);
-                post_tool(&e.caller, e.tool_name, command, Task::Same)
+                post_tool(&e.caller, e.tool_name, command, e.input, Task::Same)
             }
             Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
             // its turn is over, and no SubagentStop may follow
@@ -165,7 +169,7 @@ impl Plugin for PaneState {
                 let mut read = rest.splitn(3, '\u{1f}').skip(1);
                 let (mates, was) = (read.next().unwrap_or(""), read.next().unwrap_or(""));
                 let h = subs::held(e, was, mates, cx.now);
-                let over = subs::over(&rest, Some(&h.agents));
+                let over = subs::over(&rest, Moment::Stop(h.agents.as_deref()));
                 if h.record.is_empty() {
                     Req::Stopped(over)
                 } else {
@@ -257,9 +261,10 @@ fn msg_of(e: &Notification) -> Msg {
 }
 
 /// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends the ask that `caller` made
-/// for this call, by the same words ([`asked`]), none for a name that rule refuses (#1331, #1403, #1489).
-fn post_tool(caller: &Caller, tool: Option<&str>, command: Option<&RawValue>, task: Task) -> Req {
-    Req::PostTool(caller.clone(), tool.and_then(|t| asked(t, command)).unwrap_or_default(), task)
+/// for this call, by the same words ([`asked`]) and input ([`call_mark`]), none for a name that rule refuses (#1331, #1403, #1489).
+fn post_tool(caller: &Caller, tool: Option<&str>, command: Option<&RawValue>, input: Option<&RawValue>, task: Task) -> Req {
+    let words = tool.and_then(|t| asked(t, command)).unwrap_or_default();
+    Req::PostTool(caller.clone(), format!("{words}/{}", call_mark(tool, input)), task)
 }
 
 /// What the call of `e` did to the tasks beside the turn.
@@ -290,6 +295,7 @@ fn ask(e: &PermissionRequest) -> Option<Ask> {
     Some(Ask {
         caller: e.caller.clone(),
         text: asked(e.tool_name?, command)?,
+        call: call_mark(e.tool_name, e.input),
     })
 }
 
