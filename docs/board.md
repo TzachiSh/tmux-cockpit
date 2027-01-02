@@ -1006,7 +1006,7 @@ send it says `Sending`, and `<agent> has your answer` once the agent's transcrip
 open then. What you type behind it stays in the field, where `Enter` is a new line, and the line under it says
 `This is not sent`. Only `esc` goes back then, and the words go to tmux's paste list. With an empty field `Enter` goes back
 too.
-An answer by number alone closes by itself. What you type is in
+An answer by number alone closes by itself. Once the board is back from a question or a plan that got an answer, `Enter` opens no pane for 2 seconds. All other keys and a click work at once. What you type is in
 `$XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.answer` until then, so `esc` or a closed board loses none of
 it. After tmux restarts the question is gone, so what the agent does not have of it goes to tmux's paste list. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
 ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its

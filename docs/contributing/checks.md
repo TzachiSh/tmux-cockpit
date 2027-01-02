@@ -287,6 +287,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | board shows what GitHub says | `one_call_is_made_in_two_minutes_and_an_unknown_number_costs_no_other_its_state` | tui/src/data/github.rs |
 | board shows what GitHub says | `two boards make one call, both answer keys while gh hangs, and a branch that was never pushed is not named to GitHub` | tests/run.sh |
 | board shows the branch's pull request | `a_branch_has_the_open_pull_request_that_the_newest_status_line_names` | tui/src/data/pull.rs |
+| an Enter too many after an answer opens no pane | `four Enters after an answer to a question or a plan leave the pane closed, and one 2 seconds later opens it` | tests/run.sh |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, also when its Claude has ended, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
 | messages between claudes | `a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it` | tests/run.sh |
 | messages between claudes | `a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once, and again when that line did not get in` | tests/run.sh |

@@ -3277,6 +3277,10 @@ pub fn find_hints(g: &Glyphs, any: bool) -> Vec<(String, String)> {
 
 // ------------------------------------------------ the return trip (D9, D20)
 
+/// For how long an Enter opens no pane once the board is back from a question that got an answer: one press too many would
+/// open it, and the next could allow what waits there.
+const AFTER_ANSWER_MS: u64 = 2000;
+
 /// A return-trip note that reports success stays this long (D9).
 pub const NOTE_TTL: Duration = Duration::from_secs(5);
 /// D8's note on `a`, unchanged by D20.
@@ -5535,6 +5539,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let ms = || clock.elapsed().as_millis() as u64;
     let mut wait = Wait::default();
     let mut taps = Taps::default();
+    // whether the open question has an answer that went out, none with no question open, and until when Enter opens no pane
+    let (mut answered, mut no_enter) = (None::<bool>, 0);
     wait.frame((false, None), ms(), 0);
     if o.select.is_none() {
         wait.end();
@@ -5757,6 +5763,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
         if loaded {
             dirty |= nav.follow_ask(&panes, list);
+        }
+        // back on the board after an answer, whichever way its window went
+        let now_answered = nav.ask.as_ref().filter(|a| a.on).map(|a| a.sent());
+        if std::mem::replace(&mut answered, now_answered) == Some(true) && now_answered.is_none() {
+            no_enter = ms() + AFTER_ANSWER_MS;
         }
         // a sign that blinks draws only at a second in which one of them changes
         let now_dim: Vec<bool> = panes.iter().map(|p| calls(p, nav.clock)).collect();
@@ -6283,6 +6294,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     Err(msg) => note = Some(Note::failed(named(&msg, &panes, &th.g), Instant::now())),
                 }
             }
+            (Act::Jump, Some(_)) if k.code == KeyCode::Enter && !tapped && ms() < no_enter => {}
             (Act::Jump, Some(_)) => {
                 action_line = Some(format!("jump {id}"));
                 break;
