@@ -43,8 +43,9 @@ in place on a pane still waiting, and writes its own on any other pane.
 
 Two agents of one session can ask at the same time: the main thread and its subagents, or two subagents. Claude Code
 shows one dialog after the other, in an order of its own. So `PermissionRequest` also adds the ask to `@panestate_ask`, the list
-of the open ones (#3477), the oldest first: `<agent_id>/<text>|` each, with no agent for the main thread, and the text
-that `@panestate_msg` shows. Both parts are plain, letters, digits and `-_.+` with the `: ` of `Bash: git`, so no name can split
+of the open ones (#3477), the oldest first: `<agent_id>/<text>/<mark>|` each, with no agent for the main thread, and the text
+that `@panestate_msg` shows. The mark is a hash of the call's input, as the payload of a `PermissionRequest` has no id of its
+call: two files read at once are both `Read`, and the one that needs no yes must not end the ask of the other. A question and a plan have none, as each of them asks. Agent and text are plain, letters, digits and `-_.+` with the `: ` of `Bash: git`, so no name can split
 the list or run as a format. The pane waits until the last one is over. Until then it shows the oldest, and how many more there
 are: `Bash: git and 1 more`. The board shows an open question or plan of the main thread first, as you can answer it there.
 
@@ -53,7 +54,7 @@ lose nothing:
 
 | event | ends |
 |-------|------|
-| `PostToolUse`, `PostToolUseFailure` | the one ask of that agent with that text |
+| `PostToolUse`, `PostToolUseFailure` | the one ask of that agent with that text and mark |
 | `PostToolBatch` | all of its agent's: each call of the batch is over, also one you refused, which fires nothing else |
 | `SubagentStop`, a subagent's `StopFailure`, `TeammateIdle`, a `TaskStop` | all of that agent's |
 | a session's start or end, `off` | all |
@@ -64,7 +65,7 @@ prompt end asks by whose they are:
 | whose | `Stop` | Esc, and with the mod any end of a main turn | a prompt typed in this terminal |
 |-------|--------|------|-------------------|
 | the main thread | ends it | ends it | ends it |
-| an agent or a teammate in the background | ends it when the `Stop` does not list it, as a killed one fires nothing of its own | stays | stays |
+| an agent or a teammate in the background | ends it when the `Stop` has a whole list without it, as a killed one fires nothing of its own | stays | stays |
 | not known | stays | stays | ends it |
 
 An agent is in the background when the main thread's own call or a `Stop` said so. `SubagentStart` does not say who started an
@@ -76,8 +77,11 @@ end of a task. Those end no ask (`began` in `tui/src/hook/event.rs`). A prompt w
 one was typed is known by the mod alone (`prompt.typed`, [mod.md](mod.md)), and not one from a phone or from Slack. Without the mod
 every prompt with no frame counts as typed.
 
-- Where an end is missed the `!` stays too long, never too short. A prompt you type ends it, but for an agent in the
+- Where an end is missed the `!` stays too long. A prompt you type ends it, but for an agent in the
   background, whose next `Stop` without it does.
+- Where a call's input changes with your yes, its ask stays until its batch is over.
+- Two calls of one agent with the same input in one batch share their mark, so the end of one takes the ask of the other.
+- A prompt from a phone or from Slack that comes while the main thread asks may take its `!` away.
 - Without the mod a scheduled task or a `/loop` step that begins while an agent's agent asks takes its `!` away.
 - Until `install.sh --hooks` has run after the update that brought `PostToolBatch`, no session fires it. An ask you refuse then
   stays until the turn ends, and one of an agent until that agent's end or a prompt you type.

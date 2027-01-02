@@ -464,7 +464,7 @@ fn plans_on(pane: Option<&str>, said: &serde_json::Value) -> Result<(), String> 
     let Some(pane) = pane.filter(|_| said["hookSpecificOutput"]["decision"]["behavior"] == "deny") else {
         return Ok(());
     };
-    let ended = Req::PostTool(Caller::Main, crate::ask::model::PLAN.into(), Task::Same);
+    let ended = Req::PostTool(Caller::Main, format!("{}/", crate::ask::model::PLAN), Task::Same);
     let done = send_with(pane, &[], vec![ended], Some(crate::data::sessions::now()), None).map_err(|e| e.to_string())?;
     done.map_or(Ok(()), Err)
 }

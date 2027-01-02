@@ -268,7 +268,7 @@ that differs, as `cus…bac-api`. Where no such cut tells them apart, a number s
 the board is open. In a window of less than 57 columns the rows of two sessions or more have no description, `quiet 14m` is `quiet` there, and a word
 such as `Asks` stands in the place of the action's sign. Two agents of one name in one session have their project behind the name, as in `Builder ·
 web`, or its first words where they are enough to tell the two apart. Where the room is short, the name is cut for it, and then the project in the way
-the sessions are, so the two rows never look the same. A message names an agent by its name alone, with the session behind it where two in different
+the sessions are, so two of different projects never look the same. Two of one name and one project have nothing behind the name. A message names an agent by its name alone, with the session behind it where two in different
 sessions have the same one. A pane with no name shows its description there, else its title, else its folder.
 
 **Order.** The list has four parts with an empty row between them: the ones that need you, the ones that work, the ones that finished but left something running, and the ones under the done line.
@@ -506,7 +506,7 @@ board says it again, also after tmux restarts, until you change the words or sen
 A box that already has newer words keeps them, and the older ones come back when it is empty. Of two files for one
 conversation the box takes the one written last, and the other goes to tmux's paste list with a note. Words that
 waited 30 days from their last write for a conversation that no pane runs go there too, with the note `Cleanup's words are in tmux's paste list, after 30 days`, or `Words for 3 agents are in tmux's paste
-list, after 30 days`, and so does what an interrupted write left in a temporary file. Words for a conversation that runs stay, however old, until you choose its agent. A conversation runs while the claude that a pane's hooks named has not ended, also behind another program, for the board and for the panel alike. A pane whose claude ended keeps its `@cockpit_session` and runs none. When one look has two such notes, the second comes once the first is gone. A file goes only once tmux has its words. Words for a pane with no conversation, as a shell, go to
+list, after 30 days`, and so does what an interrupted write left in a temporary file. Words for a conversation that runs stay, however old, until you choose its agent. A conversation runs while the claude that a pane's hooks named has not ended, also behind another program. A pane whose claude ended keeps its `@cockpit_session` and runs none. The board also counts a background job seen through its viewer and an agent with none of cockpit's hooks. The panel reads the panes' options alone and sees neither, so a hidden panel's words for such a conversation go by their age. When one look has two such notes, the second comes once the first is gone. A file goes only once tmux has its words. Words for a pane with no conversation, as a shell, go to
 tmux's paste list, and the board says so (#3428). Two boards, as on a computer and a phone, show and
 change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
 while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the
