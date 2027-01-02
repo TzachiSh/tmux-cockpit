@@ -624,7 +624,7 @@ mod tests {
             let new = (now > 9000).then(|| r#"{"id":"mon","type":"monitor","description":"New"}"#.to_string());
             let tasks = tasks.chain(new);
             let p = format!(r#"{{"background_tasks":[{}]}}"#, tasks.collect::<Vec<_>>().join(","));
-            held(&serde_json::from_str(&p).unwrap(), was, now).record
+            held(&serde_json::from_str(&p).unwrap(), was, "", now).record
         };
         let listed = |record: &str| -> Vec<(String, Option<u64>)> {
             let all = behind::newest(record).into_iter();
