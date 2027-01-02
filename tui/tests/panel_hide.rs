@@ -500,7 +500,7 @@ fn the_state_is_per_pane_private_and_never_overwritten() {
     assert!(!text.exists(), "the text is in the kept file, and in no other");
     // a file that another panel wrote since is not written over
     std::fs::write(&kept, "another panel's").unwrap();
-    assert!(cockpit_tui::panel::save::put(&kept, Some("mine"), std::time::Duration::ZERO).is_err());
+    assert!(cockpit_tui::panel::save::put(&kept, Some("mine")).is_err());
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "another panel's");
     // no pane id: it tells a person nothing (#1407)
     assert_eq!(read_hidden(&p, "%4", 0).err().unwrap(), "it is for another pane");

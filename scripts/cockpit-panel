@@ -535,8 +535,8 @@ sent_log() { log "send $target: $verb, $n chars, $how: $(esc_line "$1")"; }
 # Steps stay open across actions: the action line says stay, and the binary is run again on the view it
 # left in $f.back, in this same popup, until it exits with none.
 resume=() last='' stay=''
-# The binary reads it where it is and deletes it once it holds the words, so a panel that never comes up
-# leaves it as it was. An ask opens on its own question: a panel kept on this pane stays for later.
+# The binary reads it where it is, and writes it from then on only once it holds the words, so a panel that
+# never comes up leaves it as it was. An ask opens on its own question: a panel kept on this pane stays for later.
 kept=''; { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1
 # The folder the answer is for (#1344) and the claude (#2875), read before the panel's first paint: a resumed
 # panel's are the ones it was opened on. One that holds only an answer or a filled form has none, as the

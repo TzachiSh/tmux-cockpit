@@ -2501,9 +2501,14 @@ pub fn run(app: &mut App) -> bool {
         // before the first look, which already reads the tty into crossterm's queue
         crate::backend::flush_input();
     }
+    // the pane's kept file, which this panel writes as it goes (#3428), on a thread of its own
+    let kept_file = app.kept_file.clone();
+    let mut saver = kept_file.clone().map(super::save::Saver::start);
     // a dead tty writes no action; the claude child goes with us by PDEATHSIG
     let opened = crate::backend::open_input(|| {
         let _ = crate::backend::mouse(false);
+        // the last write is the hangup's: one under way ends first, and no later one starts
+        super::save::stop();
         // #2900: the draft the loop holds in memory, in one bounded write
         if let Some(Err(e)) = super::action::keep_once() {
             crate::data::log(&format!("the draft could not be kept at the hangup, so it is lost: {e}"));
@@ -2536,10 +2541,12 @@ pub fn run(app: &mut App) -> bool {
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
-    // the pane's kept file, which this panel writes as it goes (#3428)
-    let kept_file = app.kept_file.clone();
     super::action::keep_at(kept_file.clone());
-    let mut saver = super::save::Saver::default();
+    // work that came with no key, as a refused send's, is saved too
+    if let Some(saver) = &mut saver {
+        saver.touch(ms());
+    }
+    let mut ticked = false;
     let (mut sign, mut handed) = ("", false);
     let mut heading = Default::default();
     let mut pace = Pace::default();
@@ -2576,21 +2583,34 @@ pub fn run(app: &mut App) -> bool {
         }
         // held in memory as it is after each event, for a hangup and the exit, and written at a pause
         let keep = keep_to.clone().and_then(|path| super::action::Keep::of(app, path));
-        if app.ticks() {
-            saver.touch(ms());
+        // also in the turn in which a call ends: its answer came with no key
+        let ticks = app.ticks();
+        if let Some(saver) = &mut saver {
+            if ticks || ticked {
+                saver.touch(ms());
+            }
+            let of = |at| match &keep {
+                Some(k) => k.file(at).map(Some).ok_or("it is more than a file keeps"),
+                None => Ok(None),
+            };
+            if !app.quit
+                && let Some(why) = saver.save(of, ms(), super::action::clock())
+            {
+                app.say_too(super::app::Level::Error, why);
+            }
         }
-        if !app.quit
-            && let Some(to) = &kept_file
-            && let Some(why) = saver.save(to, |at| keep.as_ref().and_then(|k| k.file(at)), ms(), super::action::clock())
-        {
-            app.say_too(super::app::Level::Error, why);
-        }
+        ticked = ticks;
         if super::action::keep_set(keep) {
             app.unhid_held(kept_file.as_deref());
         }
         app.uncover();
         if app.leaves() {
+            // the hand-over writes last: a save under way ends first
+            super::save::stop();
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());
+            if !app.quit {
+                super::save::go();
+            }
             if app.quit {
                 break;
             }
@@ -2639,9 +2659,13 @@ pub fn run(app: &mut App) -> bool {
         let tick = app.ticks().then(|| ms() + 100);
         // the size that a click put off
         let later = app.press.again_until().filter(|t| *t > now);
-        let tick = tick.into_iter().chain(later).chain(saver.due().filter(|_| !app.quit)).min();
+        let tick = tick
+            .into_iter()
+            .chain(later)
+            .chain(saver.as_ref().and_then(|s| s.due()).filter(|_| !app.quit))
+            .min();
         let next = input.next(&mut app.wait, tick);
-        if matches!(&next, Ok(Some(_))) {
+        if let (Some(saver), Ok(Some(_))) = (&mut saver, &next) {
             saver.touch(ms());
         }
         // a drag whose release got lost is over, so a later one of another drag copies nothing
@@ -2672,6 +2696,8 @@ pub fn run(app: &mut App) -> bool {
     if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
         app.stop();
     }
+    // the exit writes last
+    super::save::stop();
     input.end(reader);
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
     crate::backend::restore(crate::backend::Screen::Stdout, true);

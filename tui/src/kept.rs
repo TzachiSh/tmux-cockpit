@@ -152,7 +152,8 @@ fn words(text: &str) -> &str {
     text.split_once('\0').map_or(text, |(_, words)| words)
 }
 
-/// A write that was interrupted leaves its temporary file: `new.<random>` of the panel's wrapper, and
+/// A write that was interrupted leaves its temporary file: `new.<random>` of the panel's wrapper of before #3470,
+/// which may still hold words and is read until 2027-02-01 with the other old names (#3461), and
 /// `<name>.new.<pid>` of [`crate::board::write_own`]. Those that are [`WAIT`] old go, their words to tmux's paste
 /// list first. True when tmux took any. The caller holds the folder's lock.
 pub fn old_temps(dir: &Path) -> bool {
