@@ -935,7 +935,7 @@ signs
 ♙         Agent: a subagent or a teammate works for it
 ✻         Thinks: between two actions
 ✉2        2 messages of other agents wait for it. The part over the list says what brings them
-· web     behind a name: the agent's project, where two in one session have the same name
+· web     behind a name: the project, when two have the same name
 account ?  cockpit can't tell which account pays. i says why
 wk/       a worktree, a second folder of the project
 5m        for how long, such as waiting or working

@@ -1490,7 +1490,7 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         ));
         all.push((
             Span::styled(format!("{} web", th.g.dot), Style::new().fg(th.meta)),
-            "behind a name: the agent's project, where two in one session have the same name",
+            "behind a name: the project, when two have the same name",
         ));
         all.push((
             Span::styled("account ?", Style::new().fg(th.meta)),
