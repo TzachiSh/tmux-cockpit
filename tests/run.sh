@@ -1267,7 +1267,7 @@ sxl() {                       # the open ask it shows and how many there are, no
 # after the turn lifts no pane to running. Then an idle teammate, which Claude Code lists for the life of its
 # team, holds no pane, and neither does a subagent that ended beside it or a teammate whose turn failed. Esc ends the agent the turn waits for and
 # leaves a shell running. Then two asks at once (#3477), a question and a subagent's Write, from a run of 2.1.358: only the
-# last one that ends takes the wait away, also when it was refused, killed with its agent, or Esc ended it ahead of its batch.
+# last one that ends takes the wait away, not another Write of that agent that needed no yes, also when it was refused, killed with its agent, or Esc ended it ahead of its batch.
 # Then whose ask is over with the turn: only the main thread's. One of an agent that another agent started, or that the turn waits
 # for, which nothing tells apart, waits for a word of its own or a prompt typed in the terminal. Another session's message is none,
 # and with cockpit's mod loaded only the mod's word says so. The asks-child payloads are the real ones with another id.
@@ -1338,6 +1338,7 @@ sub-reconcile asks-stop-agent-runs needs-input Write 1
 session wake-shell-finished needs-input Write 1
 interrupted - needs-input Write 1
 pre-tool asks-agent-pre-tool needs-input Write 1
+post-tool asks-agent-wrote-other needs-input Write 1
 post-tool asks-agent-wrote behind none
 tool-batch asks-agent-batch behind none
 session user-prompt running

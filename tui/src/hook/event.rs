@@ -205,6 +205,8 @@ pub struct PostToolUse<'a> {
     pub caller: Caller,
     #[serde(borrow, deserialize_with = "object")]
     pub tool_input: Option<ToolInput<'a>>,
+    #[serde(skip)]
+    pub input: Option<&'a RawValue>,
     #[serde(borrow, deserialize_with = "object")]
     pub tool_response: Option<TaskStopResponse<'a>>,
 }
@@ -291,6 +293,8 @@ pub struct PostToolUseFailure<'a> {
     pub caller: Caller,
     #[serde(borrow, deserialize_with = "object")]
     pub tool_input: Option<AskInput<'a>>,
+    #[serde(skip)]
+    pub input: Option<&'a RawValue>,
     #[serde(deserialize_with = "lenient")]
     pub is_interrupt: Option<bool>,
 }
@@ -398,7 +402,7 @@ pub enum Began<'a> {
     Task(&'a str),
 }
 
-/// [`UserPromptSubmit::began`] on the raw JSON string of a prompt. A mod's name that is not plain makes it no frame.
+/// [`UserPromptSubmit::began`] on the raw JSON string of a prompt. A mod's name that is not plain gives [`Began::Unread`].
 fn began(prompt: &str) -> Began<'_> {
     let helpers = |open: &str| {
         let ids = prompt
@@ -422,7 +426,10 @@ fn began(prompt: &str) -> Began<'_> {
         id.and_then(|(id, _)| plain_id_str(id)).map_or(Began::Unread, Began::Task)
     } else {
         let name = text.strip_prefix("The ").and_then(|r| r.split_once(" plugin sent a message:\\n"));
-        name.and_then(|(n, _)| plain_id_str(n)).map_or(Began::NoFrame, Began::Plugin)
+        match name {
+            Some((n, _)) if !n.contains("\\n") => plain_id_str(n).map_or(Began::Unread, Began::Plugin),
+            _ => Began::NoFrame,
+        }
     }
 }
 
@@ -607,6 +614,7 @@ fn named<'a>(m: &Members<'a>, head: &Head<'a>, events: &[Event]) -> Result<Body<
         Some(Event::UserPromptExpansion) => Body::UserPromptExpansion(typed(m).map_err(fault)?),
         Some(Event::CwdChanged) => Body::CwdChanged(typed(m).map_err(fault)?),
         Some(Event::PostToolUseFailure) => Body::PostToolUseFailure(PostToolUseFailure {
+            input: m.get("tool_input"),
             caller: caller(m),
             ..typed(m).map_err(fault)?
         }),
@@ -650,6 +658,7 @@ fn post<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
         e.tool_input = Some(typed(&Members::of(t)).map_err(fault)?);
     }
     e.caller = caller(m);
+    e.input = m.get("tool_input");
     Ok(Body::PostToolUse(e))
 }
 
@@ -698,6 +707,7 @@ mod tests {
                 "The cockpit-events plugin sent a message:\n1 message waits from an agent".into(),
                 r#"Plugin("cockpit-events")"#,
             ),
+            ("The my.mod plugin sent a message:\nGo on.".into(), "Unread"),
             ("fix the tests".into(), "NoFrame"),
             ("The plugin sent a message:\nwhy?".into(), "NoFrame"),
             ("what does <task-notification>\n<task-id>b1</task-id> mean?".into(), "NoFrame"),

@@ -139,11 +139,10 @@ A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn. Nothing hands it
 over earlier, `prefix r` included.
 
-Esc on a permission prompt fires no `Stop` either, and the idle `off` is
-refused on `needs-input`, so the `!` stayed until the next prompt. With the
-Claude mod, that turn's end clears an ask whose key is the main thread's. An
-ask with another agent's key or none stays (#1332, [docs/mod.md](../mod.md)).
-Without the mod the `!` still stays until the next prompt.
+Esc on a permission prompt or a question fires no `Stop` either. The `PostToolBatch` of that call ends the ask, and with the
+Claude mod the turn's end leaves the pane idle, or `behind` while something still runs (#1332, [docs/mod.md](../mod.md)).
+Without the mod the pane reads `running` until the idle notification or the next prompt. An ask of another agent
+stays ([whose](../how-it-works.md#the-ask-on-a-waiting-pane)).
 
 ## What the core does with each kind
 

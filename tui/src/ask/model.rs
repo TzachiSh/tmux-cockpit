@@ -44,11 +44,13 @@ pub fn parse(use_id: &str, input: &Value) -> Option<Ask> {
 
 /// The tool whose call hands in a finished plan.
 pub const PLAN: &str = "ExitPlanMode";
+/// The tool that asks questions.
+pub const ASK: &str = "AskUserQuestion";
 
 /// The ask `use_id` that the call of the tool `name` makes. `None` for another tool, and for an input it cannot read.
 pub fn read(name: &str, use_id: &str, input: &Value) -> Option<Ask> {
     match name {
-        "AskUserQuestion" => parse(use_id, input),
+        ASK => parse(use_id, input),
         PLAN => Some(Ask {
             use_id: use_id.to_string(),
             questions: vec![Question {
