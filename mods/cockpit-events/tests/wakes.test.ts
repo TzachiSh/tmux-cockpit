@@ -64,6 +64,7 @@ function world($: Engine, on: On, start?: unknown) {
   const deletes: string[] = []
   const queued: string[] = []
   const prompts: string[] = []
+  const context: (readonly string[] | undefined)[] = []
   const logs: unknown[] = []
   const answers: Beneath[] = []
   const swaps: ({ skip: string } | 'reject')[] = []
@@ -75,7 +76,18 @@ function world($: Engine, on: On, start?: unknown) {
   const ids = { now: SID }
   // cockpit-msg beneath: what it prints for each verb, and each run's verb with its message's id.
   // `isStopped` is a session after Esc, which drops what a mod submits. Only a pane asks the board.
-  const board = { pane: undefined as string | undefined, back: '{}', seen: '{}', runs: [] as string[], isStopped: false }
+  // `look` is what tmux says of the pane: how many messages wait, and 1 when it takes wakes. `until`
+  // holds the answer to `back`.
+  const board = {
+    pane: undefined as string | undefined,
+    look: '0 1',
+    back: '{}',
+    seen: '{}',
+    runs: [] as string[],
+    isStopped: false,
+    isRefused: false,
+    until: undefined as Promise<void> | undefined,
+  }
   const hold = { delete: false, set: false }
   let letDelete = () => {}
   let reachDelete = () => {}
@@ -145,15 +157,19 @@ function world($: Engine, on: On, start?: unknown) {
   }
   on('session.receive', (_, e) => deliver(e))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: '41' } }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     const verb = e.argv[1] ?? ''
     if (e.argv[0]?.endsWith('/cockpit-msg')) board.runs.push([verb, ...e.argv.slice(4)].join(' '))
-    const stdout = verb === 'back' ? board.back : verb === 'seen' ? board.seen : ''
+    if (verb === 'back') await board.until
+    const stdout =
+      verb === 'back' ? board.back : verb === 'seen' ? board.seen : e.argv[0] === 'tmux' ? board.look : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', (_, e) => {
     if (board.isStopped && e.origin?.kind === 'plugin') return { drop: 'the session was stopped' }
+    if (board.isRefused) return { drop: 'a hook refused it' }
     prompts.push(e.text)
+    context.push(e.context)
     return { text: e.text }
   })
   on('ui.log', (_, e) => {
@@ -166,11 +182,20 @@ function world($: Engine, on: On, start?: unknown) {
   on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? board.pane : undefined }))
   const wake = (more: Partial<SessionReceiveInput> = {}) =>
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
-  const typed = (origin: PromptOrigin = { kind: 'composer' }) =>
-    $.prompt.submit({ text: 'go on', wait: false, origin })
+  const typed = (origin: PromptOrigin = { kind: 'composer' }, more: { command?: { name: string; args: string }; turnId?: string } = {}) =>
+    $.prompt.submit({ text: 'go on', wait: false, origin, ...more })
   const letGo = () => release()
   // The kit raises no session.start of its own: a test that needs one raises it here.
   const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  // A main turn that begins with the text `began`, '' for none of the prompts, and ends for `reason`.
+  let turns = 0
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const turn = async (began = 'go on', reason: 'answer' | 'aborted' = 'answer') => {
+    const turnId = `t${++turns}`
+    await $.turn.start({ text: began, turnId })
+    await $.turn.complete({ reason, answer: 'ok', durationMs: 1, isAborted: reason === 'aborted', turnId })
+  }
   const ended = (reason: SessionEndReason = 'prompt_input_exit', sessionId = SID) =>
     $.session.end({ reason, sessionId, resume: { id: sessionId } })
   // A swap of the kind `input` asks for, which core refuses with `answer`.
@@ -217,6 +242,7 @@ function world($: Engine, on: On, start?: unknown) {
     deletes,
     queued,
     prompts,
+    context,
     logs,
     answers,
     fail,
@@ -227,6 +253,7 @@ function world($: Engine, on: On, start?: unknown) {
     wake,
     typed,
     started,
+    turn,
     ended,
     loaded,
     direct,
@@ -733,83 +760,157 @@ test('message: an agent that comes back gets one line for all that waited, and i
     const w = world($, on)
     const clock = mock.clock(on)
     w.board.pane = '%1'
-    w.board.back = JSON.stringify({ isEarly: true, text: WAITING, ids: [MSG, OTHER] })
+    w.board.back = JSON.stringify({ text: WAITING, ids: [MSG, OTHER] })
     await w.started()
     await clock.settle()
     expect(w.prompts).toEqual([WAITING])
-    expect(w.board.runs).toEqual(['back', `told ${MSG} ${OTHER}`])
+    expect(w.board.runs).toEqual(['back'])
     expect(w.store.get(KEY)).toBe(1)
-    // with no address yet, what is sent until the next prompt is asked for after it
-    w.board.back = '{}'
+  })
+
+// #3473: what waits is looked up in the pane, so it does not matter who stored it, and when.
+test('message: what waits goes along with the prompt of its person, told once, and with nothing there no program runs',
+  async ($, on) => {
+    const w = world($, on, 0)
+    const clock = mock.clock(on)
+    w.board.pane = '%1'
     await w.typed()
     await clock.settle()
-    expect(w.board.runs.slice(2)).toEqual(['back'])
+    expect([w.context, w.board.runs]).toEqual([[undefined], []])
+    Object.assign(w.board, { look: '2 1', back: JSON.stringify({ text: WAITING, ids: [MSG, OTHER], notices: [MSG] }) })
+    // from a phone too
+    await w.typed({ kind: 'bridge' })
+    await clock.settle()
+    expect(w.prompts).toEqual(['go on', 'go on'])
+    expect([w.context[1], w.board.runs]).toEqual([[WAITING], ['back']])
+    expect(w.store.get(KEY)).toBe(0)
+    // stopped with Esc, refused by a hook: not told after all
+    await w.turn('go on', 'aborted')
+    await clock.settle()
+    w.board.isRefused = true
+    await w.typed()
+    await clock.settle()
+    expect(w.board.runs.slice(1)).toEqual([`untold ${MSG} ${OTHER}`, 'back', `untold ${MSG} ${OTHER}`])
+    // answered: its notice is read, and the board names no more
+    w.board.isRefused = false
+    await w.typed()
+    w.board.look = '0 1'
+    await w.turn()
+    await clock.settle()
+    expect(w.board.runs.slice(4)).toEqual(['back', `heard ${MSG} ${OTHER}`])
   })
 
-test('message: an agent that is closed wakes its writers, and notices that wait together wake their writer once',
+// A prompt can end with no turn, as after an Esc before its turn or for /cost, and another turn can come first.
+// The line then counts as not told, so it may come twice, and is never lost.
+test('message: only the answer of the turn that began with its own prompt takes a line', async ($, on) => {
+  const w = world($, on, 0)
+  const clock = mock.clock(on)
+  Object.assign(w.board, {
+    pane: '%1', look: '1 1', back: JSON.stringify({ text: WAITING, ids: [MSG], notices: [MSG] }),
+  })
+  const runs = async () => {
+    await clock.settle()
+    return w.board.runs.splice(0)
+  }
+  await w.typed()
+  expect(await runs()).toEqual(['back'])
+  // no turn came: the same words are sent again
+  await w.typed()
+  expect([await runs(), w.context]).toEqual([[`untold ${MSG}`, 'back'], [[WAITING], [WAITING]]])
+  // a wake's turn came first
+  await w.turn('Another Claude session sent a message: go on')
+  expect(await runs()).toEqual([`untold ${MSG}`])
+  await w.typed()
+  await w.turn()
+  expect(await runs()).toEqual(['back', `heard ${MSG}`])
+  // the same words twice: the first without the line, and its turn leaves the line of the second alone
+  w.board.look = '0 1'
+  await w.typed()
+  w.board.look = '1 1'
+  await w.typed()
+  await w.turn()
+  expect(await runs()).toEqual(['back', `untold ${MSG}`])
+  // one that the mod forgot, as after a reload
+  w.board.back = JSON.stringify({ notices: [OTHER] })
+  await w.typed()
+  expect(await runs()).toEqual(['back', `untold ${OTHER}`])
+})
+
+test('message: a prompt waits for the line one second at most, and the line then counts as not told', async ($, on) => {
+  const w = world($, on, 0)
+  const clock = mock.clock(on)
+  let answer = () => {}
+  Object.assign(w.board, {
+    pane: '%1',
+    look: '1 1',
+    back: JSON.stringify({ text: WAITING, ids: [MSG] }),
+    until: new Promise<void>(done => (answer = done)),
+  })
+  const sent = w.typed()
+  await clock.advance(999)
+  expect(w.prompts).toEqual([])
+  await clock.advance(1)
+  await sent
+  expect([w.prompts, w.context]).toEqual([['go on'], [undefined]])
+  answer()
+  await clock.settle()
+  expect(w.board.runs).toEqual(['back', `untold ${MSG}`])
+})
+
+// A queued prompt can be taken back, and a line beside it would be gone with it.
+test('message: a command and a prompt sent during a turn take no line, and the end of the turn tells', async ($, on) => {
+  const w = world($, on, 0)
+  const clock = mock.clock(on)
+  w.board.pane = '%1'
+  await w.started()
+  await clock.settle()
+  Object.assign(w.board, { look: '1 1', back: JSON.stringify({ text: WAITING, ids: [MSG], notices: [MSG] }) })
+  await w.typed({ kind: 'composer' }, { command: { name: 'cost', args: '' } })
+  await w.typed({ kind: 'composer' }, { turnId: 't' })
+  await clock.settle()
+  expect([w.context, w.board.runs]).toEqual([[undefined, undefined], ['back']])
+  await w.turn('')
+  await clock.settle()
+  expect([w.prompts, w.board.runs]).toEqual([['go on', 'go on', WAITING], ['back', 'back notices']])
+})
+
+test('message: the end of a turn tells of a notice alone, below the limit, and never in a session with no person',
   async ($, on) => {
-    const w = world($, on)
+    const w = world($, on, 0)
     const clock = mock.clock(on)
-    const notice = (words: string) => `Cockpit, not the user: ${words}`
-    const sent: string[] = []
-    const files: Record<string, string> = {}
-    on('fs.read', (_, e) => {
-      const text = files[e.path]
-      if (text === undefined) throw new Error('no such file')
-      return { value: text }
-    })
-    on('turn.complete', (_, e) => ({ text: e.answer }))
-    on('session.send', (_, e) => {
-      sent.push(`${e.to} ${e.text}`)
-      return { isDelivered: true }
-    })
-    Object.assign(w.board, { pane: '%1', back: '{"closing":"/m/closing.json"}' })
+    const turn = async () => {
+      await w.turn(`The cockpit-events plugin sent a message:\n${WAITING}\n\nIts frame.`)
+      await clock.settle()
+    }
+    Object.assign(w.board, { pane: '%1', look: '1 1' })
+    await turn()
+    expect(w.board.runs).toEqual([])
     await w.started()
     await clock.settle()
-    // nothing waited: no program runs for the end and nobody is woken
-    await w.ended()
-    expect([w.board.runs, sent]).toEqual([['back'], []])
-    files['/m/closing.json'] = JSON.stringify([{ to: 'uds:/s/7.sock', text: 'a' }, { to: 'uds:/s/8.sock', text: 'b' }])
-    await w.ended()
-    expect([w.board.runs, sent]).toEqual([['back'], ['uds:/s/7.sock a', 'uds:/s/8.sock b']])
-    // the other side
-    await w.started()
-    await clock.settle()
-    w.board.runs.length = 0
-    w.board.seen = JSON.stringify({ text: notice('two were closed.'), ids: [MSG, OTHER] })
-    await w.wake({ text: WAKE.replace(/Scout.*/, notice(`Docs was closed. (message ${MSG})`)) })
-    expect(w.queued).toEqual([WAKE.replace(/Scout.*/, notice('two were closed.'))])
-    expect(w.board.runs).toEqual([`seen ${MSG}`, `told ${MSG} ${OTHER}`])
-    // read once a turn answered: a stopped one may not have taken the line
-    const turn = (reason: 'answer' | 'aborted') =>
-      $.turn.complete({ reason, answer: 'ok', durationMs: 1, isAborted: reason === 'aborted', turnId: 't' })
-    await turn('aborted')
-    await clock.settle()
-    expect(w.board.runs).toHaveLength(2)
-    await turn('answer')
-    await turn('answer')
-    await clock.settle()
-    expect(w.board.runs.slice(2)).toEqual([`heard ${MSG} ${OTHER}`])
-    // one told before the mod was loaded again, which forgot it
-    w.board.back = JSON.stringify({ notices: [MSG] })
-    await w.started()
-    await clock.settle()
-    await turn('answer')
-    await clock.settle()
-    expect(w.board.runs.slice(3)).toEqual(['back', `heard ${MSG}`])
+    w.board.back = JSON.stringify({ text: WAITING, ids: [MSG], notices: [MSG] })
+    await turn()
+    expect(w.board.runs).toEqual(['back', 'back notices'])
+    expect([w.prompts, w.store.get(KEY)]).toEqual([[WAITING], 1])
+    w.board.look = '0 1'
+    await turn()
+    expect(w.board.runs.slice(2)).toEqual([`heard ${MSG}`])
+    // at the limit nothing is told. Once the person typed, the end of a turn is as a start
+    w.store.set(KEY, 3)
+    w.board.look = '1 0'
+    await turn()
+    w.store.set(KEY, 0)
+    await turn()
+    expect(w.board.runs.slice(3)).toEqual(['full', 'back'])
   })
 
-test('message: a line dropped after Esc comes after the next prompt the person sends', async ($, on) => {
+test('message: a line dropped after Esc counts as not told and comes with the next prompt', async ($, on) => {
   const w = world($, on)
   const clock = mock.clock(on)
-  Object.assign(w.board, { pane: '%1', back: JSON.stringify({ text: WAITING, ids: [MSG] }), isStopped: true })
+  Object.assign(w.board, { pane: '%1', look: '1 1', back: JSON.stringify({ text: WAITING, ids: [MSG] }), isStopped: true })
   await w.started()
   await clock.settle()
   expect(w.prompts).toEqual([])
-  expect(w.board.runs).toEqual(['back'])
-  w.board.isStopped = false
+  expect(w.board.runs).toEqual(['back', `untold ${MSG}`])
   await w.typed()
-  await clock.settle()
-  expect(w.prompts).toEqual(['go on', WAITING])
-  expect(w.board.runs).toEqual(['back', 'back', `told ${MSG}`])
+  expect([w.prompts, w.context]).toEqual([['go on'], [[WAITING]]])
 })

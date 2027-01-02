@@ -1671,7 +1671,7 @@ must be a pane id, `%N`, and `--session` must be the session that pane publishes
 | `cockpit-msg list --session <id>` | the unread messages, oldest first, and those of one second in the order their envelopes were written: `<msg_id>`, the sender's name and the summary, split by tabs |
 | `cockpit-msg read --session <id> <msg_id>` | the body, and marks the message read |
 | `cockpit-msg send --session <id> <to> <summary>`, the body on stdin | stores the message. It wakes nobody, as only the mod can |
-| `call`, `back`, `seen`, `told`, `heard`, `full` | the mod's own: one call of the tool, its return, whether a message needs no wake any more, the messages it told, the notices a turn took, its limit |
+| `call`, `back`, `seen`, `told`, `untold`, `heard`, `full` | the mod's own: one call of the tool, the line for what waits, which marks each message it names as told (`back notices`: notices alone), whether a message needs no wake any more, the messages it told, those whose line did not get in, the notices a turn took, its limit |
 
 `<to>` is a name or a session id that `who` lists (#1668, #3064). An id wins over a name of that form. Names
 are compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. A bare name
@@ -1742,7 +1742,7 @@ unsets the mark, whatever process it names. Auto mode restarts through `accounts
 sets none. The time is UTC to the second, so
 Claude Code does not drop a later note as a repeat. A resume in the same process, a resume whose hook names
 no process, and a `/clear` get no such sentence, nor do `startup`, `compact` and `fork`. Messages that wait are
-not in the note: the mod tells of them in one line ([mod.md](../mod.md#an-agent-that-comes-back)). The
+not in the note: the mod tells of them in one line ([mod.md](../mod.md#when-an-agent-is-told)). The
 dispatcher makes the note once the writes are in, while the pane publishes the new id. When it cannot be
 made, the session verb fails with why.
 
@@ -1802,10 +1802,9 @@ rule with a tmux stub and on a private server.
 - `msg/<to>/read/<msg_id>` is the empty marker of a message `<to>` has read. Each message has
   its own, since messages are read by id in any order.
 - `msg/<to>/told/<msg_id>.<claude>` is the empty marker that the message was told to one claude
-  process, so that two wakes for it wake once.
+  process, so that two wakes for it wake once. It goes when the line that told it did not get in.
 - `msg/<to>/name/<msg_id>` holds the name that the message was sent to, for a notice when that agent is closed.
 - `msg/<to>/notice/<msg_id>` marks a message as such a notice: how many messages were unread and the closed agent's name.
-- `msg/<id>/closing.json` holds the wakes for the notices of a closed session, which its mod sends. The next start removes it.
 - `msg/<new>.prev` is a `/clear`'s link from the new session's inbox to the old one's: the old
   session id and a newline (#2676).
 

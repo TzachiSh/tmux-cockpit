@@ -45,8 +45,6 @@ pub(crate) const UNREAD: &str = "@cockpit_unread";
 /// How long [`back`] waits for the SessionStart hook to give the pane its session, which may run after the
 /// mod's own start.
 const HOOK_WAIT: Duration = Duration::from_secs(5);
-/// In the folder of a session that was closed: the wakes for its notices ([`closed`]), which its mod sends.
-const CLOSING: &str = "closing.json";
 /// How a line of cockpit's own begins, so no agent takes it for the user's.
 const OURS: &str = "Cockpit, not the user:";
 /// The most bytes of an agent's name in a notice, which leaves its line under [`SUMMARY_MAX`].
@@ -125,19 +123,21 @@ enum Cmd {
     Call {
         session: String,
     },
-    /// the mod's: it is loaded and lets wakes through ([`back`])
+    /// the mod's: it lets wakes through and asks what waits ([`back`])
     Back {
         session: String,
+        only_notices: bool,
     },
     /// the mod's: whether a wake of this message is one too many ([`seen`])
     Seen {
         session: String,
         id: String,
     },
-    /// the mod's: these messages were told ([`told`])
+    /// the mod's: the wakes of these messages came in, or the line for them did not ([`mark_told`])
     Told {
         session: String,
         ids: Vec<String>,
+        is_told: bool,
     },
     /// the mod's: a turn took the line of these notices ([`heard`])
     Heard {
@@ -172,7 +172,9 @@ fn exit_code(done: Result<(), Fail>) -> (i32, Option<String>) {
 
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let verbs = ["who", "list", "read", "send", "call", "back", "seen", "told", "heard", "full"];
+    let verbs = [
+        "who", "list", "read", "send", "call", "back", "seen", "told", "untold", "heard", "full",
+    ];
     Ok(match a[..] {
         ["who"] => Cmd::Who,
         [verb, "--session", session, ref rest @ ..] => {
@@ -189,14 +191,22 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
                     summary: summary.to_string(),
                 },
                 ("call", []) => Cmd::Call { session },
-                ("back", []) => Cmd::Back { session },
+                ("back", []) => Cmd::Back {
+                    session,
+                    only_notices: false,
+                },
+                ("back", ["notices"]) => Cmd::Back {
+                    session,
+                    only_notices: true,
+                },
                 ("seen", [id]) => Cmd::Seen {
                     session,
                     id: id.to_string(),
                 },
-                ("told", ids) if !ids.is_empty() => Cmd::Told {
+                ("told" | "untold", ids) if !ids.is_empty() => Cmd::Told {
                     session,
                     ids: ids.iter().map(|id| id.to_string()).collect(),
+                    is_told: verb == "told",
                 },
                 ("heard", ids) if !ids.is_empty() => Cmd::Heard {
                     session,
@@ -260,9 +270,9 @@ fn run(args: &[String], w: &dyn World, input: &mut dyn Read, out: &mut dyn Write
                 .map_err(|e| format!("cannot read the call: {e}"))?;
             call(w, &me, &text, &mut print)?;
         }
-        Cmd::Back { session } => print(&format!("{}\n", back(w, &session)?))?,
+        Cmd::Back { session, only_notices } => print(&format!("{}\n", back(w, &session, only_notices)?))?,
         Cmd::Seen { session, id } => print(&format!("{}\n", seen(w, &session, &id)?))?,
-        Cmd::Told { session, ids } => told(w, &session, &ids)?,
+        Cmd::Told { session, ids, is_told } => mark_told(w, &session, &ids, is_told)?,
         Cmd::Heard { session, ids } => heard(w, &session, &ids)?,
         Cmd::Full { session } => full(w, &session)?,
     }
@@ -653,25 +663,22 @@ fn own_as(w: &dyn World, me: &str, wait: Duration) -> Result<Own, String> {
 struct Own {
     pane: String,
     claude: String,
-    /// the pane holds where this claude takes messages
-    addressed: bool,
 }
 
 /// One read of [`own_as`], and whether the hooks were there.
 fn own(w: &dyn World, me: &str) -> Result<(Own, bool), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
-    let fields = format!("#{{pane_pid}}\u{1f}#{{pid}}\u{1f}#{{@cockpit_session}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{{SOCKET}}}");
-    let read = crate::layout::pane_read("mail read", &pane, &fields)?;
+    let fields = "#{pane_pid}\u{1f}#{pid}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_claude_pid}";
+    let read = crate::layout::pane_read("mail read", &pane, fields)?;
     let read = read.ok_or_else(|| format!("pane {pane} is gone"))?;
     let of: Vec<&str> = read.split('\u{1f}').collect();
-    let [pane_pid, server, session, named, socket] = of[..] else {
+    let [pane_pid, server, session, named] = of[..] else {
         return Err(format!("cannot read pane {pane}"));
     };
     let claude = agents::claude_pid().and_then(|p| agents::hook_mark(&agents::proc_root(), &p, pane_pid, server));
     let claude = claude.ok_or("no CLAUDE_PID names the claude this runs under")?;
     let is = sid_hex(session).as_deref() == Some(me) && named == claude;
-    let addressed = socket.strip_prefix(&claude).is_some_and(|s| s.starts_with(' '));
-    Ok((Own { pane, claude, addressed }, is))
+    Ok((Own { pane, claude }, is))
 }
 
 fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
@@ -680,34 +687,30 @@ fn say_mail(pane: &str, claude: &str, word: &str) -> Result<(), String> {
     set.map(drop).map_err(|e| format!("cannot write {MAIL}: {e}"))
 }
 
-/// The mod came back: it was loaded, its session changed, or the person typed after its limit. The pane says that it
-/// takes wakes, and the answer is one JSON object: the one line for all that waits and was not told to this session in
-/// this process, with their ids for [`told`], or nothing. `notices` are all that are not read, told here or not, for [`heard`]: a mod that was
-/// loaded again forgot which it told. The mod submits it as a prompt, as Claude Code sends no message
-/// to the own session. `closing` is the file in which the mod finds the wakes to send when this session is closed
-/// ([`closed`]). One of an earlier end goes, as the session is open again. `isEarly` says that no send can wake this claude yet, as one that ran before cockpit kept its
-/// address: the mod asks again after the next prompt, whose hook keeps it.
-fn back(w: &dyn World, me: &str) -> Result<Value, String> {
-    let Own { pane, claude, addressed } = own_as(w, me, HOOK_WAIT)?;
+/// The mod asks what waits: it was loaded, its session changed, or the pane says that messages wait as a prompt comes or
+/// a turn ends. The pane says that it takes wakes, and the answer is one JSON object: the one line for all that waits
+/// and was not told to this session in this process, with their ids, or nothing. They count as told from here on, so
+/// nothing tells of them twice, and the mod takes that back ([`mark_told`]) when its line did not get in. `notices` are
+/// all notices that are not read, told here or not, for [`heard`]: a mod that was loaded again forgot which it told. With
+/// `only_notices` the line is for those alone, as the person may have refused the wake of a message.
+fn back(w: &dyn World, me: &str, only_notices: bool) -> Result<Value, String> {
+    let Own { pane, claude } = own_as(w, me, HOOK_WAIT)?;
     say_mail(&pane, &claude, "open")?;
     count(w, me);
     let (panes, mut rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let inbox = root.join("msg").join(me);
-    let closing = inbox.join(CLOSING);
-    let _ = std::fs::remove_file(&closing);
-    let dir = inbox.join("told");
-    let mut answer = json!({ "closing": closing.to_string_lossy() });
+    let mut answer = json!({});
     let unheard: Vec<&str> = rows.iter().filter(|r| r.notice.is_some()).map(|r| r.id.as_str()).collect();
     if !unheard.is_empty() {
         answer["notices"] = json!(unheard);
     }
-    rows.retain(|r| !dir.join(told_name(&r.id, &claude)).exists());
-    if !addressed {
-        answer["isEarly"] = true.into();
-    }
+    rows.retain(|r| (r.notice.is_some() || !only_notices) && !inbox.join("told").join(told_name(&r.id, &claude)).exists());
     if rows.is_empty() {
         return Ok(answer);
+    }
+    for r in &rows {
+        put_told(&inbox, &r.id, &claude)?;
     }
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     let (notices, rest): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|r| r.notice.is_some());
@@ -723,38 +726,42 @@ fn told_name(id: &str, claude: &str) -> String {
     format!("{id}.{:016x}", crate::panel::prompts::fnv(claude))
 }
 
-/// Whether message `id` needs no wake any more: it was told to this session in this process, or it is read or gone. It
-/// writes nothing, as Claude Code can still hold the wake for the person, who may not let it in. It answers one JSON
-/// object: `isTold`, or nothing for a wake that may pass as it is. For a notice it has the line and the ids of all that
-/// wait, so agents that close together wake their writer once.
+fn put_told(inbox: &Path, id: &str, claude: &str) -> Result<(), String> {
+    own_leaf(inbox, euid())?;
+    own_dir(&inbox.join("told"), euid())?;
+    put(&inbox.join("told"), &told_name(id, claude), b"").map(drop)
+}
+
+/// Whether message `id` needs no wake any more, `{"isTold":true}`, or `{}`: it was told to this session in this process,
+/// or it is read or gone. It writes nothing, as Claude Code can still hold the wake for the person, who may not let it in.
 fn seen(w: &dyn World, me: &str, id: &str) -> Result<Value, String> {
     let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
-    let dir = root.join("msg").join(me).join("told");
-    let is_told = |id: &str| dir.join(told_name(id, &claude)).exists();
-    if rows.iter().all(|r| r.id != id) || is_told(id) {
+    let told = root.join("msg").join(me).join("told").join(told_name(id, &claude));
+    if rows.iter().all(|r| r.id != id) || told.exists() {
         return Ok(json!({ "isTold": true }));
     }
-    let notices: Vec<&Row> = rows.iter().filter(|r| r.notice.is_some() && !is_told(&r.id)).collect();
-    if notices.iter().all(|r| r.id != id) {
-        return Ok(json!({}));
-    }
-    let ids: Vec<&str> = notices.iter().map(|r| r.id.as_str()).collect();
-    Ok(json!({ "text": format!("{OURS} {}", closed_line(&notices)), "ids": ids }))
+    Ok(json!({}))
 }
 
-/// The wake of each message of `ids`, or the line for them, is queued for this session: a marker for each that still
-/// waits, and one that is there already stays.
-fn told(w: &dyn World, me: &str, ids: &[String]) -> Result<(), String> {
+/// Each message of `ids` that still waits was told to this session in this process. With `is_told` off it was not after
+/// all: the prompt with its line never got in, or no turn answered it, so the next line names it again.
+fn mark_told(w: &dyn World, me: &str, ids: &[String], is_told: bool) -> Result<(), String> {
     let claude = own_as(w, me, Duration::ZERO)?.claude;
     let (_, rows) = unread_mail(w, me)?;
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let inbox = root.join("msg").join(me);
     for r in rows.iter().filter(|r| ids.contains(&r.id)) {
-        own_leaf(&inbox, euid())?;
-        own_dir(&inbox.join("told"), euid())?;
-        put(&inbox.join("told"), &told_name(&r.id, &claude), b"")?;
+        if is_told {
+            put_told(&inbox, &r.id, &claude)?;
+            continue;
+        }
+        let mark = inbox.join("told").join(told_name(&r.id, &claude));
+        match std::fs::remove_file(&mark) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("cannot remove {}: {e}", shown(&mark))),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -795,24 +802,15 @@ fn closed_words(name: &str, n: usize) -> String {
     format!("{name} was closed with {n} of your messages unread. It gets {them} when that conversation is resumed.")
 }
 
-/// The SessionEnd hook's part (#3406): `session` was closed in `pane`. Each agent that wrote a message it did not read
-/// gets a notice, and the wakes for them go into [`CLOSING`], which its mod reads right after the hook, as only a mod can
-/// send one. With no unread message it asks tmux nothing and writes nothing.
+/// The SessionEnd hook's part (#3406): `session` was closed in `pane`, and each agent that wrote a message it did not read
+/// gets a notice. Nobody is woken: Claude Code has taken down this claude's inbox by then, and no hook can send
+/// (#3473). The writer's own mod finds the notice. With no unread message it asks tmux nothing and writes nothing.
 pub(crate) fn closed(root: &Path, session: &str, pane: Option<&str>) -> Result<(), String> {
-    let Some(me) = sid_hex(session) else { return Ok(()) };
-    let wakes = notices(&Os, root, &me, pane)?;
-    if wakes.is_empty() {
-        return Ok(());
-    }
-    let inbox = root.join("msg").join(&me);
-    let text = json!(wakes.iter().map(|(to, text)| json!({ "to": to, "text": text })).collect::<Vec<_>>());
-    own_leaf(&inbox, euid())?;
-    put(&inbox, CLOSING, text.to_string().as_bytes()).map(drop)
+    sid_hex(session).map_or(Ok(()), |me| notices(&Os, root, &me, pane))
 }
 
-/// The claude of `pane` is gone with no SessionEnd, as after a crash: its notices, before the pane forgets it. No mod is
-/// left to send a wake, so the board alone shows them, until the writer's own mod comes back. It is tried once: after a
-/// failure no writer hears, and the messages stay stored.
+/// The claude of `pane` is gone with no SessionEnd, as after a crash: its notices, before the pane forgets it. It is
+/// tried once: after a failure no writer hears, and the messages stay stored.
 pub(crate) fn crashed(pane: &str) -> Result<(), String> {
     let w = &Os;
     let panes = listed_panes(w)?;
@@ -820,25 +818,24 @@ pub(crate) fn crashed(pane: &str) -> Result<(), String> {
         return Ok(());
     };
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
-    notices(w, &root, &me, Some(pane)).map(drop)
+    notices(w, &root, &me, Some(pane))
 }
 
-/// Stores a notice for each session that wrote to `me` and was not read, and gives the address and the text of each
-/// wake. A notice's id comes from the newest message it is about, so whoever finds the end a second time stores none, and
+/// Stores a notice for each session that wrote to `me` and was not read. A notice's id comes from the newest message it is about, so whoever finds the end a second time stores none, and
 /// a notice that nobody read makes none itself. None while `me` goes on: cockpit restarts it in `pane`, or another pane runs it.
-fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<Vec<(String, String)>, String> {
+fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<(), String> {
     if unread_in(w, root, &[], me)?.iter().all(|r| r.notice.is_some()) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let panes: Vec<PaneDir> = listed_panes(w)?.into_iter().filter(|p| Some(p.id.as_str()) != pane).collect();
     if receivers(&panes).any(|(s, p)| s == me && !p.ended) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let again = concat!("#{?", crate::data::restarting!(), ",1,0}");
     if let Some(p) = pane
         && crate::layout::pane_read("mail read", p, again)?.as_deref() == Some("1")
     {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let live: Vec<String> = receivers(&panes).map(|(s, _)| s).collect();
     let mut writers: Vec<(Row, usize)> = Vec::new();
@@ -858,7 +855,7 @@ fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<V
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "the clock reads before 1970".to_string())?;
     let ts = crate::panel::changes::utc(now.as_secs());
-    let (mut wakes, mut failed) = (Vec::new(), Vec::new());
+    let mut failed = Vec::new();
     for (newest, n) in &writers {
         let to = &newest.from;
         let id: String = newest
@@ -901,12 +898,8 @@ fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<V
         }
         // the writer may go on under another session since, after a /clear
         let runs = |s: &str| s == to || !live.contains(to) && chain(w, &msg, s, &live).is_ok_and(|c| c.contains(to));
-        let Some((heir, p)) = receivers(&panes).find(|(s, p)| !p.ended && runs(s)) else {
-            continue;
-        };
-        count_in(w, root, &panes, &heir);
-        if let Wakes::At(addr) = Wakes::of(p) {
-            wakes.push((format!("uds:{addr}"), format!("{OURS} {text} (message {id})")));
+        if let Some((heir, _)) = receivers(&panes).find(|(s, p)| !p.ended && runs(s)) {
+            count_in(w, root, &panes, &heir);
         }
     }
     if !failed.is_empty() {
@@ -915,7 +908,7 @@ fn notices(w: &dyn World, root: &Path, me: &str, pane: Option<&str>) -> Result<V
             failed.join("; ")
         ));
     }
-    Ok(wakes)
+    Ok(())
 }
 
 /// The mod let its last wake through: senders hear it until the person types there.
@@ -1601,7 +1594,8 @@ pub(crate) fn sweep(root: &Path, now: u64) {
                         kept.insert(id.to_string());
                     }
                 }
-                None if f.ends_with(".new") && older(&file, UNREAD_KEPT) => gone(file),
+                // what a broken send left, or an older cockpit. A folder stays, as this removes files alone
+                None if older(&file, UNREAD_KEPT) => gone(file),
                 None => {}
             }
         }
@@ -1612,7 +1606,6 @@ pub(crate) fn sweep(root: &Path, now: u64) {
             }
         }
         if idle {
-            gone(inbox.join(CLOSING));
             // each goes only when it is empty
             for d in marks.into_iter().chain([inbox.join("read"), inbox]) {
                 let _ = std::fs::remove_dir(d);
@@ -1712,6 +1705,8 @@ mod tests {
         let inbox = t.join("msg").join(&me);
         own_dir(&inbox.join("read"), euid()).unwrap();
         put(&inbox.join("read"), &ids[0], b"").unwrap();
+        // a file that cockpit no longer writes, from before an update
+        put(&inbox, "closing.json", b"[]").unwrap();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let left = || {
             ids.each_ref()
