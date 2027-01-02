@@ -109,14 +109,14 @@ the part over the list names it. Where nobody can tell, it says `account ?`, nev
 account's email. [accounts.md](accounts.md) says what cockpit goes by.
 
 **The branch's pull request.** Behind the branch stands its open pull request, as `pay #12`, or `pay !12` for a merge request of
-GitLab. Claude Code names it in its status line, so this needs [cockpit's status line](install.md), and cockpit asks nobody and
-tells no agent. Claude Code finds it only with a GitHub token, as `gh auth login` saves one
+GitLab. Claude Code names it in its status line, so this needs [cockpit's status line](install.md), and cockpit tells no agent. Claude Code finds it only with a GitHub token, as `gh auth login` saves one
 ([its page](https://code.claude.com/docs/en/interactive-mode#pr-review-status)), and only for the folder its session is in. So an agent
-that was started in the main checkout and works in a worktree through `cd` in its commands has that worktree's branch here, and no number.
+that was started in the main checkout and works in a worktree through `cd` in its commands has that worktree's branch here, and the number
+only from GitHub, as the next part says.
 
 Each pane keeps what its own line said last until its Claude ends, and the newest one in a folder and on its branch counts for all agents
 there. That a branch has none counts only from a pane that named one before, as a Claude that just started has not looked yet. So
-when only an idle agent named it, a merged one stays until that agent's status line is drawn again. A number that a pane holds for one
+when only an idle agent named it, a merged one stays until GitHub says so or that agent's status line is drawn again. A number that a pane holds for one
 branch is not taken for another, as a line right after a switch can still have the old one. So after `git branch -m`, or when a branch moves
 to another folder, that pane shows no number there until a line has none or its Claude ends.
 
@@ -125,9 +125,35 @@ number stands in the list too, before the description, for an agent that shares 
 
 **An agent's own numbers.** Up to 4 pull requests or issues that the agent named with its description stand after its folder, as
 `~/api  #12 #7`, or `acme/web#7` for one of another project ([states.md](reference/states.md#a-pane-an-agent-named)). Cockpit checks
-their form and asks nobody about them. In a project that is not on github.com they have no `#`. The one that the first
+their form when they are named. In a project that is not on github.com they have no `#`. The one that the first
 line shows as its branch's pull request is left out here. In a narrow window the path is cut to 12 columns, and then the last
 numbers go. `i` has all of them, and the list has none.
+
+**What GitHub says.** An open board asks GitHub for the state of the numbers it shows, with your `gh` login. Each then has `open`,
+`merged` or `closed` behind it, and an open pull request the issues it closes, as `pay #12 open, closes #7`. A draft counts as open. In a
+narrow window the issues go first and then `open`. A merged or closed number has its word or doesn't stand there, and it is not in the list.
+A bare number in a fork has no state, as it can be one of the main project.
+
+A branch that no status line has a number for gets its pull request from GitHub too, when the branch was pushed to the remote
+`origin` on github.com. Only a pull request counts whose head is that branch of that project, not of a fork. An open one wins. When
+two fit, or the name has over 20 of them, there is no number. git keeps `origin/<branch>` after the branch is deleted on GitHub, so
+the name alone proves nothing, and the commits have to fit:
+
+| The branch here | An open one shows | A merged or closed one shows |
+|---|---|---|
+| its upstream is `origin/<branch>`, as after `git push -u` | always | until the branch has a new commit. If GitHub's branch is ahead, only after a `git fetch` |
+| pushed without `-u`, with no upstream or `origin`'s default branch | while GitHub has the commit of `origin/<branch>` here, so after another person's push from the next `git fetch` on | never |
+| another upstream, as after `git switch -c pay origin/develop` | never, until `git push -u` | never, until `git push -u` |
+| pushed without `-u` and then rebased, or a clone with no `origin/HEAD` | never, until `git push -u` | never, until `git push -u` |
+
+A merged or closed one that the status line named shows while the branch is at the commit it ended at.
+
+All boards of a computer share one answer and one call in 2 minutes, also after a board was closed. A board asks for the agents of
+its own tmux server only, so with boards open on two servers the numbers of one can wait for a later turn and have no state until
+then. The answer is in `tmux-cockpit/github/` of your cache folder (`$XDG_CACHE_HOME`, else `~/.cache`). Only the board reads it, and
+no agent is told. The board never waits for GitHub. What goes out are the projects' names, the numbers, and the names of branches
+that were pushed. When a call fails, what was known last stands with its age, as `#12 open, as of 14m ago`, and `i` says why.
+`@cockpit_board_github off` stops the calls and takes away all of this.
 
 **The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
 agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web` for a search there,
