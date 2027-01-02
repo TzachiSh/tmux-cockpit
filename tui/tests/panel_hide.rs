@@ -2042,7 +2042,7 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
     ctrl(&mut a, 'u');
     a.paste("/templates");
     came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
-    assert!(names(&a).is_some() && !a.pending);
+    assert_eq!((names(&a), &a.view), (Some(vec!["/templates"]), &View::Compose));
     came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
     came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
     act(&mut a, Do::Reopen);
