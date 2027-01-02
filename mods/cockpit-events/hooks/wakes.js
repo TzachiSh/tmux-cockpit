@@ -1,7 +1,8 @@
 // The receiving half of the wake limit (#1583, epic #1573): this session holds the cockpit wakes
 // other sessions send it to LIMIT since its person last typed (docs/mod.md, "Wake limit"). It also
 // tells the board what its senders hear: that it takes wakes, that it is at its limit, and which
-// messages it was told (#3406). Each is one run of cockpit-msg (message.js).
+// messages it was told (#3406). Each is one run of cockpit-msg (message.js). What waits untold comes
+// as one line with its person's next prompt, and a notice at the end of a turn too (#3473).
 //
 // A wake is a delivery to the main conversation whose origin says the cockpit-events mod of
 // another session sent it. The count is one $.store key, wakeKey(the session's id), which only
@@ -9,7 +10,7 @@
 // when it ends. A prompt the person sends, typed at the terminal, through Remote Control or as a
 // Slack ping, sets it back to 0, and a wake that finds no count is taken.
 import { sessionHex } from './map.js'
-import { ask, wakeUp } from './message.js'
+import { ask } from './message.js'
 
 const LIMIT = 3
 // The words a taken wake is logged with (session.receive's `consumed`).
@@ -27,9 +28,13 @@ export const PERSON = [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'slack-
 const SEEN = 'this session was told of the message already'
 // The message a wake is of. A delivery's text stands in a <cross-session-message> tag, and the sender's
 // summary comes before these words, so they count at the end alone.
-const ONE = /(?:: message read |\(message )([0-9a-f]{32})\)?\s*(?:<\/cross-session-message>\s*)?$/
-// What the board's line for all notices takes the place of in a notice's wake.
-const NOTICE = /Cockpit, not the user: .* \(message [0-9a-f]{32}\)/
+const ONE = /: message read ([0-9a-f]{32})\s*(?:<\/cross-session-message>\s*)?$/
+
+// The longest a prompt waits for the line of what waits, all reads together.
+const LINE_MS = 1000
+const LOOK_MS = 5000
+// How many messages wait, and 1 when the pane says that this claude takes wakes.
+const LOOK = '#{@cockpit_unread} #{==:#{@cockpit_mail},#{@cockpit_claude_pid} open}'
 
 // The session's key: wakes/ and its id as 32 hex digits, the form `cockpit-msg who` prints.
 const wakeKey = id => 'wakes/' + sessionHex(id)
@@ -50,15 +55,11 @@ const judge = n => {
 // One read of the count and the write after it at a time, so two wakes at once cannot both read
 // 2. A module variable: a reload starts a new queue.
 let queue = Promise.resolve()
-// The board is asked again after the person's next prompt: Claude Code drops what a mod submits after
-// Esc until then, the pane has no address that senders can wake yet, or the board gave no answer.
-let isOwed = false
-// The file the SessionEnd hook leaves the wakes in when this session is closed with messages it did not
-// read, as the board named it. It is there only then.
-let closing
-// The notices whose line is queued here. They are read once a turn answered (noticesRead). A reload
-// starts an empty list, and the board names them again.
-let shown = []
+// A person sits at this session's prompt. Another, such as claude -p, gets no line.
+let hasPerson = false
+// The messages whose line came in and that no turn has answered yet (turnEnded). A reload starts an empty
+// list, and the board names the notices again.
+let shown = new Set()
 const inTurn = step => {
   const run = queue.then(step)
   queue = run.catch(() => {})
@@ -85,15 +86,28 @@ export const wakes = on => {
   // from Slack." (PromptOrigin). One hook takes the three: at `origin` a matcher gives "one
   // MatcherOne, or an array of them matched as one-of" (API types, MatcherValue), and "an array is
   // any-of" (API types, Matcher). It enters at once: the reset joins the queue and nothing waits
-  // for it, as turn.complete does not wait for its push, so a wake that holds the queue never
-  // holds the person's prompt. What waited for the person is told once their prompt is in.
+  // for it, as turn.complete does not wait for its push. What waits goes along as context, which the
+  // model reads and the person doesn't see: "A hook attaches on the way down" (API types,
+  // PromptSubmitInput). Nothing but that line is waited for, and at most LINE_MS. A line that did not get
+  // in counts as not told. A command takes none, as its text is the engine's: what waits then comes as
+  // a prompt of its own, as at a start.
   on('prompt.submit',
     { origin: PERSON },
     async ($, e, next) => {
-      const freed = inTurn(() => reset($))
-      const done = await next(e)
-      void freed.then(is => (is ? comeBack($) : undefined)).catch(() => {})
-      return done
+      void inTurn(() => reset($))
+      const pane = look($)
+      const isCommand = e.command !== undefined
+      const line = isCommand ? NONE : await beside($, pane)
+      let isIn = false
+      try {
+        const done = await next(line.text === undefined ? e : { ...e, context: [...(e.context ?? []), line.text] })
+        isIn = done.drop === undefined
+        return done
+      } finally {
+        if (isIn) show(line)
+        else notTold($, line.ids)
+        void pane.then(({ isWaiting, isOpen }) => (isWaiting ? isCommand : !isOpen) && comeBack($))
+      }
     })
   // A /clear, a /resume, a /branch or a rewind swaps the conversation, and no session.start fires
   // for it. session.load "Fires when the conversation is about to be swapped", and "`next(e)`
@@ -117,11 +131,8 @@ export const wakes = on => {
   // bound the whole session.end chain shares (API types, SessionEndInput), since the process may
   // exit right after. A delete that fails fails the hook, and the session ends all the same: a
   // registration "without it a failed hook is absent" (API types, Registration).
-  // Closed for good, it wakes the agents whose messages it did not read: their notices are stored
-  // by now, as this event comes "after its SessionEnd settings hooks" (API types), so a wake that
-  // the bound cuts off loses nothing but the wake.
   on('session.end', async ($, e, next) => {
-    await Promise.all([inTurn(() => $.store.delete(wakeKey(e.sessionId))), wakeWriters($)])
+    await inTurn(() => $.store.delete(wakeKey(e.sessionId)))
     return next(e)
   })
 }
@@ -139,53 +150,97 @@ export function countAtStart($) {
   return inTurn(async () => start($, await $.session.id()))
 }
 
+// register.js's session.start, before it lets comeBack run.
+export const atPrompt = () => (hasPerson = true)
+
 // The session can be woken: it started, its mod was loaded again, a swap gave it another
 // conversation, or its person typed after the limit. Its senders hear that from now on, and if
 // messages came that it was not told of, it wakes itself once with one line for all of them. That
 // is a prompt of this mod, as Claude Code refuses a message to the own session, and it counts as a
-// wake. The board waits for the SessionStart hook, which may run after this, so nothing here holds
-// the queue or a start. At the limit it only says so. Without the board nobody can send either, so
-// a failure goes to the debug log.
-export async function comeBack($) {
-  try {
+// wake. After Esc Claude Code drops what a mod submits, and the line comes with the person's next prompt.
+// At the limit it only says so. It takes its turn in the queue, so that nothing tells of a message twice.
+// Without the board nobody can send either, so a failure goes to the debug log.
+export function comeBack($, rest = []) {
+  return inTurn(async () => {
     if (!(await $.env.get('TMUX_PANE'))) return
-    if ((await $.store.get(wakeKey(await $.session.id()))) >= LIMIT) return void (await ask($, 'full'))
-    const { text, ids, notices = [], isEarly = false, closing: file } = JSON.parse(await ask($, 'back'))
-    isOwed = isEarly
-    closing = file
-    if (text === undefined) return void shown.push(...notices)
-    const done = await $.prompt.submit({ text, wait: false })
-    if (done.drop !== undefined) return void (isOwed = true)
-    await inTurn(() => toldAll($, ids))
-    shown.push(...notices)
+    const key = wakeKey(await $.session.id())
+    const n = await $.store.get(key)
+    if (n >= LIMIT) return void (await ask($, 'full'))
+    const line = await waits($, rest)
+    if (line.text === undefined) return show(line)
+    const done = await $.prompt.submit({ text: line.text, wait: false }).catch(err => ({ drop: err?.message }))
+    if (done.drop !== undefined) return void notTold($, line.ids)
+    show(line)
+    await woken($, key, n)
+  }).catch(err => unsaid($, err))
+}
+
+const NONE = { ids: [], notices: [] }
+// One run of the board's `back`: the line for what waits, which counts as told from then on.
+async function waits($, rest) {
+  return { ...NONE, ...JSON.parse(await ask($, 'back', rest)) }
+}
+const show = ({ ids, notices }) => (shown = new Set([...shown, ...ids, ...notices]))
+function unsaid($, err) {
+  $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
+}
+
+// What waits, for the prompt that is on its way in: the line, or none when nothing waits, something
+// fails or LINE_MS is over. A line that comes later counts as not told.
+async function beside($, pane) {
+  let isLate = false
+  const line = pane.then(({ isWaiting }) =>
+    isWaiting
+      ? inTurn(async () => {
+          if (isLate) return NONE
+          const got = await waits($, [])
+          if (!isLate) return got
+          notTold($, got.ids)
+          return NONE
+        })
+      : NONE)
+  const late = $.clock.sleep(LINE_MS).catch(() => {}).then(() => {
+    isLate = true
+    return NONE
+  })
+  return Promise.race([line, late]).catch(err => {
+    unsaid($, err)
+    return NONE
+  })
+}
+
+// What the pane says of this session, in one tmux read. It never rejects: nothing waits where tmux does
+// not answer, and the next prompt or turn looks again.
+async function look($) {
+  try {
+    const pane = await $.env.get('TMUX_PANE')
+    if (!pane) return { isWaiting: false, isOpen: true }
+    const r = await $.process.run(['tmux', 'display-message', '-p', '-t', pane, LOOK], { timeoutMs: LOOK_MS })
+    if (r.exitCode !== 0) throw new Error('tmux did not answer')
+    const [unread, open] = r.stdout.trimEnd().split(' ')
+    return { isWaiting: Number(unread) > 0, isOpen: open === '1' }
   } catch (err) {
-    isOwed = true
-    $.ui.log(`cockpit: messages that wait were not told: ${err?.message}`, { to: 'debug' })
+    unsaid($, err)
+    return { isWaiting: false, isOpen: true }
   }
 }
 
-// A main turn ended, from register.js's turn.complete hook. One that was stopped or failed may not have
-// taken what was queued, so only an answer makes the notices read. Until then a new process hears of
-// them again. Nothing waits for it, and after a failure the board still shows them.
-export function noticesRead($, e) {
-  if (e.reason !== 'answer' || shown.length === 0) return
-  const ids = shown
-  shown = []
-  void inTurn(() => ask($, 'heard', ids)).catch(() => {})
+// The line for these never got in, or no turn answered it.
+function notTold($, ids) {
+  if (ids.length > 0) void inTurn(() => ask($, 'untold', ids)).catch(err => unsaid($, err))
 }
 
-// No file means that no agent is to hear of this end, and it costs no program.
-async function wakeWriters($) {
-  if (closing === undefined) return
-  const wakes = await $.fs.read(closing).then(JSON.parse).catch(() => [])
-  await Promise.all(wakes.map(({ to, text }) => wakeUp($, to, text)))
-}
-
-// The line for the messages `ids` is in: each of them is told, and it counts as one wake.
-async function toldAll($, ids) {
-  await ask($, 'told', ids)
-  const key = wakeKey(await $.session.id())
-  await woken($, key, await $.store.get(key))
+// A main turn ended, from register.js's turn.complete hook, which does not wait for this. An answer
+// means that the turn took the lines shown before it, so their notices are read. One that was stopped or
+// failed may not have, so they count as not told. After an answer a notice that waits is told, so an agent
+// that nobody types to hears too. A message is not: its wake may be one that the person refused.
+export function turnEnded($, e) {
+  const ids = [...shown]
+  shown = new Set()
+  if (e.reason !== 'answer') return notTold($, ids)
+  if (ids.length > 0) void inTurn(() => ask($, 'heard', ids)).catch(err => unsaid($, err))
+  if (!hasPerson) return
+  void inTurn(() => look($)).then(({ isWaiting, isOpen }) => isWaiting && isOpen && comeBack($, ['notices']))
 }
 
 // One wake more than `n`. The senders hear of the last one.
@@ -205,14 +260,12 @@ async function wake($, e, next) {
   // the board can't say, the wake passes: twice is better than never. The message is told only once
   // its wake is queued: one that Claude Code holds for the person may never come in.
   const id = ONE.exec(e.text)?.[1]
-  const { isTold = false, text, ids = [id] } =
+  const { isTold = false } =
     id === undefined ? {} : await ask($, 'seen', [id]).then(JSON.parse).catch(() => ({}))
   if (isTold) return { consumed: SEEN }
-  // Agents that close together wake their writer once: the first wake says what all notices say.
-  const done = await next(text === undefined ? e : { ...e, text: e.text.replace(NOTICE, () => text) })
+  const done = await next(e)
   if (done.consumed !== undefined) return done
-  if (id !== undefined) await ask($, 'told', ids).catch(() => {})
-  if (text !== undefined) shown.push(...ids)
+  if (id !== undefined) await ask($, 'told', [id]).catch(() => {})
   await woken($, key, n)
   return done
 }
@@ -221,17 +274,14 @@ async function wake($, e, next) {
 // count goes back to 0. A session with no count keeps none. A reset that fails keeps the count it
 // could not set back and says so in the debug log alone, "the debug log alone, nothing on screen"
 // (API types, UiLogSink), as ruled on #1985. The hook's .catch takes a throw of the log call
-// itself, and nothing waits for either, so the person's prompt is never held. Answers whether
-// something may have waited for the person: the count was at its limit, or the board is to be asked again.
+// itself, and nothing waits for either, so the person's prompt is never held.
 async function reset($) {
   try {
     const key = wakeKey(await $.session.id())
     const n = await $.store.get(key)
     if (n !== undefined && n !== 0) await $.store.set(key, 0)
-    return n >= LIMIT || isOwed
   } catch {
     $.ui.log(NOT_RESET, { to: 'debug' })
-    return false
   }
 }
 

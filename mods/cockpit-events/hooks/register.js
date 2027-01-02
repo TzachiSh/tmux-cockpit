@@ -11,7 +11,7 @@ import { account, accountStart, accountTurn } from './account.js'
 import { draft, draftEnd, draftStart, draftTurn, draftWait } from './draft.js'
 import { toEvent } from './map.js'
 import { message, messageTool } from './message.js'
-import { comeBack, countAtStart, noticesRead, wakes } from './wakes.js'
+import { atPrompt, comeBack, countAtStart, turnEnded, wakes } from './wakes.js'
 
 // The repo's scripts, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const SCRIPTS = '/../../scripts/'
@@ -38,7 +38,7 @@ export const register = on => {
     if (e.agentId === undefined) {
       await accountTurn($, e)
       await push($, 'turn.complete', e).catch(() => {})
-      noticesRead($, e)
+      turnEnded($, e)
     }
     const r = await next(e)
     draftWait($, seen)
@@ -67,7 +67,10 @@ export const register = on => {
   // failures (draft.js).
   on('session.start', async ($, e, next) => {
     const counted = countAtStart($)
-    if (e.isInteractive) void counted.then(() => comeBack($)).catch(() => {})
+    if (e.isInteractive) {
+      atPrompt()
+      void counted.then(() => comeBack($)).catch(() => {})
+    }
     void draftStart($)
     await messageTool($)
     await accountStart($)

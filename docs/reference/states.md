@@ -1802,10 +1802,9 @@ rule with a tmux stub and on a private server.
 - `msg/<to>/read/<msg_id>` is the empty marker of a message `<to>` has read. Each message has
   its own, since messages are read by id in any order.
 - `msg/<to>/told/<msg_id>.<claude>` is the empty marker that the message was told to one claude
-  process, so that two wakes for it wake once.
+  process, so that two wakes for it wake once. It goes when the line that told it did not get in.
 - `msg/<to>/name/<msg_id>` holds the name that the message was sent to, for a notice when that agent is closed.
 - `msg/<to>/notice/<msg_id>` marks a message as such a notice: how many messages were unread and the closed agent's name.
-- `msg/<id>/closing.json` holds the wakes for the notices of a closed session, which its mod sends. The next start removes it.
 - `msg/<new>.prev` is a `/clear`'s link from the new session's inbox to the old one's: the old
   session id and a newline (#2676).
 

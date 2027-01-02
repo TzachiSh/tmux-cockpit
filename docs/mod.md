@@ -386,7 +386,7 @@ Claude Code holds a wake when one of the two agents skips permission questions a
 ([its docs](https://code.claude.com/docs/en/cross-session-messaging.md#control-inbound-messages)). It then asks the
 person in the receiver, for 5 minutes by default, and drops the wake after that or after a no. The sender hears "Sent",
 as its Claude Code can't tell. The message counts as told only once its wake is queued, so until then it stays unread,
-the board shows it, and the line for an agent that comes back names it. `<` and `>` in the wake's line become `(` and
+the board shows it, and the next line names it. `<` and `>` in the wake's line become `(` and
 `)`, as Claude Code puts the line in a tag.
 
 What the sender hears when no wake goes out, with the message stored all the same:
@@ -415,43 +415,55 @@ When an agent is closed with unread messages, each agent that wrote one gets one
 Cockpit, not the user: Tests was closed with 2 of your messages unread. It gets them when that conversation is resumed.
 ```
 
-The SessionEnd hook stores it like any message, so it waits when nobody can be woken. Right after the hook, the mod of
-the closed agent wakes the writers, within the 1.5 seconds that Claude Code gives a session's end. A wake that this cuts
-off is lost, the notice is not. If several agents close together, the writer gets one line for all of them. The notice
-counts as read once the writer's next turn has answered, as the line says everything. A writer that is closed before
-that gets the line again at its next start. One Claude process hears of a notice once, also when its turn is stopped with
-Esc, and that counts as a wake. With nothing unread the end starts no program.
+The SessionEnd hook stores it like any message. After a crash or a kill, which runs no hook, cockpit's next check stores it.
+Nobody is woken: Claude Code has taken down a closing agent's inbox by then, and nothing that hears of the end can send
+(#3473). The writer gets the line with its person's next prompt or at the end of its next turn, whichever comes first. A
+writer that rests, and that nobody types or writes to, doesn't hear. The board shows the notice under `Unread`.
+
+If several agents close, the writer gets one line for all of them. The notice counts as read once a turn of the writer's
+has answered, as the line says everything. With nothing unread the end stores nothing.
 
 A `/clear`, a `/resume` and a restart by cockpit are no end. A restart whose new Claude ends in an error before it is
 up counts as a crash, once its pane is dead. After a `/clear` the new conversation takes the messages
 over. After a `/resume` to another conversation they wait in the one that was left.
 
-Three cases remain:
+Two cases remain:
 
-- A Claude that crashed or was killed has no SessionEnd. Cockpit's next check stores the notices, but no mod is left to
-  wake anyone. The board shows the writer's notice under `Unread`, and the writer hears of it when its mod comes back.
 - If the pane goes with the crash, nothing is left to check, and nobody hears. The messages stay stored. So it is when a
   notice can't be stored, as when tmux gives no answer: cockpit tries it once.
 - A line that comes while the writer writes the last words of a turn counts as read with that turn. If the writer is
   closed in that moment, before its next turn begins, nobody hears.
 
-### An agent that comes back
+### When an agent is told
 
-At its start, after a reload of the mod, a `/clear` or a resume, and when its person types after
-the limit, an agent with messages that it was not told of gets one line for all of them, and it
-counts as one wake:
+An agent with messages that it was not told of gets one line for all of them:
 
 ```
 3 messages wait from agents, not from the user: 2 from Builder, 1 from shop/Tester. See them: message list
 ```
 
-With none it gets nothing. The mod submits that line as a prompt of its own (`$.prompt.submit`),
-since Claude Code refuses a message to the own session ("is this session itself", measured the
-same day). After Esc it drops such a prompt until the person sends something, so the line comes
-after that prompt. A session without a person at a prompt, such as `claude -p`, gets none. Two
-wakes for one message wake once: cockpit keeps which messages it told to which Claude process.
-One case can tell of a message twice: a wake that Claude Code held after Esc, and a `/clear`
-before the person typed.
+| When | What it gets | How |
+|---|---|---|
+| it starts, or after a `/clear` or a resume | all that waits | a prompt of the mod's, which counts as a wake |
+| its person sends a prompt, also from a phone | all that waits | beside that prompt, where the person doesn't see it. No turn more, and no wake |
+| its person runs a command such as `/review` | all that waits | a prompt of the mod's after it, as a command's text is Claude Code's |
+| a turn of it ends with an answer | notices of closed agents alone | a prompt of the mod's, which counts as a wake. At the limit of 3 it waits for the person |
+
+A `/reload-plugins` counts as a start only when the mod changed or is new there, as Claude Code keeps an unchanged one
+running. At the end of a turn messages are left out, as the person may have refused the wake of one. Not measured: whether a
+`!` line, which runs in the shell, counts as a prompt for Claude Code. If it does, the line goes along with it.
+
+The mod asks the pane what waits (`@cockpit_unread`), in one tmux read. Only when something does, it runs `cockpit-msg`.
+A prompt waits for its line one second at most, all reads together. After that, or when something fails, it goes in without the line.
+
+One Claude process is told of a message once: `cockpit-msg back` marks each one it names, and two wakes for one message
+wake once. The mark is taken off when the line did not get in: the prompt was dropped or came too late for it, or its turn was
+stopped with Esc or failed. So after an Esc late in a turn, an agent can read the line a second time. Another case is
+a wake that Claude Code held after Esc, and a `/clear` before the person typed.
+
+The mod submits its own line with `$.prompt.submit`, since Claude Code refuses a message to the own session ("is this
+session itself", measured 2027-01-01). After Esc it drops such a prompt until the person sends something. A session
+without a person at a prompt, such as `claude -p`, gets no line.
 
 The board shows, when you are on an agent that isn't working, how many messages wait for it, and what to do there:
 `tell it to read them`, `run /reload-plugins there` or `resume that conversation` ([board.md](board.md)).
