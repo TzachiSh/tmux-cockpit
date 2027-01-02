@@ -9,10 +9,12 @@
 //!
 //! The same command takes a description of what the Claude does now, [`DESC`], with a mark of its own,
 //! as the name may be the user's. [`described`] is the one rule of its text. Both are needed, and
-//! cockpit gives what the claude left out by the end of its first turn ([`Fill`], #3112).
+//! cockpit gives what the claude left out by the end of its first turn ([`Fill`], #3112). After the
+//! description it takes PR and issue numbers ([`numbers`], #3439).
 //!
 //! Every write that depends on whose name or description a pane holds tests it in its own tmux call
 //! ([`if_agents`], [`own`], [`restored`]), as a name can be typed between any read and the write.
+use crate::data::numbers::{self, NUMBERS, Numbers};
 use crate::data::{self, ROLE, WriteError, agents};
 use crate::store::{Held, hold};
 use std::time::Duration;
@@ -110,7 +112,10 @@ fn variant(title: &str, name: &str) -> bool {
 }
 
 /// What an agent sets on its pane: each mark, and the options that go with the claude it names.
-pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_BY, &[DESC, DESC_BRANCH, DESC_AT, DESC_AUTO])];
+pub(crate) const OWNED: [(&str, &[&str]); 2] = [
+    (BY, &[ROLE, ROLE_AUTO]),
+    (DESC_BY, &[DESC, DESC_BRANCH, DESC_AT, DESC_AUTO, NUMBERS]),
+];
 
 /// [`BY`] or [`DESC_BY`] of what an agent set, whose claude is about to be resumed in the pane, by a restart
 /// (`fleet::gated_launch`) or a layout restore: the claude that resumes takes it over
@@ -330,9 +335,10 @@ pub(crate) fn window_looks(pane: &str) {
     let _ = data::tmux_write_said(&["if-shell", "-F", "-t", pane, "#{automatic-rename}", &mark]);
 }
 
-/// The same of its saved description, by [`described`].
-pub(crate) fn restored_desc(pane: &str, desc: &str) -> Result<(), WriteError> {
-    put_back(pane, DESC, desc, Some(DESC_BY))
+/// The same of its saved description, by [`described`], and of the numbers the claude named with it.
+pub(crate) fn restored_desc(pane: &str, desc: &str, numbers: Option<&Numbers>) -> Result<(), WriteError> {
+    put_back(pane, DESC, desc, Some(DESC_BY))?;
+    numbers.map_or(Ok(()), |n| put_back(pane, NUMBERS, &n.value(), None))
 }
 
 /// Sets `opt` of `pane` to `value` when it has none, with the mark `by` for one an agent set.
@@ -409,12 +415,14 @@ pub(crate) fn prints(pid: &str) -> bool {
 }
 
 /// Gives the pane this process runs in the name `want`, for the claude it runs under, and the
-/// description `desc`, and says the name it got ([`free`]), then the description as it is stored. A
+/// description `desc` with the numbers `nums`, and says the name it got ([`free`]), then the description as it is stored,
+/// then the numbers. A
 /// name the user set stays: the claude hands it back to set the description alone. Only the pane's own
 /// claude may, the one its hooks named: no nested one, no `claude -p` ([`prints`]). A subagent runs its
 /// commands in the same claude with the same environment, so it cannot be told apart here. The write
 /// goes only while tmux still reads the same claude and the name it found, or one an agent set.
-fn own(want: &str, desc: &str) -> Result<String, String> {
+fn own(want: &str, desc: &str, nums: &[String]) -> Result<String, String> {
+    let nums = numbers::given(nums)?;
     let desc = given(desc)?;
     let pane = std::env::var("TMUX_PANE").unwrap_or_default();
     if !crate::board::is_pane_id(&pane) {
@@ -430,11 +438,11 @@ fn own(want: &str, desc: &str) -> Result<String, String> {
     let _held = lock()?;
     let unread = || format!("tmux did not answer for {pane}");
     let read = format!(
-        "#{{pane_id}}\u{1f}#{{pane_pid}}\u{1f}#{{pid}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{{BY}}}\u{1f}#{{E:@cockpit_own}}\u{1f}#{{@cockpit_cwd}}\u{1f}#{{@cockpit_dir}}"
+        "#{{pane_id}}\u{1f}#{{pane_pid}}\u{1f}#{{pid}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{{BY}}}\u{1f}#{{E:@cockpit_own}}\u{1f}#{{@cockpit_cwd}}\u{1f}#{{@cockpit_session}}\u{1f}#{{@cockpit_dir}}"
     );
     let said = data::tmux_said(&["display-message", "-p", "-t", &pane, &read]).map_err(|e| e.to_string())?;
     let said = data::pane_answer(&pane, &said).ok_or_else(unread)?;
-    let [shell, server, claude, by, cockpits, cwd, dir] = said.split('\u{1f}').collect::<Vec<_>>()[..] else {
+    let [shell, server, claude, by, cockpits, cwd, session, dir] = said.split('\u{1f}').collect::<Vec<_>>()[..] else {
         return Err(unread());
     };
     if cockpits == "1" {
@@ -465,6 +473,18 @@ fn own(want: &str, desc: &str) -> Result<String, String> {
     };
     let folder = data::workdir::choose(&data::workdir::Candidates::from_options(dir, cwd)).dir;
     let branch = branch_mark(&folder);
+    if !nums.is_empty() && !crate::board::is_session_id(session) {
+        return Err(format!(
+            "cockpit's hooks did not name the session of {pane}, so its numbers can't be kept"
+        ));
+    }
+    let origin = if nums.is_empty() {
+        None
+    } else {
+        crate::panel::changes::origin(&folder)
+    };
+    let nums = Numbers::new(session, origin.as_deref(), nums);
+    let kept = nums.as_ref().map(|n| quoted(&n.value()));
     let text = quoted(&desc);
     let at = data::sessions::now().to_string();
     let mut sets = vec![
@@ -474,6 +494,7 @@ fn own(want: &str, desc: &str) -> Result<String, String> {
         (DESC_AT, Some(at.as_str())),
         (DESC_AUTO, None),
         (ROLE_AUTO, None),
+        (NUMBERS, kept.as_deref()),
     ];
     if name != held {
         // the mark first: a name without it would be the user's
@@ -484,9 +505,12 @@ fn own(want: &str, desc: &str) -> Result<String, String> {
     } else {
         format!("#{{||:#{{==:#{{{ROLE}}},}},#{{{BY}}}}}")
     };
-    let when = format!("#{{&&:#{{==:#{{@cockpit_claude_pid}},{me}}},{role}}}");
+    let mut when = format!("#{{&&:#{{==:#{{@cockpit_claude_pid}},{me}}},{role}}}");
+    if nums.is_some() {
+        when = format!("#{{&&:#{{==:#{{@cockpit_session}},{session}}},{when}}}");
+    }
     let body = format!(
-        "{} ; display-message -p -t {pane} '#{{{ROLE}}}' ; display-message -p -t {pane} '#{{{DESC}}}'",
+        "{} ; display-message -p -t {pane} '#{{{ROLE}}}' ; display-message -p -t {pane} '#{{{DESC}}}' ; display-message -p -t {pane} '#{{{NUMBERS}}}'",
         data::twice_q(&pane, &sets).join(" ")
     );
     let got = data::tmux_write_said(&["if-shell", "-F", "-t", &pane, &when, &body]).map_err(|e| e.to_string())?;
@@ -495,8 +519,10 @@ fn own(want: &str, desc: &str) -> Result<String, String> {
     if named && name != held {
         window_looks(&pane); // the claude prints, but a panel in front of it may not
     }
-    if named && got.next() == Some(desc.as_str()) {
-        Ok(format!("{name}\n{desc}"))
+    let value = nums.as_ref().map(Numbers::value).unwrap_or_default();
+    if named && got.next() == Some(desc.as_str()) && got.next().unwrap_or_default() == value {
+        let words = nums.map(|n| format!("\n{}", n.words())).unwrap_or_default();
+        Ok(format!("{name}\n{desc}{words}"))
     } else {
         Err(format!("{pane} changed meanwhile, so it was not named: run it again"))
     }
@@ -856,6 +882,13 @@ impl Named {
     }
 }
 
+/// What the reminder says of numbers (#3439): that they are optional, and which ones the claude named. Six real sessions got
+/// these words. In digits, as a shell takes `#57` for a comment.
+pub(crate) fn numbers_words(numbers: Option<&Numbers>) -> String {
+    let (now, without) = numbers.map_or((String::new(), ""), |n| (format!(", now {}", n.words()), " Without them, none."));
+    format!(" Optional, in digits after the closing quote: PR or issue numbers you already know{now}.{without} Look none up.")
+}
+
 /// What the start note says of the panes beside `pane`, named `name` (#3110): that another one of its project
 /// has the name.
 pub(crate) fn beside_words(pane: &str, name: &str) -> Result<String, String> {
@@ -877,16 +910,16 @@ fn word(cmd: &str) -> &str {
 
 /// `cockpit-tui name %N <name>`: 0 once it is set, or cleared for an empty name. 1 with the line
 /// for the client on stdout when it is not, and 2 for a usage error. `cockpit-tui name --own <Name>
-/// <description>`: 0 with the name the pane got on stdout, and the description on a second line, 1 with why
+/// <description> [<number>...]`: 0 with the name the pane got on stdout, the description on a second line and the numbers on a third, 1 with why
 /// nothing was set on stderr.
 pub fn main(args: &[String]) -> i32 {
     let (pane, name) = match args {
         [own_pane, ..] if own_pane == "--own" => {
-            let [_, name, desc] = args else {
+            let [_, name, desc, nums @ ..] = args else {
                 crate::out::err_line("cockpit-tui: name --own needs a name and a description: <Name> \"<what you do now>\"");
                 return 2;
             };
-            return match own(name, desc) {
+            return match own(name, desc, nums) {
                 Ok(got) => {
                     crate::out::line(got);
                     0

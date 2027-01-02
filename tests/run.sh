@@ -3679,27 +3679,35 @@ for p in "${JP[@]}"; do ji set -p -t "$p" @panestate needs-input; done
 "$TMUX_REAL" -L "$JO" -f /dev/null new-session -d -s o -x 100 -y 30 \
     "exec env -u TMUX $(tq "$TMUX_REAL") -L $JI attach -t =one" >/dev/null 2>&1
 ju_at() { ji list-clients -F '#{pane_id}'; }
-ju_turns() {                  # <session>: where four presses go, from its first window
+ju_x() { ji capture-pane -p -t "$1" | tr -cd x; }
+ju_turns() {                  # <session>: where four presses go, from its first window, with an x typed right after each
     local i j was got=''
     for i in $(seq 1 "$POLLS"); do [ -z "$(ju_at)" ] || break; sleep 0.1; done
     ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t "=$1:0"
     for i in 1 2 3 4; do
         was=$(ju_at)
-        "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b u
+        "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b u x
         for j in $(seq 1 "$POLLS"); do [ "$(ju_at)" = "$was" ] || break; sleep 0.1; done
         got="$got $(ju_at)"
     done
     printf '%s' "$got"
 }
-JW=" ${JP[0]} ${JP[1]} ${JP[2]} ${JP[0]}"
 JN=$(ju_turns one)
 ji new-session -d -t =one -s view
+# an agent that waits after the view: the list has the group's panes on both sides of two's
+ji new-session -d -s four 'exec sleep 3600'
+JP+=("$(ji new-window -d -P -F '#{pane_id}' -t =four: 'exec -a claude sleep 3600')")
+ji set -p -t "${JP[3]}" @panestate needs-input
+JW=" ${JP[*]}"
 is "prefix u: with no group, from a group's first session and from its second, each waiting pane in turn" \
-   "$JW|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+   " ${JP[0]} ${JP[1]} ${JP[2]} ${JP[0]}|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+until_cap "$JI" "${JP[3]}" '*xx*'
+is "prefix u: a letter typed right after it goes to the agent it opens, not to the pane that is left (#3457)" \
+   "|xxxx|xxx|xxx|xx" "$(ju_x "=one:0")|$(ju_x "${JP[0]}")|$(ju_x "${JP[1]}")|$(ju_x "${JP[2]}")|$(ju_x "${JP[3]}")"
 # #3287: the keys in one burst, with two letters after them, and then a session number that is not there
 JC=$(ji new-window -d -P -F '#{pane_id}' -t =two:5 'exec cat')
 ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t =one
-ji new-session -d -s four 'exec sleep 3600'; ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
+ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
 "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2 5 a b C-b 0 9 5 c
 until_cap "$JI" "$JC" '*abc*'
 # a 1 after the wait has ended, with the terminal's focus lost in between
@@ -3709,7 +3717,7 @@ is "prefix 0, a session's number, a window's number go there, no digit reaches a
    "$JC|abc1|one 1,two 2,four 4,new 3," \
    "$(ju_at)|$(ji capture-pane -p -t "$JC" | head -1)|$(ji list-sessions -O creation -F '#{session_name} #{@cockpit_num}' | tr '\n' ',')"
 ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
-unset -f ji ju_at ju_turns
+unset -f ji ju_at ju_x ju_turns
 fi
 
 echo "== cockpit-board: a message goes from the agent's screen to the agent it names, and is never lost =="
@@ -3780,7 +3788,7 @@ until_out 'words for a closed one' mb list-buffers -F '#{buffer_sample}'   # the
 is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
     "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
 # #3428: tmux restarts. A pane's number comes again, so the words belong to the conversation: the pane that runs it
-# gets them back, not sent, and the pane that has the old number gets none.
+# gets them back, not sent, and the pane that has the old number gets none. Until it runs, the board names it.
 mb kill-pane -t "$MBW"
 mb_open again
 mb send-keys -t "$MBW" Tab
@@ -3789,11 +3797,16 @@ mbf() { grep -l 'words across a restart' "$MBD"/state/tmux-cockpit/panel/*.messa
 until_out '2.message ' mbf >/dev/null
 HOME=$MBD fresh_server -L "$MB" -f /dev/null -- -d -s t -x 160 -y 40 -c "$MBD" 'exec sleep 3600'
 mb set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$MBD/state" >/dev/null 2>&1
+MBP=(); mb_agent 3
+MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "env -u COCKPIT_TUI_BIN $(tq "$DIR/scripts/cockpit-board")")
+MBL=none; until_cap "$MB" "$MBW" "*Words wait for 1 agent that doesn't run: agent2*" >/dev/null && MBL=named
+mb kill-pane -t "$MBW"
+mb kill-pane -t "${MBP[0]}"
 MBP=(); mb_agent 2; mb_agent 3
 MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "env -u COCKPIT_TUI_BIN $(tq "$DIR/scripts/cockpit-board")")
 until_cap "$MB" "$MBW" '*words across a restart*' >/dev/null
-is "after tmux restarts, words typed and not sent are in the box of the pane that runs their conversation, and nowhere else" \
-    "%1 %2|1.message |0-0" "${MBP[*]}|$(mbf)|$(mb_got 2 restart)-$(mb_got 3 restart)"
+is "after tmux restarts, words typed and not sent wait for their conversation, which the board names, and come back into the box of the pane that runs it, and nowhere else" \
+    "named|%3 %4|3.message |0-0" "$MBL|${MBP[*]}|$(mbf)|$(mb_got 2 restart)-$(mb_got 3 restart)"
 mb kill-server >/dev/null 2>&1
 unset -f mb mb_open mb_got mb_agent mbf
 fi
@@ -6485,6 +6498,8 @@ mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x","permission_mode":"auto"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
     [ "\$c" = ask ] && { hk session UserPromptSubmit ",\"prompt\":\"x\",\"permission_mode\":\"\${d:-auto}\"" 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = line ] && { hk session UserPromptSubmit ',"prompt":"x","permission_mode":"auto"' 2>/dev/null | jq -r .hookSpecificOutput.additionalContext > "$OWD/out.\$n"; continue; }
+    [ "\$c" = nums ] && { CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") name Potter 'Draws the cart' \$d 2>&1 | tr '\n' + > "$OWD/out.\$n"; continue; }
     v=
     [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d > "$OWD/said.\$n" 2>&1
         r=\$(grep -o 'sessionTitle":"[^"]*' "$OWD/said.\$n" || echo '":"-'); grep -q '"systemMessage":"cockpit: ' "$OWD/said.\$n" && r="\$r!"
@@ -6544,9 +6559,11 @@ is "a message wakes the agent at its own address with one line that says who wro
 ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
 ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
 ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
-is "a body of 16384 bytes arrives whole, and one byte more stores nothing" \
-   '{"refused":"Not sent: the body is 17 KB, and 16 KB is the limit. Write the text to a file and send its path, with what it is about"}|0|1|16395' \
-   "$ow_got2|$(($(ow_files) - ow_n))|$(wc -c < "$OWD/said.0" | tr -d ' ')"
+ow_n=$(($(ow_files) - ow_n)); ow_long=$(wc -c < "$OWD/said.0" | tr -d ' ')
+for ow_i in 1 2 3 4 5 6; do ow_send 1 Builder "order$ow_i" >/dev/null; done; ow_msg 0 list >/dev/null
+is "a body of 16384 bytes arrives whole, one byte more stores nothing, and messages sent right after each other are listed in that order" \
+   '{"refused":"Not sent: the body is 17 KB, and 16 KB is the limit. Write the text to a file and send its path, with what it is about"}|0|1|16395|123456' \
+   "$ow_got2|$ow_n|$ow_long|$(sed -n 's/.*order//p' "$OWD/said.0" | tr -d '\n')"
 ow_n=$(ow_files); ow_got2="$(ow_send 1 nobody)"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role Builder
 ow_send 1 Builder > /dev/null; ow_got2="$ow_got2|$(grep -c "2 panes have that name.*(${OWI}0), .*(${OWI}1)" "$OWD/said.1")|$(($(ow_files) - ow_n))"
@@ -6671,6 +6688,29 @@ ow_got2="$ow_got2|$("$TMUX_REAL" -L "$OWN" display-message -p -t %4 '#{@panestat
 ow_tell() { printf '{"notices":["ID"],"text":"Cockpit, not the user: %s was closed with %s of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}' "$1" "$2"; }
 is "message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board" \
    "1 $(ow_tell shop/Tailor 2)|[] 0 [idle] |[] 3 [] 1 $(ow_tell shop/Painter 3)|done done|[] 3 [] 1 $(ow_tell w/Painter 4)" "$ow_got2"
+# #3439: 8 names numbers, in a project with no remote first. Its branch's pull request, 99, is in no line
+"$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
+ow_kept() { "$TMUX_REAL" -L "$OWN" show-options -pqv -t %8 @cockpit_numbers | cut -d' ' -f2-; }
+ow_due() { "$TMUX_REAL" -L "$OWN" set-option -pu -t %8 @cockpit_desc_at; ow_say 8 line; }
+ow_far() { git -C "$OWD/w" remote "$@"; }
+ow_far add origin git@github.com:acme/shop.git; ow_say 8 ask >/dev/null; ow_fill="$(ow_say 8 ask)$(ow_say 8 line)"; ow_far remove origin
+ow_old="Cockpit: check this pane's description: \"Draws the cart\". If it no longer says what you do, run \`$DIR/scripts/cockpit-msg name Potter \"<what you do now>\"\`, one plain sentence of up to 45 characters. Keep the name."
+ow_fill="$ow_fill|$(ow_say 8 nums)$(ow_due)"; "$TMUX_REAL" -L "$OWN" set-option -p -t %8 @cockpit_pr "pr 99 acme/shop a b 1"
+ow_fill="$ow_fill|$(ow_say 8 nums 3429 3406)$(ow_kept) $(ow_due)"; ow_far add origin git@github.com:acme/shop.git
+ow_fill="$ow_fill|$(ow_due)|$(ow_say 8 nums 12 up)$(ow_say 8 nums 0)$(ow_say 8 nums 1 2 3 4 5)$(ow_kept)|$(ow_say 8 nums)$(ow_kept)|$(ow_due)"
+is "a claude's line on its description has the numbers it named and no other, no word on numbers in a project with no remote, and a word that is no number or a fifth one sets nothing" \
+   "0|Potter+Draws the cart+$ow_old|Potter+Draws the cart+3429 3406+- 3429 3406 $ow_old|$ow_old Optional, in digits after the closing quote: PR or issue numbers you already know, now 3429 3406. Without them, none. Look none up.|$(
+    printf 'cockpit-tui: name: Nothing was set: after the description come only PR or issue numbers, as digits or owner/repo#digits+%.0s' 1 2)cockpit-tui: name: Nothing was set: up to 4 numbers fit+- 3429 3406|Potter+Draws the cart+|$ow_old Optional, in digits after the closing quote: PR or issue numbers you already know. Look none up." "$ow_fill"
+# a compaction, a restart, which takes the id off the pane and marks what the claude set, a /clear, the first conversation again, and the end
+ow_say 8 nums acme/api#7 12 >/dev/null; ow_say 8 note >/dev/null; ow_fill="$(ow_kept)"
+"$TMUX_REAL" -L "$OWN" set-option -p -t %8 @cockpit_desc_by kept \; set-option -pu -t %8 @cockpit_session \; set-option -pu -t %8 @cockpit_claude_pid
+ow_say 8 title8 SessionStart ',"source":"resume"' >/dev/null; ow_fill="$ow_fill|$(ow_kept)"
+ow_say 8 title9 SessionStart ',"source":"clear"' >/dev/null; ow_fill="$ow_fill|$(ow_kept)"
+ow_say 8 title8 SessionStart ',"source":"resume"' >/dev/null; ow_fill="$ow_fill|$(ow_kept)|$(ow_say 8 nums 5)$(ow_kept)"
+ow_say 8 end >/dev/null
+is "the numbers a claude named stay through a compaction and a restart, and go at a /clear, for good, and with the claude" \
+   "acme/shop acme/api#7 12|acme/shop acme/api#7 12|||Potter+Draws the cart+5+acme/shop 5|" "$ow_fill|$(ow_kept)"
+unset -f ow_kept ow_due ow_far
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \

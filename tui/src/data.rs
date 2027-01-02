@@ -10,6 +10,7 @@ mod activein;
 mod fold;
 pub mod gitsafe;
 pub mod info;
+pub mod numbers;
 pub mod pull;
 pub mod sessions;
 // an agent's subagents (#313)
@@ -1471,6 +1472,8 @@ pub struct Pane {
     pub session_num: Option<u8>,
     /// what its status line said last of its branch's pull request (Field::Pr)
     pub pr: Option<pull::Said>,
+    /// the PR and issue numbers its claude named (Field::Numbers)
+    pub numbers: Option<numbers::Numbers>,
     /// That account's email, or why nobody can tell it
     pub account_more: String,
     /// its claude pays with a key or token of its own (#3408)
@@ -1855,6 +1858,7 @@ impl Hash for Pane {
             own_key,
             session_num,
             pr,
+            numbers,
             state_from_transcript,
             turn,
             behind,
@@ -1905,7 +1909,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind, session_num).hash(h);
-        (pr, own_key, permit).hash(h);
+        (pr, numbers, own_key, permit).hash(h);
         (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
         (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
@@ -3113,6 +3117,8 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_num")),
     // Pr what the pane's status line said last of its branch's pull request ([`pull::PR`]). Last, so no reader before it moves.
     concat!("\u{1f}", clean_option!("@cockpit_pr")),
+    // Numbers the numbers its claude named ([`numbers::NUMBERS`]). Last, so no reader before it moves.
+    concat!("\u{1f}", clean_option!("@cockpit_numbers")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3183,6 +3189,7 @@ pub enum Field {
     Mail,
     SessionNum,
     Pr,
+    Numbers,
 }
 
 impl Field {
@@ -3192,7 +3199,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Pr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Numbers.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3520,6 +3527,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         wakes: f[Field::Mail.i()] == "1",
         session_num: f[Field::SessionNum.i()].parse().ok(),
         pr: pull::Said::parse(f[Field::Pr.i()]),
+        numbers: numbers::Numbers::parse(f[Field::Numbers.i()]),
         permit: words::permit(f[Field::Ask.i()]),
         own_key: f[Field::CfgUnseen.i()] == crate::panestate::LOGIN_MARK && runs_now(f),
         other,
@@ -4048,6 +4056,8 @@ pub struct LayoutPane {
     pub role_agent: bool,
     /// #3064: its description, empty when it has none or cockpit gave it (#3112)
     pub desc: String,
+    /// The numbers the claude named with it
+    pub numbers: Option<numbers::Numbers>,
     /// `@cockpit_resume_dir`, the folder the session started in (Field::ResumeDir); `None` when
     /// unset
     pub resume_dir: Option<String>,
@@ -4192,6 +4202,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         } else {
             String::new()
         },
+        numbers: numbers::Numbers::parse(f[Field::Numbers.i()]),
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),
     })
 }

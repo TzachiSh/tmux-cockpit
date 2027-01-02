@@ -28,6 +28,8 @@ const LATE_MS: u64 = 30_000;
 const ARRIVES: Duration = Duration::from_secs(10);
 /// How often it asks tmux whether a pane is closed.
 const ASKS: Duration = Duration::from_secs(1);
+/// How often it looks for words that wait for an agent that does not run.
+const LOOKS: Duration = Duration::from_secs(2);
 
 /// Who the message is for, as the pane was when its first letter was typed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -217,8 +219,12 @@ pub struct Message {
     asked: Option<Instant>,
     /// what the board's note is to say
     note: Option<String>,
+    /// what the board is to tell, where nothing went wrong
+    told: Option<String>,
     /// the conversation whose words from before a restart were looked for
     sought: Option<String>,
+    /// the agents that words from before a restart wait for, and when they were looked for
+    waits: (Vec<String>, Option<Instant>),
 }
 
 fn now_ms() -> u64 {
@@ -249,6 +255,11 @@ impl Message {
     /// What the board's note is to say, once.
     pub fn note(&mut self) -> Option<String> {
         self.note.take()
+    }
+
+    /// What the board is to tell, once, where nothing went wrong.
+    pub fn told(&mut self) -> Option<String> {
+        self.told.take()
     }
 
     /// The folder that keeps what is typed, and the server ([`crate::kept::mark`]).
@@ -285,7 +296,13 @@ impl Message {
 
     /// Follows the agent whose screen shows, what other boards write to it, and how a send went. True when the box changed.
     pub fn tick(&mut self, ps: &[Pane], shown: Option<&str>, th: &Theme) -> bool {
-        let was = (self.went.clone(), self.name.clone(), self.kept.clone(), self.gone);
+        let was = (
+            self.went.clone(),
+            self.name.clone(),
+            self.kept.clone(),
+            self.gone,
+            self.waits.0.clone(),
+        );
         if let Some(id) = shown.filter(|id| !self.writes && *id != self.kept.pane) {
             self.leave();
             self.load(id);
@@ -303,7 +320,37 @@ impl Message {
             None => self.gone = !self.kept.pane.is_empty(),
         }
         self.closed(ps);
-        self.note.is_some() || was != (self.went.clone(), self.name.clone(), self.kept.clone(), self.gone)
+        self.look(ps);
+        // what `told` holds may wait behind another note, and the board draws when it takes it
+        self.note.is_some()
+            || was
+                != (
+                    self.went.clone(),
+                    self.name.clone(),
+                    self.kept.clone(),
+                    self.gone,
+                    self.waits.0.clone(),
+                )
+    }
+
+    /// The agents that words from before a restart wait for, as they do not run (#3428). The board names them.
+    pub fn waits(&self) -> &[String] {
+        &self.waits.0
+    }
+
+    fn look(&mut self, ps: &[Pane]) {
+        if self.waits.1.is_some_and(|t| t.elapsed() < LOOKS) {
+            return;
+        }
+        let Some((dir, server)) = &self.files else { return };
+        let runs: Vec<&str> = ps.iter().map(|p| p.sess.as_str()).collect();
+        let named = |path: &Path, text: &str| {
+            let k = Kept::of(text)?;
+            let id = crate::kept::conversation(&k.who.claude)?.to_string();
+            let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
+            (!k.left(&said).is_empty()).then_some((id, k.name))
+        };
+        self.waits = (crate::kept::waiting(dir, server, &runs, named), Some(Instant::now()));
     }
 
     /// The words that were typed for the conversation of `p` under a server that is gone come back into its box
@@ -334,13 +381,15 @@ impl Message {
             let k = Kept::of(text)?;
             let id = crate::kept::conversation(&k.who.claude)?.to_string();
             let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
-            if k.left(&said).is_empty() {
+            let left = k.left(&said).to_string();
+            if left.is_empty() {
                 drop_file(path, k.at);
                 return None;
             }
-            Some((id, k))
+            Some((id, (k, left)))
         };
-        let Some((from, k)) = crate::kept::one_of(crate::kept::left_over(&dir, &server), "message", &p.sess, of) else {
+        let left = crate::kept::left_over(&dir, &server);
+        let Some(((from, (k, _)), older)) = crate::kept::for_conversation(left, "message", &p.sess, of) else {
             return;
         };
         let k = Kept {
@@ -352,6 +401,16 @@ impl Message {
             Ok(()) => {
                 let _ = std::fs::rename(beside(&from, ".said"), beside(&to, ".said")); // none: the sender said nothing
                 drop_file(&from, k.at); // a file that stays is seen as another's words, and waits
+                for (path, (old, words)) in older {
+                    let took = crate::data::tmux_keep(&words, &self.kept.pane);
+                    self.note = Some(match &took {
+                        Ok(_) => format!("{} had older words too. They are kept in tmux's paste list", old.name),
+                        Err(e) => format!("{} had older words too, and tmux took no copy of them: {e}", old.name),
+                    });
+                    if took.is_ok() {
+                        drop_file(&path, old.at); // else the next look hands over a second copy
+                    }
+                }
                 self.read();
             }
             Err(e) => super::log(&format!("cockpit-tui: board: words from before a restart did not come back: {e}")),
@@ -368,8 +427,10 @@ impl Message {
             both: Both::at(self.files.as_ref().map(file)),
             files: self.files.take(),
             looked: self.looked.take(),
+            waits: std::mem::take(&mut self.waits),
             asked: self.asked,
             note: self.note.take(),
+            told: self.told.take(),
             kept: Kept {
                 pane: id.into(),
                 ..Kept::default()
@@ -433,8 +494,10 @@ impl Message {
     /// No way leads back to the words for a pane that is closed, so tmux's paste list gets them, as those of the panel. The
     /// file goes once tmux took them, so of two boards one does it. Words being written stay until `esc`. The same for
     /// the words of a server that is gone which name no conversation: a shell's, and an answer, whose question went
-    /// with its server. Those that name one wait for it ([`Self::back`]).
+    /// with its server. Those that name one wait for it ([`Self::back`]): the pane that runs it takes them however old
+    /// they are, and for one that no pane runs they go by their age ([`crate::kept::aged`]).
     fn closed(&mut self, ps: &[Pane]) {
+        let runs: Vec<&str> = ps.iter().map(|p| p.sess.as_str()).collect();
         let ids: Vec<String> = ps.iter().map(|p| p.id.clone()).collect();
         if self.looked.as_ref() == Some(&ids) || crate::data::readonly() {
             return;
@@ -452,6 +515,12 @@ impl Message {
             let left = left.filter_map(|f| Some((format!("%{}", f.pane("message").or(f.pane("answer"))?), f.path)));
             Some(left.collect::<Vec<_>>())
         };
+        if self.looked.is_none()
+            && let Some(_lock) = lock(&dir, Duration::ZERO)
+            && crate::kept::old_temps(&dir)
+        {
+            self.told = Some("In tmux's paste list: words that an interrupted write left, after 30 days".into());
+        }
         let left = if self.looked.is_none() {
             left().unwrap_or_default()
         } else {
@@ -467,12 +536,15 @@ impl Message {
                 return;
             };
             let closed = all.iter().filter(|(id, _)| panes.lines().all(|p| p != id)).map(|f| (f, false));
+            let mut aged: Vec<String> = Vec::new();
             for ((id, path), before) in closed.chain(left.iter().map(|f| (f, true))) {
                 let Some(_lock) = lock(&dir, Duration::ZERO) else {
                     return;
                 };
                 let text = match std::fs::read_to_string(path) {
                     Ok(text) => text,
+                    // another board took it meanwhile
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(e) => {
                         let name = path.display();
                         super::log(&format!(
@@ -482,8 +554,16 @@ impl Message {
                     }
                 };
                 let said = std::fs::read_to_string(beside(path, ".said")).unwrap_or_default();
+                let mut waited = false;
                 let (name, words, at) = match Kept::of(&text) {
-                    Some(kept) if before && crate::kept::conversation(&kept.who.claude).is_some() => continue,
+                    Some(kept) if before && crate::kept::conversation(&kept.who.claude).is_some() => {
+                        let id = crate::kept::conversation(&kept.who.claude).unwrap_or_default();
+                        if !crate::kept::aged(path, id, Some(&runs[..])) {
+                            continue;
+                        }
+                        waited = true;
+                        (kept.name.clone(), kept.left(&said).to_string(), kept.at)
+                    }
                     // its sender still says how it went
                     Some(kept) if kept.at > 0 && now_ms().saturating_sub(kept.at) <= LATE_MS => return,
                     Some(kept) => (kept.name.clone(), kept.left(&said).to_string(), kept.at),
@@ -495,11 +575,24 @@ impl Message {
                 };
                 let took = words.trim().is_empty() || {
                     let took = crate::data::tmux_keep(&words, id);
-                    let why = if before { "ran before tmux restarted" } else { "is gone" };
-                    self.note = Some(match &took {
-                        Ok(_) => format!("{name} {why}. Your words are kept in tmux's paste list"),
-                        Err(e) => format!("{name} {why}, and tmux took no copy of your words: {e}"),
-                    });
+                    let why = match (waited, before) {
+                        (true, _) => "did not run for 30 days",
+                        (_, true) => "ran before tmux restarted",
+                        _ => "is gone",
+                    };
+                    match &took {
+                        // nothing went wrong: the time is up
+                        Ok(_) if waited => {
+                            aged.retain(|n| *n != name);
+                            aged.push(name.clone());
+                            self.told = Some(match &aged[..] {
+                                [one] => format!("{one}'s words are in tmux's paste list, after 30 days"),
+                                all => format!("Words for {} agents are in tmux's paste list, after 30 days", all.len()),
+                            });
+                        }
+                        Ok(_) => self.note = Some(format!("{name} {why}. Your words are kept in tmux's paste list")),
+                        Err(e) => self.note = Some(format!("{name} {why}, and tmux took no copy of your words: {e}")),
+                    }
                     took.is_ok()
                 };
                 if took {
@@ -618,10 +711,11 @@ impl Message {
                 return (format!("{} is gone. esc keeps your words in tmux's paste list", self.name), true);
             }
             _ if self.gone => return (format!("{} is gone", self.name), true),
+            // first: the words may be with the agent already, whatever it does now
+            Went::None if self.kept.doubt() => (DOUBT, true),
             Went::None if self.writes && p.is_some_and(|p| p.state == State::Running) => {
                 ("It is working, so it reads this when it can", false)
             }
-            Went::None if self.kept.doubt() => (DOUBT, true),
             Went::None => ("", false),
             Went::Doubt(says) => (*says, true),
             Went::Well(says) => (*says, false),

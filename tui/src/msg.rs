@@ -1277,12 +1277,13 @@ fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<
     })
 }
 
-/// One unread message of [`unread_mail`]: its timestamp and msg_id, which the rows sort by, the session that sent it
-/// and its summary. Then the folder that holds it, and for a notice ([`closed`]) the agent that was closed and how many
-/// it did not read.
+/// One unread message of [`unread_mail`]: its timestamp, when its envelope was written and its msg_id, which the rows
+/// sort by in this order, the session that sent it and its summary. Then the folder that holds it, and for a notice
+/// ([`closed`]) the agent that was closed and how many it did not read.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Row {
     ts: String,
+    at: SystemTime,
     id: String,
     from: String,
     summary: String,
@@ -1290,9 +1291,9 @@ struct Row {
     notice: Option<(String, usize)>,
 }
 
-/// The messages to `me` that no read has marked, oldest first by the envelope's timestamp, then by
-/// msg_id, with the pane list it took. `me` must be a session a pane of the list publishes, as send's
-/// `to` must. A name in the inbox that is no `<msg_id>.json` is no envelope, as put's temp files, read/ and
+/// The messages to `me` that no read has marked, oldest first by the envelope's timestamp, then, as
+/// that has whole seconds, by when its file was written, with the pane list it took. `me` must be a
+/// session a pane of the list publishes, as send's `to` must. A name in the inbox that is no `<msg_id>.json` is no envelope, as put's temp files, read/ and
 /// told/ are not, and is left out. Each envelope is held as read holds it ([`envelope_in`]), and its
 /// summary to [`summary_line`]: one that fails is a refusal that names it, never a skip. The older
 /// folders [`chain`] links to `me`'s are read with it, each held to its own session (#2676). It marks
@@ -1359,11 +1360,14 @@ pub struct Note {
 /// What a prompt is told of its pane, whose name it holds for the command, and its description `desc`: once, that
 /// the branch changed since that was written (#3064), with `moved` the marks of the two branches
 /// ([`branch_mark`](crate::name::branch_mark)), or that it is old. `now` is the hook's second. No prompt asks for a name: one a claude did not give is
-/// cockpit's, from the session's title (#3230).
+/// cockpit's, from the session's title (#3230). `numbers` are those the claude named in this conversation, and `dir` is its folder,
+/// whose remote says whether the line has words on numbers (#3439).
 #[derive(Debug, PartialEq)]
 pub struct Reminder {
     pub named: crate::name::Named,
     pub desc: String,
+    pub numbers: Option<crate::data::numbers::Numbers>,
+    pub dir: String,
     pub moved: Option<(String, String)>,
     pub now: u64,
 }
@@ -1374,7 +1378,10 @@ impl Reminder {
     pub(crate) fn line(&self, launcher: Option<&str>) -> Result<Value, String> {
         let launcher = launcher.ok_or("COCKPIT_MSG is not set, so the reminder of the description cannot name cockpit-msg")?;
         let cmd = launcher_word(launcher)?;
-        let text = self.named.remind(&cmd, &self.desc, self.moved.is_some());
+        let mut text = self.named.remind(&cmd, &self.desc, self.moved.is_some());
+        if crate::panel::changes::origin(&self.dir).is_some() {
+            text.push_str(&crate::name::numbers_words(self.numbers.as_ref()));
+        }
         Ok(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     }
 
@@ -1514,10 +1521,12 @@ fn row(inbox: &Path, refs: &Path, id: &str, held: &str) -> Result<Row, String> {
             .and_then(|(n, name)| Some((name.to_string(), n.parse().ok()?))),
         Err(_) => None,
     };
+    let at = std::fs::symlink_metadata(inbox.join(format!("{id}.json"))).and_then(|m| m.modified());
     Ok(Row {
         held: held.to_string(),
         notice,
         ts: ts.to_string(),
+        at: at.map_err(|e| format!("cannot read when message {id} was written: {e}"))?,
         id: id.to_string(),
         from: from.to_string(),
         summary,

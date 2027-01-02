@@ -255,6 +255,7 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@cockpit_role_by` (the claude that set it, unset for a name the user set, #3064),
 `@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
 it), `@cockpit_desc_branch` (a sum of the branch's name then, #3064) and `@cockpit_desc_at` (the second it was written or last asked after),
+`@cockpit_numbers` (the PR and issue numbers the claude named with it, #3439: its session's id, the project's repo on github.com or `-`, then the numbers),
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
 `@cockpit_titled` (the session, and its title inside Claude Code as cockpit left it last, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
@@ -337,7 +338,7 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | tap the branch on the border | the branch popup, `cockpit-tui branch` |
 | `prefix + b` | the same popup, without the mouse. `@cockpit_branch_key` rebinds, `off` disables. The tap and the menu's Switch branch row work either way |
 | `prefix + a` | the menu: every cockpit and window action, one letter each, no Shift; `≡` on the border opens it too. `@cockpit_menu_key` rebinds, `off` disables |
-| `prefix + u` | open the pane that is waiting for you (again: next one). It reads the panes through `cockpit-tui panes`, so a board older than the plugin, a board the plugin refuses, an empty agent list, `@cockpit_pstate` not set or a pane listing tmux cut at each read moves nothing, and the client is told why (#2718). `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
+| `prefix + u` | open the pane that is waiting for you (again: next one). Blocked agents first, then reviews not sent, then reviews not read, each in the order of the sessions' numbers, then windows and panes. tmux makes the list itself from the bar's own formats. When that takes it more than 0.1 s the list is cut, so the key moves nothing and says so. `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
 | `prefix + 0` | open by number: the session's, which opens at once, then the window's, which may be left out ([Session numbers](../status-bar.md#session-numbers)). It replaces stock window 0, so with `@cockpit_go_key` unset it is bound only where `base-index` is not 0 and the key is still tmux's own. `@cockpit_go_key` rebinds, `off` restores stock |
 | `prefix + s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), replacing stock `choose-tree`. `@cockpit_sessions_key` rebinds, `off` keeps stock |
 | `prefix + r` | the board, the same one `prefix + w` opens; `r` on a row reviews that agent's uncommitted diff (replaces stock `refresh-client`). `@cockpit_review_key` rebinds, `off` restores stock; `@cockpit_review_window on` opens a window instead of the popup |
