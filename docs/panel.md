@@ -73,8 +73,8 @@ file and the answer to a private temp file for the paste.
   - `^O` closes the list and opens the pane's last lines. "More" is there again then.
   - `esc` empties the line, and `^Z` brings it back as text. With words after the command `esc` only closes the list.
   - A paste opens no list. `Enter` on a line that begins with a command, or is the start of one, opens its list, and never
-    starts a paid write. So does one that begins with a command of Claude's. A line that only looks for one of cockpit's
-    commands is never kept when the panel ends.
+    starts a paid write. On a Claude pane the same holds for a line that begins with a command of Claude's. A line that
+    only looks for one of cockpit's commands is never kept when the panel ends.
   - Words after the command stay in the box, also when the command has opened. "Write prompt" stands beside "Open" then,
     for a prompt that begins so. A blank before the `/` makes the line text too.
   - A box over an answer has the commands too. When one opens, that answer stays as "Last answer". The pane's last lines
