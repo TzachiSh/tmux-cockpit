@@ -88,7 +88,7 @@ those that run drop first, then those that failed, then those that wait, never a
 the window is too small for the board.
 
 One line stands above the list, only when there is something to say: `not updated for 12s` while reads fail, why the agent view cannot
-poll, and a filter that is kept, as `Find: test`. In a window of 30 rows or more it stands in the empty row there, so
+poll, the agents that words from before a restart of tmux wait for (see the message box), and a filter that is kept, as `Find: test`. In a window of 30 rows or more it stands in the empty row there, so
 nothing moves. In a lower one the list gives it a row. What does not fit drops whole, the filter first and `not updated` last.
 
 While `@cockpit_poll_err` is set, the line says in red that the agent states and jobs may be old, and the board
@@ -452,12 +452,18 @@ the box says so and keeps your words. A line that starts with `/` or `!`, and a 
 transcript shows those.
 
 Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.message`, one file for each agent, from the first letter until
-they arrived. `<server>` is the tmux server's pid, `:` and its start. No file goes by its age. After tmux restarts, the words
+they arrived. `<server>` is the tmux server's pid, `:` and its start. After tmux restarts, the words
 come back into the box of the pane that runs the conversation they were typed for, not sent, and the send asks for one more
 `Enter`. A message that was on its way when tmux ended comes back with what its sender said last, in `<file>.said`: one that
 arrived is gone from the box, and of one that was sent with no sign of it the box says `Cockpit can't see whether it was
 sent. Look at its screen`. The file keeps that doubt, here and after any send that ended with no sign of the message: every
-board says it again, also after tmux restarts, until you change the words or send them. Until that conversation runs again they stay in their file. Words for a pane with no conversation, as a shell, go to
+board says it again, also after tmux restarts, until you change the words or send them. Until that conversation runs again they stay in their file, and the line over the list names who they wait for:
+`Words wait for 2 agents that don't run: Cleanup, Builder14`. In a narrow window it has as many whole names as fit,
+`Words wait for Cleanup and 1 more`, and only the count when not one fits. A hidden panel's agent is named by its folder, and `an agent with no name` stands for one whose file has none. Two agents with one name are named twice.
+A box that already has newer words keeps them, and the older ones come back when it is empty. Of two files for one
+conversation the box takes the one written last, and the other goes to tmux's paste list with a note. Words that
+waited 30 days from their last write for a conversation that no pane runs go there too, with the note `Cleanup's words are in tmux's paste list, after 30 days`, or `Words for 3 agents are in tmux's paste
+list, after 30 days`, and so does what an interrupted write left in a temporary file. Words for a conversation that runs stay, however old, until you choose its agent. A file goes only once tmux has its words. Words for a pane with no conversation, as a shell, go to
 tmux's paste list, and the board says so (#3428). Two boards, as on a computer and a phone, show and
 change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
 while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the
