@@ -76,16 +76,26 @@ pub fn mode(label: &str) -> Option<&'static str> {
     YES.iter().find(|(l, _)| *l == label).map(|(_, m)| *m)
 }
 
-/// What Claude Code's window for a plan asks, and the end of the key line that is its last row.
+/// What Claude Code's window for a plan asks.
 const ASKS: &str = "Would you like to proceed?";
-const LAST: &str = "esc to cancel";
+
+/// Whether `rows` are all that stands under the choices of that window: a hint, and the key line with the editor and the plan's
+/// file. A narrow pane breaks them into more rows.
+fn ends(rows: &[&str]) -> bool {
+    let all = rows.join(" ");
+    let all = all.strip_prefix("shift+tab to approve with this feedback ").unwrap_or(&all);
+    let keys = all
+        .strip_prefix("ctrl+g to edit in ")
+        .and_then(|k| k.strip_suffix(" · esc to cancel"));
+    keys.and_then(|k| k.split_once(" · "))
+        .is_some_and(|(_, file)| file.ends_with(".md") && !file.contains(" · "))
+}
 
 /// The yeses that `plan`'s window has on a pane's `screen`: the numbered rows right under its question, the cursor on one of
 /// them, whose words are one of [`YES`]. None where the window does not show.
 ///
-/// An agent can write these rows too, and another view may cover the real window. So they count only where the screen ends as
-/// the window ends it, with its key line and at most the border of the prompt under that: the prompt and each other view have a
-/// line of their own there. A plan that has the question in its own text gets none.
+/// An agent can write these rows too, and another view or dialog may cover the real window. So they count only where nothing but
+/// the window's own last rows ([`ends`]) stands under them, and at most the border of the prompt. A plan that has the question in its own text gets none.
 pub fn offered(plan: &str, screen: &str) -> Vec<Choice> {
     let letters = |s: &str| s.chars().filter(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
     let mut rows: Vec<&str> = screen.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
@@ -99,9 +109,7 @@ pub fn offered(plan: &str, screen: &str) -> Vec<Choice> {
         (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some((r.starts_with('❯'), yes))
     };
     let choices: Vec<_> = rows[asks + 1..].iter().map_while(choice).collect();
-    // a narrow pane breaks the key line
-    let end = rows[asks + 1 + choices.len()..].join(" ");
-    if !end.ends_with(LAST) || !choices.iter().any(|(on, _)| *on) || letters(plan).contains(&letters(ASKS)) {
+    if !ends(&rows[asks + 1 + choices.len()..]) || !choices.iter().any(|(on, _)| *on) || letters(plan).contains(&letters(ASKS)) {
         return vec![];
     }
     let yes = choices.into_iter().filter_map(|(_, yes)| yes);

@@ -101,7 +101,12 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     let labels = |plan: &str, screen: &str| model::offered(plan, screen).into_iter().map(|o| o.label).collect::<Vec<_>>();
     let both = ["Yes, and use auto mode", "Yes, manually approve edits"];
     assert_eq!(labels("Paint", &format!("{window}─── shop ─\n\n")), both);
-    assert!(labels("Paint", &format!("{window}\n  Showing detailed transcript\n")).is_empty());
+    for over in [
+        "  Showing detailed transcript",
+        " Which?\n ❯ 1. Red\n Enter to select · esc to cancel",
+    ] {
+        assert!(labels("Paint", &format!("{window}\n{over}\n")).is_empty(), "{over}");
+    }
     assert!(labels(&format!("# Would **you** like to\nproceed?\n{window}"), window).is_empty());
 
     // a yes carries the mode of the words that the person saw, a no their own words, and a plan

@@ -122,10 +122,10 @@ them off the pane, once for each snapshot while a plan waits and once more at th
 has no row in the transcript, so the hook finds none to wait for. With `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set the plugin
 plans no wait for a plan, as an answer there was not measured.
 
-An agent can write the window's words itself, in its plan or in a message, and a view such as the transcript's can cover the
-real window. So `offered` takes the answers only where the screen ends as the window ends it: the question, the numbered rows
-right under it with `❯` on one of them, and the key line that ends in `esc to cancel`, with at most the prompt's border below.
-In all the measured screens with no plan's window the last row was another. A plan that has the question in its own text gets no
+An agent can write the window's words itself, in its plan or in a message, and another view or dialog can cover the real
+window. So `offered` takes the answers only where the screen ends as the window ends it: the question, the numbered rows right
+under it with `❯` on one of them, then only the hint and the key line with the plan's file, and at most the prompt's border. All
+ten measured windows end so. A plan that has the question in its own text gets no
 answers on the board at all.
 
 After a no the hook writes running, as Claude Code fires no `PostToolUse` for a refused call. It ends the plan's ask alone.
