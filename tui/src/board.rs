@@ -3558,6 +3558,20 @@ pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
 /// `text` as a file of this user alone. It is created new beside `path` with `O_NOFOLLOW`, mode 0600, then renamed over
 /// it: a rename replaces a symlink rather than following it.
 pub(crate) fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+    write_new(path, text, false)
+}
+
+/// [`write_own`], with the text on the disk before the file has its name, and the name in its folder after: a power
+/// cut then leaves the text of before or this one, never an empty file. It costs some milliseconds.
+pub(crate) fn write_own_flushed(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+    write_new(path, text, true)?;
+    match path.parent() {
+        Some(d) => std::fs::File::open(d)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+fn write_new(path: &std::path::Path, text: &[u8], flush: bool) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if let Some(d) = path.parent() {
@@ -3573,7 +3587,11 @@ pub(crate) fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(&tmp)?;
-    let r = f.write_all(text).and_then(|_| std::fs::rename(&tmp, path));
+    let flushed = |f: &std::fs::File| if flush { f.sync_all() } else { Ok(()) };
+    let r = f
+        .write_all(text)
+        .and_then(|_| flushed(&f))
+        .and_then(|_| std::fs::rename(&tmp, path));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
