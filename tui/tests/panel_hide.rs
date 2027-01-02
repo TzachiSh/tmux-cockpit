@@ -1965,3 +1965,95 @@ fn a_cleared_box_is_empty_and_comes_back() {
     ctrl(&mut a, 'z');
     assert_eq!(a.draft, format!("new second{whole}"));
 }
+
+/// A key that comes `at` this ms, alone or as part of a burst, on a screen that was drawn.
+fn came(a: &mut App, code: KeyCode, at: &mut u64, how: Came) {
+    screen(a, 97);
+    a.frame(*at);
+    *at += 1000;
+    a.wait.no_input(*at, false);
+    a.key_at(KeyEvent::from(code), *at, how);
+}
+
+/// #3310: `/` in the empty box lists the commands. None starts a paid write, no words are lost, and what
+/// only looked for a command is not kept as text.
+#[test]
+fn a_command_line_opens_its_list_and_never_a_paid_write() {
+    let mut at = 1000;
+    let typed = |a: &mut App, at: &mut u64, s: &str| s.chars().for_each(|c| came(a, KeyCode::Char(c), at, Came::Alone));
+    let names = |a: &App| a.commands().map(|(_, all)| all.iter().map(|c| c.name).collect::<Vec<_>>());
+
+    let mut a = app("claude");
+    typed(&mut a, &mut at, "/");
+    assert_eq!(names(&a).unwrap(), ["/explain", "/templates"]);
+    typed(&mut a, &mut at, "te");
+    assert_eq!(names(&a).unwrap(), ["/templates"]);
+    assert_eq!(held(&a).draft, "", "half a command is no text to keep");
+    came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
+    assert_eq!((a.draft.as_str(), a.view == View::Compose, a.quit), ("", true, false));
+    ctrl(&mut a, 'z');
+    assert_eq!((a.draft.as_str(), names(&a)), ("/te", None));
+
+    // pasted, with a mark or none, it is text, and Enter opens the list, not a write
+    for marked in [true, false] {
+        let mut a = app("claude");
+        match marked {
+            true => a.paste("/templates are broken"),
+            false => "/templates are broken"
+                .chars()
+                .for_each(|c| came(&mut a, KeyCode::Char(c), &mut at, Came::After)),
+        }
+        assert_eq!(names(&a), None);
+        came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+        assert_eq!((names(&a).unwrap(), a.pending), (vec!["/templates"], false));
+        assert_eq!(held(&a).draft, "/templates are broken");
+        came(&mut a, KeyCode::Enter, &mut at, Came::After);
+        assert!(
+            names(&a).is_some() && a.draft == "/templates are broken",
+            "an Enter of a burst does nothing"
+        );
+        // the command opens, and the words are there again after it
+        came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+        assert_eq!(a.view, View::Saved);
+        came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
+        assert_eq!((a.draft.as_str(), names(&a)), ("/templates are broken", None));
+        // the other button writes them
+        came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+        came(&mut a, KeyCode::Tab, &mut at, Came::Alone);
+        came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+        assert!(a.pending && a.view == View::Busy, "{:?}", a.view);
+    }
+
+    // the start of one counts too, and alone it is not kept, also with no list open
+    for text in ["/te", "/templates", "/te "] {
+        let mut a = app("claude");
+        a.paste(text);
+        assert_eq!((names(&a), held(&a).draft.as_str()), (None, ""), "{text}");
+        came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+        assert_eq!((names(&a).unwrap(), a.pending), (vec!["/templates"], false), "{text}");
+    }
+
+    // the box over an answer has them too, and the answer can be opened again
+    let mut a = app("claude");
+    act(&mut a, Do::Ask);
+    key(&mut a, KeyCode::Char('1'));
+    a.reply(Ok("The cart asks once for each item.".into()));
+    act(&mut a, Do::Edit);
+    ctrl(&mut a, 'u');
+    a.paste("/templates");
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    assert_eq!((names(&a), &a.view), (Some(vec!["/templates"]), &View::Compose));
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
+    act(&mut a, Do::Reopen);
+    assert!(matches!(a.view, View::Answer { .. }), "{:?}", a.view);
+
+    // a path and a line with a blank before it are text
+    for text in ["/home/x/a.rs crashes", " /explain"] {
+        let mut a = app("claude");
+        typed(&mut a, &mut at, text);
+        assert_eq!(names(&a), None, "{text}");
+        came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+        assert!(a.pending, "{text}");
+    }
+}

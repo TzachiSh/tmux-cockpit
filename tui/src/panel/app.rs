@@ -4,6 +4,7 @@ use super::action::{Hidden, held, sanitize, sent, under, under_box};
 use super::again::{About, Again};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, Repo, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
+use super::commands::{self, Command};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, Part, RefItem, Role, Turn, build_refs, parts, redact_screen, ref_items};
 use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
@@ -30,6 +31,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::layout::Rect;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -779,6 +781,8 @@ pub enum Do {
     /// The saved prompts, and the questions about the screen.
     Saved,
     Ask,
+    /// Runs the lit command.
+    Open,
     /// Opens the picked saved prompt: a template to fill in, any other as its text.
     Use,
     /// On to the places of the picked template, to change them.
@@ -828,6 +832,8 @@ pub struct Seen {
     tablet: bool,
     /// The buttons move with it.
     last: Size,
+    /// The list of commands stands over the buttons.
+    list: bool,
 }
 
 /// Keys that came closer than a person types, and what was picked before the first of them.
@@ -861,6 +867,8 @@ pub struct App {
     loads: bool,
     /// The lit button of the view's row.
     pub lit: usize,
+    /// The lit row of the list of commands over the box, while it is open ([`App::commands`]).
+    pub list: Option<usize>,
     pub last: Last,
     /// The screen that the pane's last lines were opened on ([`App::last_here`]).
     last_on: Option<(std::mem::Discriminant<View>, usize, u64)>,
@@ -1076,6 +1084,7 @@ impl App {
             cap,
             view: View::Compose,
             lit: 0,
+            list: None,
             last: Last::default(),
             last_on: None,
             draft: String::new(),
@@ -1604,6 +1613,7 @@ impl App {
                 let Some(l) = &mut self.saved else { return };
                 (l.sel, self.lit) = (i, 0);
             }
+            View::Compose if self.list.is_some() => (self.list, self.lit) = (Some(i), 0),
             // the first tap picks a word, and the next one takes all up to it
             View::Words { from, tapped, .. } => {
                 let (a, more) = (*from, *tapped);
@@ -1702,7 +1712,9 @@ impl App {
         // only Tabs before an Enter are a person's on their way to a button, also beside a box, and so is
         // an Enter with no text on a list
         let alone = self.last.size() == Size::Alone;
-        let into_box = !alone && self.types().is_some() && (text || self.lit == 0 && self.view != View::Saved);
+        let list = self.commands().is_some();
+        let boxed = !alone && self.types().is_some() && !(list && commands::looks(&self.draft));
+        let into_box = boxed && (text || self.lit == 0 && !list && self.view != View::Saved);
         if near && !self.quit && self.presses(k) && !into_box {
             self.again = None;
             self.unmoved();
@@ -1754,7 +1766,12 @@ impl App {
             .types()
             .filter(|_| matches!(k.code, KeyCode::Char(_)) && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT));
         let digit = self.calls(k);
+        // in a paste it is text
+        let opens = !near && self.opens(k);
         self.key(k);
+        if opens {
+            self.open_list();
+        }
         if digit && matches!(self.view, View::Question { .. }) {
             // it may have lit a row that pays: held down, it must not press it too
             self.wait.start(now);
@@ -1769,6 +1786,12 @@ impl App {
     /// Whether `k` does what a button or a row says: Enter, and a letter where none is typed.
     pub fn presses(&self, k: KeyEvent) -> bool {
         k.code == KeyCode::Enter || self.text_key(k) && !self.boxed()
+    }
+
+    /// Whether `k` opens the list of commands, when no other key comes with it.
+    pub fn opens(&self, k: KeyEvent) -> bool {
+        let empty = self.view == View::Compose && self.types().is_some() && self.draft.is_empty();
+        empty && k.code == KeyCode::Char('/') && self.text_key(k)
     }
 
     /// Whether `k` is part of a text. `j` and `k` held down move, where no letters go.
@@ -1899,6 +1922,7 @@ impl App {
             tiny: self.tiny,
             tablet: self.tablet,
             last: self.last.size(),
+            list: self.commands().is_some(),
         }
     }
 
@@ -1910,8 +1934,8 @@ impl App {
     /// panel gets no lower as long as a second press of the same click can come.
     pub fn grows(&mut self, needs: usize, w: u16, ms: u64) -> Option<usize> {
         let mut now = self.shown();
-        // the help card, a screen too small and a cost line that says more are no other screen
-        (now.help, now.tiny, now.acts, now.shows) = (false, false, 0, 0);
+        // the help card, a screen too small, a cost line that says more and the commands are no other screen
+        (now.help, now.tiny, now.acts, now.shows, now.list) = (false, false, 0, 0, false);
         now.question = now.question.map(|(n, _)| (n, false));
         let had = self.asked_rows.as_ref().filter(|(_, at, _)| *at == w);
         let rows = match had {
@@ -1933,6 +1957,12 @@ impl App {
     /// its box made the difference.
     pub fn frame(&mut self, now: u64) {
         self.wait.frame(self.shown(), now, self.first_guard);
+        let rows = |(_, all): (usize, Vec<&Command>)| {
+            let mut h = DefaultHasher::new();
+            all.iter().for_each(|c| c.name.hash(&mut h));
+            h.finish()
+        };
+        self.wait.list(self.commands().map(rows), now);
         // the "too small" card and the help overlay are drawn in the body's place (#1269)
         if matches!(self.view, View::Answer { .. })
             && self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain)
@@ -2004,6 +2034,8 @@ impl App {
             None => self.last.flip(),
         }
         self.last_on = Some(self.last_here());
+        // one of the two is open at a time
+        self.list = None;
     }
 
     /// The screen, and what was said on it.
@@ -2168,10 +2200,11 @@ impl App {
     fn on_picked(&self, k: &KeyEvent) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // Enter in one of these boxes, or on a button under it, acts on no row
-        let typed = matches!(
-            self.view,
-            View::Compose | View::Input { .. } | View::Fill | View::Change | View::Name
-        );
+        let typed = self.commands().is_none()
+            && matches!(
+                self.view,
+                View::Compose | View::Input { .. } | View::Fill | View::Change | View::Name
+            );
         if self.help.is_some() || typed || self.last.lit.is_some() || self.last.size() == Size::Alone {
             return false;
         }
@@ -2182,6 +2215,7 @@ impl App {
             (_, KeyCode::Char('c' | 'o')) if ctrl => false,
             // all else is for the search. Elsewhere a digit names its own row
             (View::Saved, c) => c == KeyCode::Enter,
+            (View::Compose, c) => c == KeyCode::Enter && self.act_lit() == Some(Do::Open),
             (_, KeyCode::Char('j' | 'k' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
             (View::Basket { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::TakeOut),
@@ -2390,6 +2424,8 @@ impl App {
     /// A note belongs to the view it was said on: a move to another view
     /// drops it, unless the move itself said something.
     fn settle(&mut self, was: std::mem::Discriminant<View>, said: u64) {
+        // text that comes back or is pasted later opens no list
+        self.list = self.list.filter(|_| self.view == View::Compose && !self.draft.is_empty());
         if std::mem::discriminant(&self.view) != was {
             self.lit = self.first_lit();
             self.last.lit = None;
@@ -3702,8 +3738,48 @@ impl App {
         Some((cut_prefill(clean.trim_end()), ask_ref))
     }
 
+    /// The lit command and the rows of the list, while it is open and the typed line has any.
+    pub fn commands(&self) -> Option<(usize, Vec<&'static Command>)> {
+        let all = self.list.map(|_| self.named()).filter(|all| !all.is_empty())?;
+        Some((self.list?.min(all.len() - 1), all))
+    }
+
+    /// The commands for the line in the box.
+    fn named(&self) -> Vec<&'static Command> {
+        if self.view == View::Compose {
+            commands::fits(&self.draft)
+        } else {
+            vec![]
+        }
+    }
+
+    fn open_list(&mut self) {
+        self.last.close();
+        (self.list, self.lit) = (Some(0), 0);
+    }
+
+    /// The box's words as the next panel gets them: a line that only looks for a command is none.
+    pub fn kept_draft(&self) -> &str {
+        if commands::looks(&self.draft) { "" } else { &self.draft }
+    }
+
     fn compose_key(&mut self, k: KeyEvent, ctrl: bool) {
         self.note = None;
+        if let Some((sel, all)) = self.commands() {
+            match k.code {
+                KeyCode::Up | KeyCode::Down => {
+                    let to = if k.code == KeyCode::Up {
+                        sel.saturating_sub(1)
+                    } else {
+                        (sel + 1).min(all.len() - 1)
+                    };
+                    return (self.list, self.lit) = (Some(to), 0);
+                }
+                KeyCode::Esc if commands::words(&self.draft) => return self.list = None,
+                KeyCode::Esc => return self.clear_box(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+                _ => {}
+            }
+        }
         match k.code {
             KeyCode::Esc => match self.compose_back.take() {
                 Some(v) => self.view = v,
@@ -3729,8 +3805,11 @@ impl App {
             }
             _ => {
                 self.lit = 0;
-                let had = !self.draft.is_empty();
+                let (had, rows) = (!self.draft.is_empty(), self.named().len());
                 let n = edit(&mut self.draft, &mut self.cur, k, ctrl, true);
+                if self.named().len() != rows {
+                    self.list = self.list.map(|_| 0);
+                }
                 // the kind goes with the text it was for
                 if had && self.draft.is_empty() {
                     self.out = usual(&self.cap);
@@ -3945,6 +4024,7 @@ impl App {
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
             Do::Ask => ("Ask about this screen", "What happens here, and what is next.".into()),
+            Do::Open => ("Open", self.commands().map_or("", |(sel, all)| all[sel].line).into()),
             Do::Put => {
                 let (place, then) = if self.on_claude() {
                     ("Claude's box", "You press Enter there to send it.")
@@ -4263,7 +4343,7 @@ impl App {
             Do::Delete | Do::TakeAll => false,
             // these open a view
             Do::Change | Do::More | Do::Correct | Do::Name | Do::Place | Do::Kind | Do::Refs | Do::Settings => false,
-            Do::Question | Do::Reopen | Do::Saved | Do::Ask | Do::Use | Do::Rework | Do::Asked | Do::Follow => false,
+            Do::Question | Do::Reopen | Do::Saved | Do::Ask | Do::Open | Do::Use | Do::Rework | Do::Asked | Do::Follow => false,
             // these change what the next press takes away again
             Do::Keep | Do::Drop | Do::Pick | Do::Both | Do::Explore | Do::Model | Do::This(_) => false,
             Do::No | Do::Stay | Do::Return | Do::Cancel => false,
@@ -4329,6 +4409,8 @@ impl App {
             View::Result { .. } if self.fixed().is_some() => &[Do::Put, Do::Reuse, Do::Delete, Do::More],
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
+            View::Compose if self.commands().is_some() && commands::words(&self.draft) => &[Do::Open, Do::Write],
+            View::Compose if self.commands().is_some() => &[Do::Open],
             // a box over an answer goes back there
             View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
             View::Compose if self.asked.is_some() => &[Do::Write, Do::More, Do::Question],
@@ -4638,6 +4720,21 @@ impl App {
             Do::Cancel => self.cancel(),
             Do::Retry => self.retry(),
             Do::Return => self.no_answer(),
+            Do::Open => {
+                let Some((sel, all)) = self.commands() else { return };
+                // words that the command doesn't take stay for the prompt they may be
+                if !commands::words(&self.draft) {
+                    (self.draft, self.cur) = Default::default();
+                }
+                self.list = None;
+                // nothing leads back from the command to the answer under the box, so that is the last answer now
+                if self.compose_back.take().is_some() {
+                    self.end_run();
+                }
+                self.act_on(all[sel].act, View::Compose);
+            }
+            // a command is not written by accident: its list offers that once more
+            Do::Write if self.list.is_none() && !self.named().is_empty() => self.open_list(),
             Do::Write => self.write(),
             Do::Fix => self.fix(),
             Do::AsIs if self.draft.trim().is_empty() => self.say(Level::Warn, "type something first"),

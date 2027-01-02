@@ -642,8 +642,21 @@ fn row_hints(does: &str, keys: &str, own: &[(&str, &str)]) -> Vec<(String, Strin
     pills(&[&first, own, &last].concat())
 }
 
+/// How [`choices`] draws an entry.
+#[derive(Clone, Copy, PartialEq)]
+enum Row {
+    /// In a box, for a finger, where a tap picks it.
+    Box,
+    /// The same with no box.
+    Bare,
+    /// One line at each size, which a finger misses. A tap on another row only lights it, and one on the lit row
+    /// picks it.
+    Line,
+}
+
 /// A list to pick from: each name, with its note beside it while that fits whole, else under it.
-fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool) {
+fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, as_: Row) {
+    let tall = as_ == Row::Box;
     let tw = if tall { w.saturating_sub(4) } else { w };
     let meta = Style::new().fg(th.meta);
     let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0).min(tw.saturating_sub(2));
@@ -659,7 +672,8 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
         } else {
             rows.extend(many(note, tw, "    ", meta));
         }
-        let r = push_entry(b, th, tall, on, rows, w, Tap::Pick(i));
+        let tap = if on || as_ != Row::Line { Tap::Pick(i) } else { Tap::Select(i) };
+        let r = push_entry(b, th, tall, on, rows, w, tap);
         if on {
             b.sel = Some(r);
         }
@@ -869,8 +883,29 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             };
             if app.draft.is_empty() {
                 // drawn, never typed: the draft stays empty
-                let hint = th.g.trunc(&format!("type what you want{}", g.ellipsis), w.saturating_sub(1));
+                let hint = th.g.trunc("Type a prompt, / to ask cockpit", w.saturating_sub(1));
                 (b.lines, at) = (vec![Line::from(vec![Span::styled(g.cursor, cursor), Span::styled(hint, meta)])], 0);
+            } else if let Some((sel, all)) = app.commands() {
+                // the line stays over its list
+                let (from, rows) = (b.head.len(), typed(g, &app.draft, app.cur, w, value, cursor).0);
+                let on = (from, from + rows.len());
+                b.typing.push(Typing {
+                    head: true,
+                    ..Typing::new(0, on, 0, w)
+                });
+                b.head.extend(rows);
+                gap(&mut b);
+                let rows: Vec<_> = all.iter().map(|c| (c.name, c.what.to_string())).collect();
+                choices(&mut b, th, &rows, sel, w, Row::Line);
+                b.count = true;
+                b.footer = pills(&[
+                    ("Enter", &does),
+                    (g.key_updown, "move"),
+                    clears(app, g, Some(&app.draft)),
+                    ("F1", "keys"),
+                    ("esc", esc_does(app)),
+                ]);
+                return b;
             } else {
                 (b.lines, at) = typed(g, &app.draft, app.cur, w, value, cursor);
                 b.typing.push(Typing::new(0, (0, b.lines.len()), 0, w));
@@ -888,7 +923,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Kinds { sel } => {
             let rows: Vec<_> = app.kinds().iter().map(|x| (x.name, x.note.to_string())).collect();
-            choices(&mut b, th, &rows, *sel, w, tall);
+            choices(&mut b, th, &rows, *sel, w, if tall { Row::Box } else { Row::Bare });
             b.lines.push(plain(""));
             b.lines.extend(many(
                 "This choice is for one text. The next one is the usual kind again.",
@@ -1103,7 +1138,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let all = app.more(back);
             let rows: Vec<(String, String)> = all.iter().map(|x| (g.words(&name(x)), g.words(&x.line))).collect();
             let rows: Vec<_> = rows.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
-            choices(&mut b, th, &rows, *sel, w, tall);
+            choices(&mut b, th, &rows, *sel, w, if tall { Row::Box } else { Row::Bare });
             b.footer = row_hints(&does, g.key_updown, &[]);
         }
         View::Basket { sel } => {
@@ -1503,6 +1538,7 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
     let edits = app.edits().map(|id| id.name.as_str());
     let form = |fact: &str| s(edits.unwrap_or("Make it reusable"), fact);
     let name = match &app.view {
+        View::Compose if app.commands().is_some() => "Ask cockpit",
         View::Compose => return (format!("Write {}", what(app.out)), None),
         View::Kinds { .. } => "What to write",
         View::Input { kind, .. } => match kind {
@@ -1594,7 +1630,7 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
 fn esc_does(app: &App) -> &'static str {
     match app.view {
         _ if app.last.size() == Size::Alone => "back",
-        View::Compose if app.compose_back.is_none() => "close",
+        View::Compose if app.compose_back.is_none() && app.commands().is_none() => "close",
         View::Busy => "cancel",
         _ => "back",
     }
@@ -1633,6 +1669,17 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let help = s("? F1", "this help");
     let scroll = s("PgUp PgDn", "scroll a page");
     let all = match &app.view {
+        View::Compose if app.commands().is_some() => vec![
+            s(ret, "press the lit button: \"Open\" runs the lit row"),
+            s(g.key_updown, "the row above, below"),
+            s("a tap", "lights a row, one more runs it"),
+            s("a letter", "only the commands that begin so"),
+            s("a blank", "before the / makes the line text"),
+            s("^U", "clear the line"),
+            s("F1", "this help"),
+            s("esc", "back to the box"),
+            quit,
+        ],
         View::Compose => compose_help(app, g, ret, bksp, &lr),
         View::Kinds { .. } => vec![
             s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
@@ -1986,7 +2033,7 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
     let mut lines = page.body.lines.len();
     let typed: usize = page.body.typing.iter().filter(|t| !t.head).map(|t| t.rows.1 - t.rows.0).sum();
     // the first box shows a hint while it is empty
-    let typed = typed.max(usize::from(app.view == View::Compose));
+    let typed = typed.max(usize::from(app.view == View::Compose && app.commands().is_none()));
     if typed > 0 {
         // room for a few rows of words, then for a few more, so a letter seldom moves the window
         let room = BOX_ROWS.0 + typed.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
@@ -2683,7 +2730,11 @@ pub fn run(app: &mut App) -> bool {
         match next {
             Ok(Some((at, _))) if at < from => {}
             Ok(Some((at, Event::Key(k)))) => {
-                let Ok(more) = (if app.presses(k) { input.more(at) } else { Ok(false) }) else {
+                let Ok(more) = (if app.presses(k) || app.opens(k) {
+                    input.more(at)
+                } else {
+                    Ok(false)
+                }) else {
                     break;
                 };
                 app.key_at(k, at, pace.came(k.code, at, more));
@@ -2724,6 +2775,7 @@ fn compose_help(app: &App, g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
         s(ret, "press the lit button: it writes the text"),
+        s("/", "in an empty box: ask cockpit. A blank before it makes it text"),
         s("^J", "new line, as alt-Enter does"),
         s(g.key_tab, "the next button"),
         s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),

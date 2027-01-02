@@ -4220,7 +4220,7 @@ is "a drag over the panel's text copies it, also when let go on the bar, and the
     "$("$TMUX_REAL" -L "$KB" show-buffer 2>/dev/null) \
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
-is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
+is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*/ to ask cockpit*'; echo $?)"
 sleep 0.4   # a new screen takes no click for 300 ms
 kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'More')
 kbs=${kby#*:}; kbs=${kbs%%More*}; kby="$((${#kbs} + 1));${kby%%:*}"
@@ -4408,7 +4408,7 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     [ -z "${3:-}" ] || "$3" || return 1
     PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
         "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
-    until_cap "$PN" "$PNB" '*type what you want*' || return 1
+    until_cap "$PN" "$PNB" '*/ to ask cockpit*' || return 1
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l "$2"
     # an Enter that comes with other keys is a paste's line end
     until_cap "$PN" "$PNB" "*$2*" >/dev/null; sleep 0.2
@@ -4469,8 +4469,8 @@ is "Send now sends the answer and presses Enter" "2" \
 PNA=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: 'exec sh')
 PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
     "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
-until_cap "$PN" "$PNB" '*type what you want*' ||
-    bad "#3215: the panel opens" "type what you want" "$(pn_cap)"
+until_cap "$PN" "$PNB" '*/ to ask cockpit*' ||
+    bad "#3215: the panel opens" "/ to ask cockpit" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l 'echo a line'
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-j C-j
 sleep 0.1                     # a Tab right after them is one more key of a paste
@@ -4862,7 +4862,7 @@ ph_cap() { "$TMUX_REAL" -L "$PH" capture-pane -p -t "$PHB" 2>/dev/null; }
 PHA=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
 PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}:#{start_time}')-${PHA#%}.kept"
 ph_open "$PHA"
-until_cap "$PH" "$PHB" '*type what you want*' || bad "the panel opens on its box" "type what you want" "$(ph_cap)"
+until_cap "$PH" "$PHB" '*/ to ask cockpit*' || bad "the panel opens on its box" "/ to ask cockpit" "$(ph_cap)"
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l 'keep this draft'
 until_cap "$PH" "$PHB" '*keep this draft*'
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" C-c
