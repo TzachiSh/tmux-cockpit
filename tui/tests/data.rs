@@ -475,7 +475,7 @@ fn the_list_names_each_agents_account() {
     let mut read = list_panes().unwrap();
     // the one with no state yet rests, and the list hides it until `d`
     read.iter_mut().for_each(|p| p.state = cockpit_tui::data::State::Running);
-    let ps = board::arrange(&[], read, &mut None);
+    let ps = board::arrange(&[], read, &mut None, 0);
     let th = cockpit_tui::theme::Theme::fixed();
     for w in [150, 97, 44] {
         for (name, _, account) in &agents {

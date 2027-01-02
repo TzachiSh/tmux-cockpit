@@ -24,6 +24,9 @@ fn pane(id: &str, wher: &str, title: &str, state: &str) -> Pane {
     }
 }
 
+/// The clock of a read, in epoch seconds.
+const NOW: u64 = 1_800_000_000;
+
 // ---------------------------------------------------------------- the return trip
 
 /// A private scratch dir per test (cargo runs tests on threads), the shared
@@ -160,12 +163,29 @@ fn set(ps: &mut [Pane], id: &str, state: &str) {
 #[test]
 fn who_waits_is_on_top_and_no_row_moves() {
     let mut last = None;
-    let mut ps = board::arrange(&[], fleet(), &mut last);
+    let mut ps = board::arrange(&[], fleet(), &mut last, NOW);
     let opened = [
         "%3", "%7", "%11", "Gap", "%4", "%5", "%12", "%14", "%8", "Gap", "Rest", "%6", "%13", "%15", "%9", "%10",
     ];
     // the done ones are one line, until they show
     assert_eq!(shown(&ps, false), opened[..11]);
+    // one that left something running and is quiet for 5 hours stands under who failed, until someone opens its pane
+    let quiet = |id: &str, hours: u64, opened: Option<u64>| {
+        let mut p = pane(id, "api:9", "night", "behind");
+        p.turn = (None, Some(NOW - hours * 3600));
+        p.opened = opened.map(|ago| NOW - ago);
+        p
+    };
+    let mut left = fleet();
+    left.extend([
+        quiet("%21", 4, None),
+        quiet("%22", 6, Some(60)),
+        quiet("%23", 6, None),
+        quiet("%24", 6, Some(7200)),
+    ]);
+    let left = board::arrange(&[], left, &mut None, NOW);
+    assert_eq!(shown(&left, false)[..6], ["%3", "%7", "%11", "%23", "%24", "Gap"]);
+    assert_eq!(shown(&left, false)[12..14], ["%21", "%22"]);
     // coming back to a done one shows them on this board, and the choice for the next one stays
     let mut nav = board::Nav::new(String::new());
     nav.reveal(&ps, "%9".into());
@@ -195,7 +215,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     set(&mut read, "%4", "done");
     set(&mut read, "%6", "needs-input");
     read.push(pane("%20", "new:0", "fresh", "running"));
-    let ps = board::arrange(&ps, read.clone(), &mut last);
+    let ps = board::arrange(&ps, read.clone(), &mut last, NOW);
     let later = [
         "%3", "%7", "%11", "Gap", "%4", "%5", "%12", "%14", "%8", "%6", "%20", "Gap", "Rest", "%13", "%15", "%9", "%10",
     ];
@@ -272,12 +292,12 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert!(was.iter().all(Option::is_some), "{was:?}");
     let (mut next, mut num) = (read.clone(), last);
     next.push(pane("%21", "new:1", "later", "running"));
-    let more = board::arrange(&ps, next.clone(), &mut num);
+    let more = board::arrange(&ps, next.clone(), &mut num, NOW);
     held.settle(&more, low);
     assert_eq!(seen(&held, &more), was);
     assert_eq!(held.sel, ps[0].id);
     next.retain(|p| p.id != ps[0].id);
-    let less = board::arrange(&more, next, &mut num);
+    let less = board::arrange(&more, next, &mut num, NOW);
     held.settle(&less, low);
     assert_eq!(seen(&held, &less), was);
     assert_eq!(Some(&held.sel), was[0].as_ref());
@@ -290,18 +310,20 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert_eq!(nav.sel, ps[3].id);
     // ^L sorts again, and only then a digit goes to another agent
     last = None;
-    let ps = board::arrange(&ps, read, &mut last);
+    let ps = board::arrange(&ps, read, &mut last, NOW);
     assert_eq!(shown(&ps, true)[..3], ["%6", "%7", "%11"]);
     assert_eq!(tiles(&ps)[0], (1, "%6".into()));
     let one = board::arrange(
         &[],
         vec![pane("%1", "a:0", "one", "running"), pane("%2", "a:1", "two", "running")],
         &mut None,
+        NOW,
     );
     let two = board::arrange(
         &one,
         vec![pane("%1", "a:0", "one", "running"), pane("%3", "a:2", "new", "running")],
         &mut Some(2),
+        NOW,
     );
     assert_eq!(shown(&two, true), ["%1", "%3"]);
     // the digit of one that is gone goes to nobody
@@ -313,7 +335,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
         pane("%2", "a:1", "two", "done"),
         pane("%3", "a:2", "last", "done"),
     ];
-    let ps = board::arrange(&[], read.clone(), &mut None);
+    let ps = board::arrange(&[], read.clone(), &mut None, NOW);
     let mut nav = board::Nav::new(String::new());
     nav.reveal(&ps, ps[2].id.clone());
     nav.settle(&ps, room);
@@ -332,7 +354,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert_eq!(on(&nav, &ps), Some(ps[2].id.clone()));
     nav.tap(0, &ps);
     read[1].state = "running".into();
-    let ps = board::arrange(&[], read, &mut None);
+    let ps = board::arrange(&[], read, &mut None, NOW);
     nav.settle(&ps, room);
     assert_eq!(on(&nav, &ps), Some("%2".into()));
 }
@@ -341,7 +363,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
 /// keeps three and the agent you are on, and `w` again puts it back.
 #[test]
 fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
-    let many = board::arrange(&[], fleet(), &mut None);
+    let many = board::arrange(&[], fleet(), &mut None, NOW);
     for (n, area) in [
         (many.len(), Rect::new(0, 0, 199, 26)),
         (3, Rect::new(0, 0, 95, 19)),
@@ -389,7 +411,7 @@ fn the_list_never_moves_by_itself() {
         for h in [12 + n as u16 + 4, 22] {
             let area = Rect::new(0, 0, w, h);
             let mut num = None;
-            let ps = board::arrange(&[], (1..=n).map(agent).collect(), &mut num);
+            let ps = board::arrange(&[], (1..=n).map(agent).collect(), &mut num, NOW);
             let mut nav = board::Nav::new("%1".into());
             nav.popup = Some((h + 2, 47));
             nav.settle(&ps, area);
@@ -398,7 +420,7 @@ fn the_list_never_moves_by_itself() {
             }
             let (room, rows) = (nav.list_room(&ps, area), nav.rows(&ps));
             for more in [n + 1, n + 6, n] {
-                let now = board::arrange(&ps, (1..=more).map(agent).collect(), &mut num);
+                let now = board::arrange(&ps, (1..=more).map(agent).collect(), &mut num, NOW);
                 nav.settle(&now, area);
                 let at = format!("{n} agents, then {more}, w {live}, {w}x{h}");
                 assert_eq!((nav.list_room(&now, area), nav.top), (room, 0), "{at}");
@@ -426,7 +448,7 @@ fn the_list_never_moves_by_itself() {
                 // `d`, and a tap on each row that shows: the agent under the finger is chosen, and tapped again it opens
                 let mut some = now.clone();
                 some.iter_mut().rev().take(3).for_each(|p| p.state = "done".into());
-                let some = board::arrange(&[], some, &mut None);
+                let some = board::arrange(&[], some, &mut None, NOW);
                 let mut nav = nav.clone();
                 nav.settle(&some, area);
                 nav.toggle_done(&some);
