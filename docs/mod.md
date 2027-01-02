@@ -139,8 +139,9 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
 - The reset holds no prompt. It joins the queue and nothing waits for it, and
   it waits behind a wake in flight, so it is never written over. Only the line
   for messages that wait can hold a prompt, for one second at most
-  ([When an agent is told](#when-an-agent-is-told)). The reset's place is held by test "a typed prompt enters while a wake waits, and its reset
-  waits behind it", with a prompt typed at the terminal.
+  ([When an agent is told](#when-an-agent-is-told)). The test is "a typed prompt
+  enters while a wake waits, and its reset waits behind it", with a prompt typed
+  at the terminal.
 - A reset that fails keeps the count it could not set back to 0, and the
   prompt enters all the same. It says so in the debug log alone with `the wake
   count could not be set back to 0`, through `$.ui.log` with `to` set to
@@ -453,6 +454,10 @@ An agent with messages that it was not told of gets one line for all of them:
 A `/reload-plugins` counts as a start only when the mod changed or is new there, as Claude Code keeps an unchanged one
 running. At the end of a turn messages are left out, as the person may have refused the wake of one. Not measured: whether a
 `!` line, which runs in the shell, counts as a prompt for Claude Code. If it does, the line goes along with it.
+
+Two cases wait for the next prompt at rest, and the board shows the messages meanwhile. A message that the agent was not told of
+waits when its person only runs commands or sends prompts during a turn. And after a command that starts no turn, such as `/cost`,
+an agent that was at the limit still reads as full to its senders, until that prompt or the end of its next turn.
 
 The mod asks the pane what waits (`@cockpit_unread`), in one tmux read. Only when something does, it runs `cockpit-msg`.
 A prompt waits for its line one second at most, all reads together. After that, or when something fails, it goes in without the line.
