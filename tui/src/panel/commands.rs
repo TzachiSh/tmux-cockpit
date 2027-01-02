@@ -19,6 +19,8 @@ pub enum Runs {
     Last,
     /// The words after it look in the earlier prompts.
     History,
+    /// What the agent of the pane does.
+    Doing,
 }
 
 /// A row of the list.
@@ -31,11 +33,14 @@ pub enum Row {
 
 const HISTORY: &str = "/history";
 
-const ALL: [Command; 4] = [
+/// What a question about the screen costs.
+pub const ASK_COSTS: &str = "Free to open, a question is 1 paid call.";
+
+const ALL: [Command; 5] = [
     Command {
         name: "/explain",
         what: "Ask about this screen",
-        line: "Free to open, a question is 1 paid call.",
+        line: ASK_COSTS,
         runs: Runs::Press(Do::Ask),
     },
     Command {
@@ -51,6 +56,12 @@ const ALL: [Command; 4] = [
         runs: Runs::Last,
     },
     Command {
+        name: "/doing",
+        what: "What the agent does now",
+        line: "Shows what it does now and what you asked last. No paid call.",
+        runs: Runs::Doing,
+    },
+    Command {
         name: HISTORY,
         what: "Find an earlier prompt",
         line: "Lists them, and your next words search in them. No paid call.",
@@ -63,21 +74,33 @@ fn split(line: &str) -> (&str, &str) {
     line.split_at(line.find(char::is_whitespace).unwrap_or(line.len()))
 }
 
+/// Who is in the pane.
+#[derive(Clone, Copy)]
+pub struct There {
+    /// An agent, as the board has it.
+    pub agent: bool,
+    /// A claude, which has commands of its own.
+    pub claude: bool,
+}
+
 /// The commands for `line`: those its first word is the start of, or is, when words stand after it. A blank before it
-/// makes it text.
-pub fn fits(line: &str) -> Vec<&'static Command> {
+/// makes it text. A pane with no agent has none that is about one.
+pub fn fits(line: &str, there: There) -> Vec<&'static Command> {
     let first = split(line).0;
-    let fit = |c: &&Command| first == c.name || !words(line) && !first.is_empty() && c.name.starts_with(first);
+    let fit = |c: &&Command| {
+        let named = first == c.name || !words(line) && !first.is_empty() && c.name.starts_with(first);
+        named && (there.agent || !matches!(c.runs, Runs::Doing))
+    };
     ALL.iter().filter(fit).collect()
 }
 
-/// The rows for `line`, which `agent` is there to take as it is: alone when its first word is no command of ours, and
+/// The rows for `line`, which a claude takes as it is: alone when its first word is no command of ours, and
 /// second after a whole one. A word with one more `/` in it is a path.
-pub fn rows(line: &str, agent: bool) -> Vec<Row> {
-    let (mine, first) = (fits(line), split(line).0);
+pub fn rows(line: &str, there: There) -> Vec<Row> {
+    let (mine, first) = (fits(line, there), split(line).0);
     let word = first.strip_prefix('/').is_some_and(|w| !w.is_empty() && !w.contains('/'));
     let whole = mine.iter().all(|c| c.name == first);
-    let as_is = (agent && word && whole).then_some(Row::AsIs);
+    let as_is = (there.claude && word && whole).then_some(Row::AsIs);
     mine.into_iter().map(Row::Command).chain(as_is).collect()
 }
 
@@ -93,8 +116,8 @@ pub fn to_search() -> String {
 }
 
 /// Whether `line` only looks for a command: it holds no words of a prompt.
-pub fn looks(line: &str) -> bool {
-    !words(line) && !fits(line).is_empty()
+pub fn looks(line: &str, there: There) -> bool {
+    !words(line) && !fits(line, there).is_empty()
 }
 
 /// Whether `line` has words after its first one, which no command takes.

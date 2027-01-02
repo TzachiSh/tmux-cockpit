@@ -5,6 +5,7 @@ use super::app::{
     boundary, written,
 };
 use super::commands;
+use super::doing::Doing;
 use super::envelope::{Flow, OutType};
 use super::input::Input;
 use super::last::Size;
@@ -1218,6 +1219,27 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.count = true;
             b.footer = pills(&[("Enter", &does), (g.key_updown, "scroll"), help, ("esc", "back")]);
         }
+        View::Doing => {
+            gap(&mut b);
+            match app.doing.as_ref().and_then(Doing::told) {
+                None => b.lines = many("Reading what the agent does.", w, "", meta),
+                Some(Err(why)) => b.lines = many(&format!("{} {why}", g.error), w, "", Style::new().fg(th.needs)),
+                Some(Ok(None)) => b.lines = many("No agent runs in this pane any more.", w, "", value),
+                Some(Ok(Some(p))) => {
+                    let tells = crate::board::tells(p, crate::data::sessions::now(), w, th);
+                    b.head.push(tells.head);
+                    b.lines = tells.text;
+                    // a long text ends where the rest needs the room
+                    b.gives = b.lines.len();
+                    b.lines.extend(tells.more);
+                    if !p.asked.is_empty() {
+                        b.lines.extend([plain(""), styled("You asked", meta)]);
+                        b.lines.extend(many(&p.asked, w, "", value));
+                    }
+                }
+            }
+            b.footer = row_hints(&does, g.key_sides, &[]);
+        }
         View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
@@ -1625,6 +1647,7 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
             return s(name, "delete it?");
         }
         View::Saved => "Saved prompts",
+        View::Doing => return s(&format!("What {} does", th.g.trunc(pane(app), NAME_MAX)), ""),
         View::Entry { .. } => {
             let from = app.saved.as_ref().and_then(|l| l.reading()).map(|e| e.0.to_string());
             return ("What you asked".into(), from);
@@ -1868,6 +1891,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             scroll,
             help,
             s("esc", "back to the saved prompts"),
+            quit,
+        ],
+        View::Doing => vec![
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
+            help,
+            s("esc", "back to the box"),
             quit,
         ],
         View::ExplainAsk { .. } => vec![
@@ -2731,7 +2762,7 @@ pub fn run(app: &mut App) -> bool {
         }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
-        let tick = app.ticks().then(|| ms() + 100);
+        let tick = app.ticks().then_some(100).or(app.reads_again()).map(|t| ms() + t);
         // the size that a click put off
         let later = app.press.again_until().filter(|t| *t > now);
         let tick = tick

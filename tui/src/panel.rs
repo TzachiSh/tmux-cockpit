@@ -8,6 +8,7 @@ pub mod boxes;
 pub mod capture;
 pub mod changes;
 pub mod commands;
+pub mod doing;
 pub mod envelope;
 pub mod fill;
 pub mod flow;

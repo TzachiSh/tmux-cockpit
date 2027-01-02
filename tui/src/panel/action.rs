@@ -234,7 +234,7 @@ pub struct Hidden {
 /// the lists, which hold nothing and are read again from their folders.
 fn screen(v: &View) -> View {
     match under(v) {
-        View::Saved | View::Entry { .. } => View::Compose,
+        View::Saved | View::Entry { .. } | View::Doing => View::Compose,
         // a call that is out or failed has no screen of its own: [`held`] takes the one it went out from
         View::Busy | View::Error { .. } => View::Compose,
         // the file of that name is read again by the next Save
@@ -433,6 +433,7 @@ impl Hidden {
             | View::More { .. }
             | View::Saved
             | View::Entry { .. }
+            | View::Doing
             | View::Basket { .. }
             | View::Error { .. } => None,
         };
@@ -790,7 +791,8 @@ fn view_out(v: &View) -> Option<Value> {
         | View::Taken { .. }
         | View::Words { .. }
         | View::Saved
-        | View::Entry { .. } => {
+        | View::Entry { .. }
+        | View::Doing => {
             return None;
         }
         View::Fill => json!({"v": "fill"}),

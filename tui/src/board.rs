@@ -31,6 +31,7 @@ mod live;
 pub mod message;
 mod top;
 use live::{Back, Shot, Wants, screen_lines};
+pub(crate) use top::tells;
 
 /// The narrowest tile whose two header lines still carry the meaning.
 const MIN_TILE_W: u16 = 48;
@@ -5423,7 +5424,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             // last good tile list rather than blanking the board on one failed read
             // the board waits for no git scan: they start under this, and the next read takes what lands
             // its subagents are the subagent thread's to read ([`sub_reader`], #2876)
-            match list_fleet(Duration::ZERO, false) {
+            match list_fleet(Duration::ZERO, crate::data::Reads { subs: false, said: true }) {
                 Ok(mut got) => {
                     crate::data::github::fill(&mut got.panes, got.github);
                     (parts, fleet, fail) = (got.parts, got, None);
