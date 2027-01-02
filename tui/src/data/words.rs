@@ -13,9 +13,8 @@ use std::rc::Rc;
 /// Who gets a message whose address names no agent the board knows.
 const ANOTHER: &str = "another agent";
 
-/// The tools whose call is itself a question to the user.
-const ASK: &str = "AskUserQuestion";
-use crate::ask::model::PLAN;
+// the tools whose call is itself a question to the user
+use crate::ask::model::{ASK, PLAN};
 
 /// A line of text as cockpit may show it: secrets hidden (claim 5), then made safe to draw on one line.
 pub(crate) fn safe(line: &str) -> String {
@@ -248,7 +247,7 @@ pub(crate) fn line(kind: &str, text: &str) -> String {
 /// One open ask of a pane that waits for you (#3477).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Wait {
-    /// as `@panestate_ask` has it, `<agent>/<text>`
+    /// its `<agent>/<text>` in `@panestate_ask`
     pub(crate) ask: String,
     /// what it is for, where it is not the one that shows
     pub text: String,
@@ -266,7 +265,7 @@ impl Wait {
 /// The open asks of `asks`, `@panestate_ask`, the oldest first. The board shows the question or the plan of the main thread
 /// while the transcript has it open (`own`), as the board takes its answer, else the oldest. `open` are the main thread's calls.
 pub(super) fn waits(asks: &str, own: bool, open: &[Call]) -> Vec<Wait> {
-    let mut all: Vec<&str> = asks.split('|').filter(|a| !a.is_empty()).collect();
+    let mut all: Vec<&str> = asks.split('|').filter_map(|a| Some(a.rsplit_once('/')?.0)).collect();
     let main = |a: &&str| a.strip_prefix('/').is_some_and(|t| t == ASK || t == crate::ask::model::PLAN);
     let mut at = 0;
     if own {
@@ -287,7 +286,7 @@ pub(super) fn waits(asks: &str, own: bool, open: &[Call]) -> Vec<Wait> {
         .collect()
 }
 
-/// The one of `waits` that the board shows, as `@panestate_ask` has it.
+/// The one of `waits` that the board shows, by its `<agent>/<text>`.
 pub(super) fn shown(waits: &[Wait]) -> &str {
     waits.iter().find(|w| w.shown).map_or("", |w| &w.ask)
 }
