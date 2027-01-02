@@ -599,7 +599,7 @@ commands that such turns started, the newest 1000 bytes.
 | The turn began with | Whose work it is |
 |---|---|
 | a prompt of the person's, typed or sent from the board or the panel | the person's |
-| another agent's message | the other agent's |
+| another agent's message, or cockpit's word that such messages wait | the other agent's |
 | such a message while a turn of the person's runs | stays the person's |
 | a prompt of the person's while another agent's turn runs | the person's |
 | a report of its own subagent or teammate, or the end of a background command | that of the turn that started it |
