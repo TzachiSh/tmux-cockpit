@@ -141,7 +141,7 @@ the name alone proves nothing, and the commits have to fit:
 
 | The branch here | An open one shows | A merged or closed one shows |
 |---|---|---|
-| its upstream is `origin/<branch>`, as after `git push -u` | always | until the branch has a new commit |
+| its upstream is `origin/<branch>`, as after `git push -u` | always | until the branch has a new commit. If GitHub's branch is ahead, only after a `git fetch` |
 | pushed without `-u`, with no upstream or `origin`'s default branch | while GitHub has the commit of `origin/<branch>` here, so after another person's push from the next `git fetch` on | never |
 | another upstream, as after `git switch -c pay origin/develop` | never, until `git push -u` | never, until `git push -u` |
 | pushed without `-u` and then rebased, or a clone with no `origin/HEAD` | never, until `git push -u` | never, until `git push -u` |
