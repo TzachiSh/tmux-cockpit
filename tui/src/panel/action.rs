@@ -81,7 +81,9 @@ pub fn write_action(path: &Path, pane: &str, cmd: &str, of: Option<&Of>, a: &Act
 /// action line leaves the text for a tmux buffer. An error leaves none of it, so the panel can go on and try again.
 pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     let Some(act) = &a.action else { return Ok(()) };
-    let mut made = vec!["", ".text", ".cmd", ".from", ".basket", ".back"];
+    let mut made = vec!["", ".text", ".cmd", ".from", ".basket", ".back", ".mine"];
+    // of a send before, whose panel did not come back
+    let _ = std::fs::remove_file(f.with_extension("mine"));
     fresh(Path::new(&format!("{}.text", f.display())), &sanitize(&act.text))?;
     let kept = match left(a) {
         Some(h) => Keep::new(a, h, f.into()).write().map(|()| made.extend([".draft", ".words"])),
@@ -101,6 +103,13 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
         // the send carried it, and only after the paste lands
         if let Some(b) = &a.sent_basket {
             said("the basket will not be cleared after the send", write_basket(f, b));
+        }
+        // the kept file as this panel leaves it, when it is its own: the panel that comes back takes only that one
+        if let Some(knew) = a.kept_file.as_deref().and_then(super::save::knows) {
+            said(
+                "the panel that comes back can't take its kept file",
+                fresh(&f.with_extension("mine"), &knew),
+            );
         }
         // #2875: the view the send came from, for cockpit-panel to reopen on: steps, or a send it refuses
         match hide_body(a, clock()) {
@@ -739,25 +748,19 @@ pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
 /// A write flushes to the disk, and a flush can't be given up: on a disk that never answers both wait, until the
 /// disk answers or the process is killed.
 pub fn keep_once() -> Option<std::io::Result<()>> {
-    /// Says that the write is over, also when it panicked.
-    struct Done;
-    impl Drop for Done {
-        fn drop(&mut self) {
-            KEPT.store(true, Ordering::SeqCst);
-        }
-    }
     if KEEPING.swap(true, Ordering::SeqCst) {
         while !KEPT.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         return None;
     }
-    let _done = Done;
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
     if k.is_none() && HOLDS_NONE.load(Ordering::SeqCst) {
         keep_none();
     }
-    k.map(Keep::write)
+    let r = k.map(Keep::write);
+    KEPT.store(true, Ordering::SeqCst);
+    r
 }
 
 fn kind_out(k: InputKind) -> &'static str {
