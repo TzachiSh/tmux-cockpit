@@ -5269,6 +5269,23 @@ impl App {
         }
     }
 
+    /// Takes `part` out of the note on screen, which [`Self::say_too`] may have joined to another.
+    pub(super) fn unsay(&mut self, part: &str) {
+        let Some(n) = self.note.as_mut().filter(|n| n.text.contains(part)) else {
+            return;
+        };
+        let rest: Vec<&str> = n
+            .text
+            .split(part)
+            .map(|p| p.trim_matches([';', ' ']))
+            .filter(|p| !p.is_empty())
+            .collect();
+        match rest.is_empty() {
+            true => self.note = None,
+            false => n.text = rest.join("; "),
+        }
+    }
+
     /// What cockpit-panel did with kept work that no panel can open, `gone` being
     /// `COCKPIT_PANEL_DROPPED`: `%N=<buffer>` for a text now in that tmux buffer (#3082). The note on
     /// screen goes after it.
