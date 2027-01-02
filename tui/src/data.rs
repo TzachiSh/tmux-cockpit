@@ -1381,7 +1381,8 @@ pub struct Pane {
     pub title: String,
     pub msg: String,
     pub sess: String,
-    /// The conversation that the pane's claude runs, also behind another program ([`conversation`]). Empty with none.
+    /// The conversation that the pane's claude runs, also behind another program ([`conversation`]), or with no
+    /// claude named, that of a row that has not ended (`sess`). Empty with none.
     pub holds: String,
     /// `@cockpit_claude_pid`, the claude its hooks named ([`agents::named_now`])
     pub claude: String,
@@ -3513,6 +3514,13 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     let msg = unsentinel(f[Field::Msg.i()]);
     // what the claude's hooks wrote, which is not another agent's
     let own = |s: String| if other { String::new() } else { s };
+    // #448: a viewer bound to a background job runs no hook, so it has no session
+    // of its own; the job's, which the poller records, finds the job's transcript
+    let sess = match own(unsentinel(f[Field::Sess.i()])) {
+        s if s.is_empty() => f[Field::JobSess.i()].to_string(),
+        s => s,
+    };
+    let gone = want_ended && ended(&raw, live, listed == Some(true));
     let p = Pane {
         id: f[Field::Id.i()].into(),
         wher: f[Field::Wher.i()].into(),
@@ -3525,13 +3533,10 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             State::NeedsInput if other && !msg.is_empty() => format!("claude, stopped behind it: {msg}"),
             _ => own(msg),
         },
-        // #448: a viewer bound to a background job runs no hook, so it has no session
-        // of its own; the job's, which the poller records, finds the job's transcript
-        sess: match own(unsentinel(f[Field::Sess.i()])) {
-            s if s.is_empty() => f[Field::JobSess.i()].to_string(),
-            s => s,
-        },
-        holds: conversation(f).unwrap_or_default(),
+        // an agent with none of cockpit's hooks names no claude, and a job is seen through its viewer: the row's
+        // own session stands for them while the row has not ended
+        holds: conversation(f).unwrap_or_else(|| if gone { String::new() } else { sess.clone() }),
+        sess,
         claude: agents::named_now(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]).into(),
         claude_cmd: f[Field::AgentCmd.i()].into(),
         path: f[Field::Path.i()].into(),
@@ -3540,7 +3545,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         panel: f[Field::Panel.i()].into(),
         queued: unsentinel(f[Field::Queued.i()]),
         win: f[Field::Win.i()].into(),
-        ended: want_ended && ended(&raw, live, listed == Some(true)),
+        ended: gone,
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[Field::Job.i()]).trim().to_string(),
         // the title and the folder the hooks wrote are the claude's
