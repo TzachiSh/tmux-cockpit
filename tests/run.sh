@@ -4684,7 +4684,7 @@ PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHA"
 ph_open "$PHB"
 until_cap "$PH" "$PHB" '*in tmux buffer cockpit-unsent-*'
-is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft" \
+is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft and more" \
     "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' | grep '^cockpit-unsent-' |
         xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "${PHF%/*}")"
 unset -f ph_open ph_new ph_gone ph_cap
