@@ -1238,7 +1238,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     }
                 }
             }
-            b.footer = row_hints(&does, g.key_sides, &[]);
+            b.footer = pills(&[("Enter", &does), help, ("esc", "back")]);
         }
         View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
@@ -1893,14 +1893,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the saved prompts"),
             quit,
         ],
-        View::Doing => vec![
-            row[0].clone(),
-            row[1].clone(),
-            row[2].clone(),
-            help,
-            s("esc", "back to the box"),
-            quit,
-        ],
+        View::Doing => vec![s("Enter esc", "back to the box"), help, quit],
         View::ExplainAsk { .. } => vec![
             move_,
             s(ret, "ask the selected question"),

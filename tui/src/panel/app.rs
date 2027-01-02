@@ -2577,7 +2577,7 @@ impl App {
             View::Entry { scroll } => self.entry_key(k, *scroll),
             View::Doing => match k.code {
                 KeyCode::Esc => self.view = View::Compose,
-                KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => self.row_key(k.code, View::Doing),
+                KeyCode::Enter => self.row_key(k.code, View::Doing),
                 c => self.slide(c),
             },
             View::Reuse { sel, .. } if ctrl && k.code == KeyCode::Char('z') => self.reopen_change(*sel),
@@ -4186,7 +4186,6 @@ impl App {
                 "What you asked",
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
-            Do::Ask if *view == View::Doing => ("Ask about this screen", commands::ASK_COSTS.into()),
             Do::Ask => ("Ask about this screen", "What happens here, and what is next.".into()),
             Do::Back => ("Back", "No paid call.".into()),
             Do::Open => match (self.commands(), &self.found) {
@@ -4601,7 +4600,7 @@ impl App {
                 None => &[],
             },
             View::Entry { .. } => &[Do::Use],
-            View::Doing => &[Do::Back, Do::Ask],
+            View::Doing => &[Do::Back],
             View::Busy => &[Do::Cancel],
             View::Input { .. } => &[Do::Say],
             View::Answer { .. } if self.run.as_ref().is_some_and(|r| r.ready.is_some()) => &[Do::Put, Do::Send, Do::Follow, Do::More],

@@ -33,14 +33,11 @@ pub enum Row {
 
 const HISTORY: &str = "/history";
 
-/// What a question about the screen costs.
-pub const ASK_COSTS: &str = "Free to open, a question is 1 paid call.";
-
 const ALL: [Command; 5] = [
     Command {
         name: "/explain",
         what: "Ask about this screen",
-        line: ASK_COSTS,
+        line: "Free to open, a question is 1 paid call.",
         runs: Runs::Press(Do::Ask),
     },
     Command {
