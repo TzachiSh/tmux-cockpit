@@ -1024,6 +1024,9 @@ it. After tmux restarts the question is gone, so what the agent does not have of
 ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
 place. When the question goes without your words, its pane closes, or you leave it with `esc` when it is too late, they are in tmux's paste list.
 
+When the board is back from a question or a plan that got an answer, 2 seconds start in which `Enter` opens no pane. All
+other keys and a click work at once.
+
 **A finished plan** (#3467) has the same window, titled `Plan · from Lead`. The plan scrolls with `↑ ↓`, `PgUp`, `PgDn` and the
 wheel, and its answers stay in sight under it. They are the ones that Claude Code's own window in the pane has at that moment:
 
