@@ -1268,9 +1268,10 @@ sxl() {                       # the open ask it shows and how many there are, no
 # team, holds no pane, and neither does a subagent that ended beside it or a teammate whose turn failed. Esc ends the agent the turn waits for and
 # leaves a shell running. Then two asks at once (#3477), a question and a subagent's Write, from a run of 2.1.358: only the
 # last one that ends takes the wait away, not another Write of that agent that needed no yes, also when it was refused, killed with its agent, or Esc ended it ahead of its batch.
+# The notice that comes 6 s after an ask changes neither the name nor the count. A TaskStop ends the agent and its ask at once.
 # Then whose ask is over with the turn: only the main thread's. One of an agent that another agent started, or that the turn waits
 # for, which nothing tells apart, waits for a word of its own or a prompt typed in the terminal. Another session's message is none,
-# and with cockpit's mod loaded only the mod's word says so. The asks-child payloads are the real ones with another id.
+# and with cockpit's mod loaded only the mod's word says so. The asks-child payloads and asks-agent-killed are the real ones with another id.
 sxh session < "$SXF/session-start.json"; sxn=0
 while read -r sxv sxf sxw sxa <&3; do
     sxn=$((sxn + 1))
@@ -1332,8 +1333,10 @@ post-tool asks-agent-launched running
 needs-input asks-agent-write needs-input Write 1
 pre-tool pre-tool-bash-background needs-input Write 1
 needs-input asks-question needs-input Write 2
+notify asks-notice needs-input Write 2
 post-tool asks-question-answered needs-input Write 1
 tool-batch asks-question-batch needs-input Write 1
+notify asks-notice needs-input Write 1
 sub-reconcile asks-stop-agent-runs needs-input Write 1
 session wake-shell-finished needs-input Write 1
 interrupted - needs-input Write 1
@@ -1341,6 +1344,12 @@ pre-tool asks-agent-pre-tool needs-input Write 1
 post-tool asks-agent-wrote-other needs-input Write 1
 post-tool asks-agent-wrote behind none
 tool-batch asks-agent-batch behind none
+session user-prompt running
+sub-start asks-agent-start running
+post-tool asks-agent-launched running
+needs-input asks-agent-write needs-input Write 1
+post-tool asks-agent-killed running none
+interrupted - idle
 session user-prompt running
 needs-input asks-question needs-input AskUserQuestion 1
 needs-input asks-agent-write needs-input AskUserQuestion 2
@@ -1408,6 +1417,8 @@ session user-prompt needs-input Write 1
 sub-reconcile stop-empty needs-input Write 1
 typed - done none
 EOT
+is "...and the session's log has the agent that a TaskStop ended as killed" "kill a133dfa393fba47be" \
+    "$(cut -f2,3 "$SXH"/state/tmux-cockpit/subs/08313dd0-*.log 2>/dev/null | grep kill | tr '\t' ' ')"
 # A pane says quiet by the transcript of its own claude, and by none once that claude ended and a job is in front.
 mkdir -p "$SXH/claude/projects/-p"; SXT="$SXH/claude/projects/-p/s.jsonl"
 echo '{"type":"user","timestamp":"2026-01-01T00:00:00.000Z"}' > "$SXT"
