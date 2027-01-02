@@ -236,7 +236,7 @@ pub static ALL: [Setting; 93] = [
     row("@cockpit_plugin_review-gate", "Hook: review", "Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_writes", "Hook: files", "Keeps the list of files a session wrote, so that ◆ leaves out the files of another session.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_used", "Hook: skills", "Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows.", SWITCH, "on", HOOK).of(BACKGROUND),
-    row("@cockpit_plugin_unseen", "Hook: unseen", "Notes whose work an agent does and whether you looked at its answer, for the board to bring up an answer you have not seen.", SWITCH, "on", HOOK).of(BACKGROUND),
+    row("@cockpit_plugin_unseen", "Hook: unseen", "Notes who asked an agent and whether you saw its answer, so that the board can bring it up.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_ask", "Hook: questions", "Waits up to an hour for your answer from the board, while the question or the finished plan stands in the agent's pane too. Off, you answer in the pane alone.", SWITCH, "on", HOOK).of(BACKGROUND),
 
     row("@cockpit_tui_fetch", "Download at a load", "At each load, downloads cockpit's program when it is missing, old or not the chosen version. When no download fits, it builds it.", ON_OFF, "off", When::Reload).of(DOWNLOAD).change(Change::Never),
