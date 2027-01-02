@@ -1018,11 +1018,14 @@ send it says `Sending`, and `<agent> has your answer` once the agent's transcrip
 open then. What you type behind it stays in the field, where `Enter` is a new line, and the line under it says
 `This is not sent`. Only `esc` goes back then, and the words go to tmux's paste list. With an empty field `Enter` goes back
 too.
-An answer by number alone closes by itself. Once the board is back from a question or a plan that got an answer, `Enter` opens no pane for 2 seconds. All other keys and a click work at once. What you type is in
+An answer by number alone closes by itself. What you type is in
 `$XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.answer` until then, so `esc` or a closed board loses none of
 it. After tmux restarts the question is gone, so what the agent does not have of it goes to tmux's paste list. A sent answer is also in the store's `ask.<session>` (`$XDG_STATE_HOME/tmux-cockpit/store`) until the agent's hook has
 ended, which empties it. After a hook that was killed the board that sent it does, or the session's next answer takes its
 place. When the question goes without your words, its pane closes, or you leave it with `esc` when it is too late, they are in tmux's paste list.
+
+When the board is back from a question or a plan that got an answer, 2 seconds start in which `Enter` opens no pane. All
+other keys and a click work at once.
 
 **A finished plan** (#3467) has the same window, titled `Plan · from Lead`. The plan scrolls with `↑ ↓`, `PgUp`, `PgDn` and the
 wheel, and its answers stay in sight under it. They are the ones that Claude Code's own window in the pane has at that moment:
