@@ -185,8 +185,13 @@ fn quoted(s: &str) -> String {
 /// wake of every board, `run-shell -C` of `@cockpit_board_wake` (crate::push). The pin row
 /// compares it with agent-state's.
 pub fn tail(pane: &str) -> String {
+    tail_with(pane, &win_sums(pane))
+}
+
+/// [`tail`] with `win` as the window's sums.
+fn tail_with(pane: &str, win: &str) -> String {
     let mut b = format!(" ; {}", defs());
-    b += &win_sums(pane);
+    b += win;
     b += &cells(pane);
     b += &fleet_sums(pane);
     b += " ; run-shell -C '#{@cockpit_board_wake}'";
@@ -1334,21 +1339,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         body += &ask_unset(pane);
     }
     body += more;
-    // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`])
-    let sums = if matches!(r, Req::Left(_)) { String::new() } else { tail(pane) };
-    let mut body = quoted(&body) + &sums;
-    if matches!(r, Req::Killed(_)) {
-        // last, and inside the guard, as the done may be refused: [`end_held`] reads it
-        body += &format!(" ; display-message -p -t {pane} ran");
-    }
-    if let Some(held) = mark.and_then(|m| m.held) {
-        return resend(pane, &when, held, &body);
-    }
-    let call = match r {
-        Req::Gone(_) | Req::Left(_) | Req::Killed(_) | Req::AgentEnded(_) => guard_whole(pane, &when, &body),
-        _ => guard(pane, &when, &body),
-    };
-    let ahead: Vec<String> = match r {
+    // what the turn and the work behind it have changed
+    let mut work: Vec<String> = match r {
         Req::Done | Req::Stopped => counts(pane, 0, "").into_iter().chain(turn_write(pane, &over(now))).collect(),
         Req::Behind(subs, record) => counts(pane, *subs, record)
             .into_iter()
@@ -1361,17 +1353,44 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PostTool(_, _, Task::Named(id, kind)) => agent_named(pane, id, *kind, now),
         Req::PostTool(_, _, Task::Ended(id)) | Req::Wake(Some(id)) => dropped(pane, id),
         Req::Killed(ids) => ids.iter().flat_map(|id| dropped(pane, id)).collect(),
+        Req::AgentEnded(id) => dropped(pane, id),
         _ => Vec::new(),
     };
-    // a pane that stays in `behind` has other work now, by which its tab may count
-    let resum = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
+    // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`]). A tab counts by `work`,
+    // also of a pane whose state stays, so a call with some has its window's sums last, outside the guard, and only there
+    let sums = match r {
+        Req::Left(_) => String::new(),
+        _ if !work.is_empty() && mark.is_none_or(|m| m.held.is_none()) => tail_with(pane, ""),
+        _ => tail(pane),
+    };
+    let mut body = quoted(&body) + &sums;
+    if matches!(r, Req::Killed(_)) {
+        // last, and inside the guard, as the done may be refused: [`end_held`] reads it
+        body += &format!(" ; display-message -p -t {pane} ran");
+    }
+    if let Some(held) = mark.and_then(|m| m.held) {
+        return resend(pane, &when, held, &body);
+    }
+    let call = match r {
+        Req::Gone(_) | Req::Left(_) | Req::Killed(_) | Req::AgentEnded(_) => guard_whole(pane, &when, &body),
+        _ => guard(pane, &when, &body),
+    };
+    let resum = if work.is_empty() {
+        Vec::new()
+    } else {
+        [";", "if-shell", "-F", "1", &win_sums(pane)[" ; ".len()..]]
+            .map(String::from)
+            .into()
+    };
     match r {
         Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) | Req::Left(_) => queued_drop(pane, &when).into_iter().chain(call).collect(),
         // its entry goes after the test that asks for it
-        Req::AgentEnded(id) => call.into_iter().chain([";".into()]).chain(dropped(pane, id)).chain(resum).collect(),
-        Req::SubagentStart(..) | Req::Killed(_) => ahead.into_iter().chain(call).chain([";".into()]).chain(resum).collect(),
-        _ => ahead.into_iter().chain(call).collect(),
+        Req::AgentEnded(_) => {
+            work.pop();
+            call.into_iter().chain([";".into()]).chain(work).chain(resum).collect()
+        }
+        _ => work.into_iter().chain(call).chain(resum).collect(),
     }
 }
 

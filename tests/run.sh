@@ -1154,8 +1154,14 @@ for min in 1 2; do
     midrawn nostart
     mih "${MIP[min]}" sub-start '{"hook_event_name":"SubagentStart","agent_id":"scout","agent_type":"x"}'
     midrawn woken
+    # 6 hours later that one still works, and a command that it starts in the background has only just begun
+    "$TMUX_REAL" -L "$MI" set -p -t "${MIP[min]}" @cockpit_behind "shell 1 b1 |teammate 2 scout x"
+    miturn "${MIP[min]}" "1 $(($(date +%s) - 21600))"
+    midrawn works
+    mih "${MIP[min]}" post-tool '{"hook_event_name":"PostToolUse","agent_id":"scout","agent_type":"x","tool_name":"Bash","tool_response":{"backgroundTaskId":"b3"}}'
+    midrawn starts
     is "a circle is half 3 hours after the turn and empty after 5, in the tab, the border and on the board, agents in the window: $min" \
-        '●●● ●●● ◑◑◑ ◑◑◑ ○○○ ○○○ ◑◑◑ ○○○ ●●● ' "$migot"
+        '●●● ●●● ◑◑◑ ◑◑◑ ○○○ ○○○ ◑◑◑ ○○○ ●●● ○○○ ●●● ' "$migot"
 done
 # The first of the two asks, and then moves into a window that stays as its own does.
 TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="${MIP[1]}" "$COCKPIT_TUI_BIN" state needs-input "${MIP[1]}" >/dev/null 2>&1
