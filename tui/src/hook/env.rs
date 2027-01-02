@@ -23,6 +23,7 @@ pub struct Env {
     claude_pid: Option<String>,
     socket: Option<String>,
     msg: Option<String>,
+    code_mode: bool,
 }
 
 /// The environment, or why a verb may not run in it: a TMUX_PANE that is set, not empty, and
@@ -48,6 +49,7 @@ pub fn read() -> Result<Env, String> {
         claude_pid,
         socket: std::env::var("CLAUDE_CODE_MESSAGING_SOCKET").ok().filter(|s| socket(s)),
         msg: std::env::var("COCKPIT_MSG").ok().filter(|v| !v.is_empty()),
+        code_mode: var("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE").is_some_and(|v| !v.is_empty() && v != "0"),
     })
 }
 
@@ -88,6 +90,7 @@ impl Env {
             claude_pid: None,
             socket: None,
             msg: None,
+            code_mode: false,
         }
     }
 }
@@ -157,6 +160,11 @@ impl Env {
     /// its hooks (<https://code.claude.com/docs/en/env-vars>). The token beside it is never read.
     pub fn socket(&self) -> Option<&str> {
         self.socket.as_deref()
+    }
+
+    /// #3467: whether the environment turns Code Mode on.
+    pub fn code_mode(&self) -> bool {
+        self.code_mode
     }
 
     /// #2672: the cockpit-msg a reminder names, COCKPIT_MSG, which agent-state exports as the one

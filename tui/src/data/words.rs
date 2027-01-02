@@ -15,7 +15,7 @@ const ANOTHER: &str = "another agent";
 
 /// The tools whose call is itself a question to the user.
 const ASK: &str = "AskUserQuestion";
-const PLAN: &str = "ExitPlanMode";
+use crate::ask::model::PLAN;
 
 /// A line of text as cockpit may show it: secrets hidden (claim 5), then made safe to draw on one line.
 pub(crate) fn safe(line: &str) -> String {
@@ -194,7 +194,7 @@ impl Call {
             "Agent" | "Task" => ("Agent", field("description")),
             ASK => ("Ask", input["questions"][0]["question"].as_str().map(first).unwrap_or_default()),
             "Skill" => ("Skill", field("skill")),
-            PLAN => ("Plan", field("plan").trim_start_matches(['#', ' ']).to_string()),
+            PLAN => ("Plan", plan(input["plan"].as_str().unwrap_or_default())),
             _ if name.starts_with("mcp__") => ("MCP", tool(name)),
             _ => ("Tool", tool(name)),
         };
@@ -286,6 +286,11 @@ pub(crate) fn past_cd(words: &str) -> String {
 /// The text of a message with the name of the agent that gets it.
 pub(super) fn named(text: &str, name: &str) -> String {
     text.replacen(ANOTHER, name, 1)
+}
+
+/// A plan's first line, as its name.
+pub(crate) fn plan(text: &str) -> String {
+    first(text).trim_start_matches(['#', ' ']).to_string()
 }
 
 /// The first line that is not blank, [`safe`].

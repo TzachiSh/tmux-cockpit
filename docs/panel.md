@@ -1457,6 +1457,14 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back. After tmux restarts, the pane that runs the same conversation gets it (#3428).
 
+The panel saves that work while it is open too: 300 ms after the last key or click, at the latest 2 s after the
+first change that is not saved, and each time it closes. So a power cut, a crash or a `kill -9` loses at most the
+last two seconds, and the next `prefix f` on the pane has the rest. Each save is flushed to the disk before the
+file takes its name. A panel with nothing in it has no file. If the file is not as the panel last saw it, the
+panel says `Not saved while you type: another panel saved words for this pane. esc puts yours in tmux's paste
+list`, leaves that file alone, and its own work goes to a tmux buffer when it closes. One pane opens one panel, so
+that takes a second `cockpit-panel` started by hand.
+
 - **Kept with the work:** your words, with the cursor where it was, the kind of text, the model
   picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
@@ -1521,8 +1529,8 @@ pane brings it back. After tmux restarts, the pane that runs the same conversati
 - **Too much to keep** (over 1 MiB), or a state that can't be read back as it is written: the text goes to a
   tmux buffer, with all the parts above in it.
 
-**The kept file.** What a panel keeps is one file (#3332). The binary writes the state as `$COCKPIT_ACTION.keep` as it
-ends with no action, and the wrapper makes the file from it, under a name `new.*` that nothing reads, and renames it once to
+**The kept file.** What a panel keeps is one file (#3332). The wrapper names it in `COCKPIT_PANEL_KEPT`, and the
+binary writes it: under a name `<file>.new.<pid>` that nothing reads, flushed, and renamed once to
 
 ```
 $XDG_STATE_HOME/tmux-cockpit/panel/<server>-<N>.kept
@@ -1537,10 +1545,12 @@ server shares the directory. The next run on the pane reads the file where it is
 cockpit-tui panel %N --resume <file> --last kept
 ```
 
-The binary deletes the file once it holds what the file brought back, for its own way out, and a file it refuses once
-the text is on its way to a tmux buffer. A file with no text that can be read stays, and the note names it. When the
-panel ends before that, the file is still there for the next run. A panel that ends while another file is there never
-writes over it, and its text goes to a tmux buffer.
+Once the binary holds what the file brought back, the file is its own: it writes over it as you go on, and removes it
+when the panel holds nothing more. It deletes a file it refuses once the text is on its way to a tmux buffer. A file
+with no text that can be read stays, and the note names it: the panel then saves nothing, says `Not saved while you
+type: the kept work of before is still in its file. esc puts yours in tmux's paste list`, and its own work goes to a
+tmux buffer. So it is for any file that the panel did not read or write itself. Work of more than 1 MiB is not saved
+either, the panel says `it is more than a file keeps`, and the last file that fit stays until the panel closes.
 
 After the state the file has a line with `pane:` and the claude, then the folder ended by a NUL, and then the text of what
 it holds. The claude and the folder are those that the panel was opened on, and either may be empty. The line is empty when

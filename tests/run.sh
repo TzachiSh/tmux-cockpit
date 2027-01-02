@@ -3811,6 +3811,58 @@ mb kill-server >/dev/null 2>&1
 unset -f mb mb_open mb_got mb_agent mbf
 fi
 
+echo "== cockpit-board: one call to GitHub for two boards, and no wait for it (#3439) =="
+# Two real boards on one server, and a gh that logs its call and hangs, then one that answers. One agent's branch was pushed
+# and ended as 14, the other's was never pushed, and the first agent named 12.
+if need_tmux "the board's call to GitHub"; then :; else
+GB="cockpit-gb-$$"; SOCKS="$SOCKS $GB"; GBD=$(mktmpd); mkdir -p "$GBD/state" "$GBD/bin" "$GBD/shop"
+gb() { "$TMUX_REAL" -L "$GB" "$@"; }
+( cd "$GBD/shop" && git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one &&
+    git branch -M pay && git remote add origin https://github.com/acme/shop.git && git update-ref refs/remotes/origin/pay HEAD && git branch -q -u origin/pay &&
+    git worktree add -q -b secret-plan ../other ) >/dev/null 2>&1
+GBH=$(git -C "$GBD/shop" rev-parse HEAD)
+printf '#!/bin/sh\necho "$*" >> %s/calls\nsleep 300\n' "$(tq "$GBD")" > "$GBD/bin/gh"; chmod +x "$GBD/bin/gh"
+HOME=$GBD gb -f /dev/null new-session -d -s t -x 160 -y 40 -c "$GBD" 'exec sleep 3600' >/dev/null 2>&1
+gb set-environment -g XDG_STATE_HOME "$GBD/state" \; set-environment -g XDG_CACHE_HOME "$GBD/cache" >/dev/null 2>&1
+GBS=0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c51
+gb_agent() { gb new-window -d -P -F '#{pane_id}' -t t: -c "$1" 'exec -a claude sleep 3600'; }
+GBA=$(gb_agent "$GBD/shop"); GBO=$(gb_agent "$GBD/other")
+gb set -p -t "$GBA" @panestate running \; set -p -t "$GBA" @cockpit_role Payer \; set -p -t "$GBA" @cockpit_session "$GBS" \; \
+    set -p -t "$GBA" @cockpit_numbers "$GBS acme/shop 12" \; set -p -t "$GBO" @panestate running \; \
+    set -p -t "$GBO" @cockpit_role Planner >/dev/null 2>&1
+gb_open() { gb new-window -d -P -F '#{pane_id}' -t t: "PATH=$(tq "$GBD/bin"):\$PATH exec $(tq "$COCKPIT_TUI_BIN") board"; }
+gb_calls() { grep -c graphql "$GBD/calls" 2>/dev/null; }
+GB1=$(gb_open); GB2=$(gb_open)
+until_out 1 gb_calls
+GBK=
+for p in "$GB1" "$GB2"; do
+    until_cap "$GB" "$p" '*Board  2 working*' && gb send-keys -t "$p" / Payer Enter
+    until_cap "$GB" "$p" '*Find: Payer*' && pgrep -f "$GBD/bin/gh" >/dev/null && GBK="$GBK answered"
+done
+gb send-keys -t "$GB1" i
+until_cap "$GB" "$GB1" '*GitHub *not reached*' && GBK="$GBK, then not reached"
+is "two boards make one call, both answer keys while gh hangs, and a branch that was never pushed is not named to GitHub" \
+    " answered answered, then not reached|1|b0=pay|0" \
+    "$GBK|$(gb_calls)|$(grep -o 'b[0-9]=.*' "$GBD/calls")|$(grep -c secret-plan "$GBD/calls")"
+# the next call answers, and both boards show it
+cat > "$GBD/bin/gh" <<GH
+#!/bin/sh
+cat <<'R'
+{"data":{"r0":{"isFork":false,"i12":{"number":12,"state":"OPEN"},"o0":{"totalCount":0,"nodes":[]},
+"e0":{"totalCount":1,"nodes":[{"number":14,"state":"MERGED","isCrossRepository":false,"headRefName":"pay","headRefOid":"$GBH"}]}}}}
+R
+GH
+rm -f "$GBD/cache/tmux-cockpit/github/state.json"
+gb send-keys -t "$GB1" Escape
+GBK=
+for p in "$GB1" "$GB2"; do until_cap "$GB" "$p" '*pay #14 merged*#12 open*' && GBK="$GBK shown"; done
+gb set -g @cockpit_board_github off
+until_out '' eval "gb capture-pane -p -t $GB1 | grep -e merged -e open | grep -v Enter" && GBK="$GBK, off"
+is "a branch gets its pull request and its state from GitHub on both boards, and off takes them away" " shown shown, off" "$GBK"
+gb kill-server >/dev/null 2>&1
+unset -f gb gb_agent gb_open gb_calls
+fi
+
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
 # The real binary in a real window, with COCKPIT_ACTION as the wrapper sets it.
 if need_tmux "the board's confirm"; then :; else
@@ -4641,7 +4693,7 @@ else
     bad "the next run on the pane brings the draft back, in Compose" \
         "back where you left it ... keep this draft" "$(ph_cap)"
 fi
-is "the run that holds the words deletes the file" "" "$([ -e "$PHF" ] && echo there)"
+is "the run that holds the words keeps the file, which it writes as it goes (#3428)" "there" "$([ -e "$PHF" ] && echo there)"
 # #2900: the popup killed from outside, the draft it shows is kept, and the next run brings it back
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 ph_gone "$PHB"
@@ -4652,6 +4704,18 @@ if until_cap "$PH" "$PHB" '*back where you left it*keep this draft*'; then
 else
     bad "#2900: a panel killed from outside keeps its draft, and the next run brings it back" \
         "back where you left it ... keep this draft" "$(ph_cap)"
+fi
+# #3428: the panel saves while you type, so its program killed with no chance to write loses nothing
+"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l ' and more'
+until_out y sh -c "grep -aq 'and more' '$PHF' && echo y" >/dev/null
+pkill -9 -P "$("$TMUX_REAL" -L "$PH" display -p -t "$PHB" '#{pane_pid}')" cockpit-tui
+ph_gone "$PHB"
+ph_open "$PHA"
+if until_cap "$PH" "$PHB" '*back where you left it*keep this draft and more*'; then
+    ok "#3428: words typed into a panel whose program is killed with -9 are there at the next run"
+else
+    bad "#3428: words typed into a panel whose program is killed with -9 are there at the next run" \
+        "back where you left it ... keep this draft and more" "$(ph_cap)"
 fi
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 ph_gone "$PHB"
@@ -4680,7 +4744,7 @@ PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHA"
 ph_open "$PHB"
 until_cap "$PH" "$PHB" '*in tmux buffer cockpit-unsent-*'
-is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft" \
+is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft and more" \
     "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' | grep '^cockpit-unsent-' |
         xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "${PHF%/*}")"
 unset -f ph_open ph_new ph_gone ph_cap

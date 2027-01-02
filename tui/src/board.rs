@@ -2932,7 +2932,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let about = Some(p.label()).filter(|a| label != *a && !label.starts_with(&format!("{a} {} ", g.dot)));
     let about = about.unwrap_or_default();
     // a number that agents share tells none of them apart
-    let pull = top::pull(p, look.ps).filter(|_| sessions && !top::shares(p, look.ps));
+    let pull = top::open_pull(p).filter(|_| sessions && !top::shares(p, look.ps));
     let pull = pull
         .map(|n| n.name() + " ")
         .filter(|n| n.width() + TEXT_MIN <= left)
@@ -3558,6 +3558,20 @@ pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
 /// `text` as a file of this user alone. It is created new beside `path` with `O_NOFOLLOW`, mode 0600, then renamed over
 /// it: a rename replaces a symlink rather than following it.
 pub(crate) fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+    write_new(path, text, false)
+}
+
+/// [`write_own`], with the text on the disk before the file has its name, and the name in its folder after: a power
+/// cut then leaves the text of before or this one, never an empty file. It costs some milliseconds.
+pub(crate) fn write_own_flushed(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+    write_new(path, text, true)?;
+    match path.parent() {
+        Some(d) => std::fs::File::open(d)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+fn write_new(path: &std::path::Path, text: &[u8], flush: bool) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if let Some(d) = path.parent() {
@@ -3573,7 +3587,11 @@ pub(crate) fn write_own(path: &std::path::Path, text: &[u8]) -> std::io::Result<
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(&tmp)?;
-    let r = f.write_all(text).and_then(|_| std::fs::rename(&tmp, path));
+    let flushed = |f: &std::fs::File| if flush { f.sync_all() } else { Ok(()) };
+    let r = f
+        .write_all(text)
+        .and_then(|_| flushed(&f))
+        .and_then(|_| std::fs::rename(&tmp, path));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -5091,7 +5109,10 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             // the board waits for no git scan: they start under this, and the next read takes what lands
             // its subagents are the subagent thread's to read ([`sub_reader`], #2876)
             match list_fleet(Duration::ZERO, false) {
-                Ok(got) => (parts, fleet, fail) = (got.parts, got, None),
+                Ok(mut got) => {
+                    crate::data::github::fill(&mut got.panes, got.github);
+                    (parts, fleet, fail) = (got.parts, got, None);
+                }
                 Err(e) => (parts.list, fail) = (t0.elapsed(), Some(e)),
             }
         }
@@ -5125,6 +5146,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         }
         crate::data::start_git();
         crate::data::tasks::start();
+        crate::data::github::start();
         sent
     });
 }
@@ -5905,6 +5927,16 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             Some(Input::Mouse(m)) => {
                 let down = m.kind == MouseEventKind::ScrollDown;
+                let up = m.kind == MouseEventKind::ScrollUp;
+                if let Some(a) = nav
+                    .ask
+                    .as_mut()
+                    .filter(|a| a.on && a.scrolls() && (down || up) && confirm.is_none())
+                {
+                    a.scroll(&th, screen(here), up, WHEEL);
+                    dirty = true;
+                    continue;
+                }
                 let covered = confirm.is_some()
                     || help.is_some()
                     || overlay.is_some()
