@@ -31,16 +31,17 @@ fn split(line: &str) -> (&str, &str) {
     line.split_at(line.find(char::is_whitespace).unwrap_or(line.len()))
 }
 
-/// The commands for `line`: those its first word is the start of, or is, when something stands after it.
+/// The commands for `line`: those its first word is the start of, or is, when words stand after it. A blank before it
+/// makes it text.
 pub fn fits(line: &str) -> Vec<&'static Command> {
-    let (first, rest) = split(line);
-    let fit = |c: &&Command| first == c.name || rest.is_empty() && !first.is_empty() && c.name.starts_with(first);
+    let first = split(line).0;
+    let fit = |c: &&Command| first == c.name || !words(line) && !first.is_empty() && c.name.starts_with(first);
     ALL.iter().filter(fit).collect()
 }
 
-/// Whether the first word of `line` is a command. A blank before it makes it text.
-pub fn names(line: &str) -> bool {
-    ALL.iter().any(|c| c.name == split(line).0)
+/// Whether `line` only looks for a command: it holds no words of a prompt.
+pub fn looks(line: &str) -> bool {
+    !words(line) && !fits(line).is_empty()
 }
 
 /// Whether `line` has words after its first one, which no command takes.

@@ -2024,6 +2024,30 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
         assert!(a.pending && a.view == View::Busy, "{:?}", a.view);
     }
 
+    // the start of one counts too, and alone it is not kept, also with no list open
+    for text in ["/te", "/templates", "/te "] {
+        let mut a = app("claude");
+        a.paste(text);
+        assert_eq!((names(&a), held(&a).draft.as_str()), (None, ""), "{text}");
+        came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+        assert_eq!((names(&a).unwrap(), a.pending), (vec!["/templates"], false), "{text}");
+    }
+
+    // the box over an answer has them too, and the answer can be opened again
+    let mut a = app("claude");
+    act(&mut a, Do::Ask);
+    key(&mut a, KeyCode::Char('1'));
+    a.reply(Ok("The cart asks once for each item.".into()));
+    act(&mut a, Do::Edit);
+    ctrl(&mut a, 'u');
+    a.paste("/templates");
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    assert!(names(&a).is_some() && !a.pending);
+    came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
+    came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
+    act(&mut a, Do::Reopen);
+    assert!(matches!(a.view, View::Answer { .. }), "{:?}", a.view);
+
     // a path and a line with a blank before it are text
     for text in ["/home/x/a.rs crashes", " /explain"] {
         let mut a = app("claude");

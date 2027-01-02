@@ -64,11 +64,13 @@ file and the answer to a private temp file for the paste.
   screen, and `/templates` the saved prompts. Opening one is free. What you type after the `/` leaves the commands that
   begin so, and with none left the line is text.
   - `↑` and `↓` light a row, and `Enter` or "Open" runs it. A tap on another row only lights it, and a second tap on it runs it.
-  - `esc` empties the line, and `^Z` brings it back as text. A panel that ends while you look for a command does not keep that line.
-  - A paste opens no list. `Enter` on a line that begins with a command opens its list, and never starts a paid write.
+  - `esc` empties the line, and `^Z` brings it back as text. With words after the command `esc` only closes the list.
+  - A paste opens no list. `Enter` on a line that begins with a command, or is the start of one, opens its list, and never
+    starts a paid write. Such a line with no words after it is never kept when the panel ends.
   - Words after the command stay in the box, also when the command has opened. "Write prompt" stands beside "Open" then,
     for a prompt that begins so. A blank before the `/` makes the line text too.
-  - A box over an answer has no commands. The pane's last lines close while the list is open.
+  - A box over an answer has the commands too. When one opens, that answer stays as "Last answer". The pane's last lines
+    close while the list is open.
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `⇥` reaches both words after the last button, and

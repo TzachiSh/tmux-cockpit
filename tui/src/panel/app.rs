@@ -1713,7 +1713,8 @@ impl App {
         // an Enter with no text on a list
         let alone = self.last.size() == Size::Alone;
         let list = self.commands().is_some();
-        let into_box = !alone && !list && self.types().is_some() && (text || self.lit == 0 && self.view != View::Saved);
+        let boxed = !alone && self.types().is_some() && !(list && commands::looks(&self.draft));
+        let into_box = boxed && (text || self.lit == 0 && !list && self.view != View::Saved);
         if near && !self.quit && self.presses(k) && !into_box {
             self.again = None;
             self.unmoved();
@@ -1789,7 +1790,7 @@ impl App {
 
     /// Whether `k` opens the list of commands, when no other key comes with it.
     pub fn opens(&self, k: KeyEvent) -> bool {
-        let empty = self.view == View::Compose && self.types().is_some() && self.draft.is_empty() && self.compose_back.is_none();
+        let empty = self.view == View::Compose && self.types().is_some() && self.draft.is_empty();
         empty && k.code == KeyCode::Char('/') && self.text_key(k)
     }
 
@@ -3743,10 +3744,13 @@ impl App {
         Some((self.list?.min(all.len() - 1), all))
     }
 
-    /// The commands for the line in the box. A box over an answer goes back there, so it has none, as in More.
+    /// The commands for the line in the box.
     fn named(&self) -> Vec<&'static Command> {
-        let here = self.view == View::Compose && self.compose_back.is_none();
-        if here { commands::fits(&self.draft) } else { vec![] }
+        if self.view == View::Compose {
+            commands::fits(&self.draft)
+        } else {
+            vec![]
+        }
     }
 
     fn open_list(&mut self) {
@@ -3756,8 +3760,7 @@ impl App {
 
     /// The box's words as the next panel gets them: a line that only looks for a command is none.
     pub fn kept_draft(&self) -> &str {
-        let looks = self.commands().is_some() && !commands::words(&self.draft);
-        if looks { "" } else { &self.draft }
+        if commands::looks(&self.draft) { "" } else { &self.draft }
     }
 
     fn compose_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -4724,10 +4727,14 @@ impl App {
                     (self.draft, self.cur) = Default::default();
                 }
                 self.list = None;
+                // nothing leads back from the command to the answer under the box, so that is the last answer now
+                if self.compose_back.take().is_some() {
+                    self.end_run();
+                }
                 self.act_on(all[sel].act, View::Compose);
             }
             // a command is not written by accident: its list offers that once more
-            Do::Write if self.list.is_none() && commands::names(&self.draft) && !self.named().is_empty() => self.open_list(),
+            Do::Write if self.list.is_none() && !self.named().is_empty() => self.open_list(),
             Do::Write => self.write(),
             Do::Fix => self.fix(),
             Do::AsIs if self.draft.trim().is_empty() => self.say(Level::Warn, "type something first"),
