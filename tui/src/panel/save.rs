@@ -104,7 +104,10 @@ pub fn go() {
 /// disk holds back neither a key nor the screen.
 pub struct Saver {
     jobs: Sender<Option<String>>,
-    failed: Receiver<String>,
+    /// how each write went, in their order
+    went: Receiver<Result<(), String>>,
+    /// writes that the thread has not answered for, and when the loop looks for the answer next
+    out: (usize, u64),
     /// the first and the last thing that happened since the last write, in the loop's milliseconds
     waits: Option<(u64, u64)>,
     /// what was handed to the thread last, by its text with no time in it. The outer none: nothing yet
@@ -117,21 +120,19 @@ impl Saver {
     /// Starts the thread that writes `to`.
     pub fn start(to: PathBuf) -> Self {
         let (jobs, todo) = channel::<Option<String>>();
-        let (fails, failed) = channel();
+        let (says, went) = channel();
         std::thread::spawn(move || {
             for text in todo {
                 let _writing = WRITING.lock();
-                if STOPPED.load(Ordering::SeqCst) {
-                    continue;
-                }
-                if let Err(e) = put(&to, text.as_deref()) {
-                    let _ = fails.send(e.to_string());
-                }
+                let stopped = STOPPED.load(Ordering::SeqCst);
+                let went = if stopped { Ok(()) } else { put(&to, text.as_deref()).map(drop) };
+                let _ = says.send(went.map_err(|e| e.to_string()));
             }
         });
         Self {
             jobs,
-            failed,
+            went,
+            out: (0, 0),
             waits: None,
             wrote: None,
             said: false,
@@ -144,21 +145,35 @@ impl Saver {
     }
 
     /// When the next write is due.
-    pub fn due(&self) -> Option<u64> {
+    fn write_due(&self) -> Option<u64> {
         self.waits.map(|(first, last)| (last + PAUSE_MS).min(first + LATEST_MS))
+    }
+
+    /// When the loop is to call [`Self::save`] next: for a write that is due, or to hear how one went.
+    pub fn due(&self) -> Option<u64> {
+        let hears = (self.out.0 > 0).then_some(self.out.1);
+        self.write_due().into_iter().chain(hears).min()
     }
 
     /// Hands the thread a write when one is due at `now` and the file would change. `of` gives the file's text
     /// for a time in seconds, none with nothing to keep, and an error for work that no file can keep: then
     /// nothing is written and the file of before stays. What a person is to be told comes back, once.
     pub fn save(&mut self, of: impl Fn(u64) -> Result<Option<String>, &'static str>, now: u64, clock: u64) -> Option<String> {
-        let mut failed = self.failed.try_recv().ok();
-        if self.due().is_some_and(|due| due <= now) {
+        let mut failed = None;
+        while let Ok(went) = self.went.try_recv() {
+            self.out.0 = self.out.0.saturating_sub(1);
+            failed = failed.or(went.err());
+        }
+        // a slow disk answers later: the loop looks again, a few times a second
+        self.out.1 = now + PAUSE_MS;
+        if self.write_due().is_some_and(|due| due <= now) {
             self.waits = None;
             match (of(0), of(clock)) {
                 (Ok(same), Ok(text)) if self.wrote.as_ref() != Some(&same) => {
                     self.wrote = Some(same);
-                    let _ = self.jobs.send(text);
+                    if self.jobs.send(text).is_ok() {
+                        self.out.0 += 1;
+                    }
                 }
                 (Err(why), _) | (_, Err(why)) => failed = failed.or(Some(why.into())),
                 _ => {}
