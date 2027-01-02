@@ -3850,14 +3850,19 @@ impl App {
 
     /// Opens the newest prompt of this project, or says why there is none.
     fn open_last(&mut self) {
-        let mut l = List::earlier(self.earlier(), self.pane_project(), crate::data::sessions::now());
+        let kept = match self.earlier() {
+            Ok(kept) => kept,
+            Err(why) => return self.say(Level::Error, format!("The earlier prompts cannot be read: {why}")),
+        };
+        let mut l = List::earlier(Ok(kept), self.pane_project(), crate::data::sessions::now());
         match l.last(self.pane_project()) {
-            Some(key) => {
+            Err(why) => self.say(Level::Error, why),
+            Ok(Some(key)) => {
                 l.pick(&key);
                 self.found = Some(l);
                 self.open_found();
             }
-            None => {
+            Ok(None) => {
                 let (project, waits) = self.project_yet();
                 let why = project.err().filter(|_| waits);
                 self.say(Level::Info, why.unwrap_or("No prompt was written here yet.".into()));
@@ -5105,7 +5110,9 @@ impl App {
             // an earlier prompt has no run: its words stay
             _ => None,
         };
-        !self.kept_draft().trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
+        // a search is done with once what it found is used
+        let searched = self.found.is_some() && commands::search(&self.draft).is_some();
+        !searched && !self.kept_draft().trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
     }
 
     /// The box already holds what `text` would put there, so an edit of it loses nothing.

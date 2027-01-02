@@ -245,11 +245,20 @@ impl List {
         l
     }
 
-    /// The newest prompt that the panel wrote in the project `here`. An answer's has the same label.
-    pub fn last(&self, here: Project) -> Option<Key> {
+    /// The newest prompt that the panel wrote in the project `here`. An answer's has the same label. An error for a
+    /// newer entry that cannot be read, as it may be that prompt.
+    pub fn last(&self, here: Project) -> Result<Option<Key>, String> {
         let wrote = |e: &Entry| of(e).same(here) && e.flow == "write" && e.label == PROMPT;
-        let of_row = |r: &&Row| matches!(&r.item, Item::Entry(Kept { entry: Ok(e), .. }) if wrote(e));
-        self.rows.iter().find(of_row).map(|r| r.item.key())
+        for r in &self.rows {
+            match &r.item {
+                Item::Entry(Kept { entry: Err(why), .. }) => {
+                    return Err(format!("An earlier prompt cannot be read: {why}. /history lists the others."));
+                }
+                Item::Entry(Kept { entry: Ok(e), .. }) if wrote(e) => return Ok(Some(r.item.key())),
+                _ => {}
+            }
+        }
+        Ok(None)
     }
 
     /// Looks for `words`, and keeps the picked row while they are the same.

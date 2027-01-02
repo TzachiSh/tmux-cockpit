@@ -2137,4 +2137,8 @@ fn a_command_of_claudes_goes_as_it_is_and_an_earlier_prompt_leads_back() {
     assert_eq!(text(&a), "the cart is slow");
     came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
     assert_eq!((a.draft.as_str(), a.lists(), a.pending), ("/history cart", true, false));
+    // once what it found is used, the line is done with
+    enter(&mut a, &mut at);
+    act(&mut a, Do::Put);
+    assert_eq!((a.action.is_some(), left(&a).map(|h| h.draft)), (true, None));
 }
