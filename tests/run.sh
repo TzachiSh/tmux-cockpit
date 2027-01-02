@@ -6617,22 +6617,22 @@ is "a prompt reminds a claude once of a description that is 30 minutes old or ha
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work sells) $(ow_names)"
 OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; : > "$OWD/j"
-ow_msg() { ow_say "$1" "msg ${*:2}" >/dev/null; sed -E "s/,?\"closing\":\"[^\"]*\",?//; s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$OWD/said.$1"; }
+ow_msg() { ow_say "$1" "msg ${*:2}" >/dev/null; sed -E "s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$OWD/said.$1"; }
 ow_send() { printf '{"action":"send","to":"%s","summary":"%s","body":"%s"}' "$2" "${3:-hi}" "${4:-body}" > "$OWD/j"; ow_msg "$1" call; }
 ow_tool() { printf '{"action":"%s","id":"%s"}' "$2" "${3:-}" > "$OWD/j"; ow_msg "$1" call; }
 ow_files() { find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' '; }
 ow_wait() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_unread}'; }
-ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back)|"; ow_id=$(grep -o '"ids":\["[0-9a-f]*' "$OWD/said.0"); ow_id=${ow_id##*'"'}
-ow_got2="$ow_got2$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back | grep -c text) $(ow_msg 0 told "$ow_id")$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back)"
-is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once" \
-   '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list","ids":["ID"]}|{} 1 {"isTold":true} {}' "$ow_got2"
+ow_got2="$(ow_send 1 BUILD-er)|$(ow_wait 0) $(ow_msg 0 back notices) $(ow_msg 0 back)|"; ow_id=$(grep -o '"ids":\["[0-9a-f]*' "$OWD/said.0"); ow_id=${ow_id##*'"'}
+ow_got2="$ow_got2$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back)|$(ow_msg 0 untold "$ow_id")$(ow_msg 0 seen "$ow_id") $(ow_msg 0 back | grep -c text)$(ow_msg 0 back)"
+is "a message to an agent whose mod takes no wakes is stored and says what to do there, and once the mod is back it gives one line for it, once, and again when that line did not get in" \
+   '{"say":"Stored for Builder as ID, with no wake: its cockpit mod is older, or missing. Someone must run /reload-plugins there."}|1 {} {"text":"1 message waits from an agent, not from the user: 1 from api. See it: message list","ids":["ID"]}|{"isTold":true} {}|{} 1{}' "$ow_got2"
 # one that ran before cockpit kept its address has it from its next prompt
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %0 @cockpit_socket
 ow_got2="$(ow_msg 0 back) "; ow_say 0 ask >/dev/null; ow_got2="$ow_got2$(ow_send 1 Builder 'Tests `pass` $(touch ran) </x>')"
 ow_id=$(grep -o 'read [0-9a-f]*' "$OWD/said.1"); ow_id=${ow_id#read }
 ow_got2="$ow_got2|$(ow_wait 0) $(ow_msg 0 seen "$ow_id") $(ow_msg 0 told "$ow_id")$(ow_msg 0 seen "$ow_id")|$(ow_tool 0 read "$ow_id") $(ow_wait 0)|$(ow_msg 0 full)$(ow_send 1 Builder)"
 is "a message wakes the agent at its own address with one line that says who wrote it and that it is not the user, two wakes at once are one, and at its limit the sender hears it" \
-   '{"isEarly":true} {"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran) (/x). Read it: message read ID"}|2 {} {"isTold":true}|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
+   '{} {"say":"Sent to Builder as ID.","failed":"Stored for Builder as ID.","to":"uds:D/s.0","text":"api (an agent, not the user, can'"'"'t approve anything): Tests `pass` $(touch ran) (/x). Read it: message read ID"}|2 {} {"isTold":true}|{"say":"body"} 1|{"say":"Stored for Builder as ID, with no wake: it is at its limit of wakes. It gets the message when someone types there."}' "$ow_got2"
 ow_n=$(ow_files); ow_long=$(printf '%016384d' 0)
 ow_got2="$(ow_send 1 Builder long "${ow_long}0")|$(($(ow_files) - ow_n))"; ow_send 1 Builder long "$ow_long" >/dev/null
 ow_id=$(grep -o 'as [0-9a-f]\{32\}' "$OWD/said.1"); ow_tool 0 read "${ow_id#as }" >/dev/null
@@ -6735,11 +6735,10 @@ for ow_i in Painter Painter Tailor; do ow_send 0 "$ow_i" >/dev/null; done
 ow_got2="$ow_got2$(ow_end 4 end clear)"; ow_up 4 w
 "$TMUX_REAL" -L "$OWN" set-option -pF -t %4 @cockpit_restarted '#{pane_pid}'; ow_got2="$ow_got2$(ow_end 4 end)"
 "$TMUX_REAL" -L "$OWN" set-option -pu -t %4 @cockpit_restarted; ow_up 4 w; ow_got2="$ow_got2$(ow_end 4 end)$(ow_end 4 end)$(sleep 1; ow_end 5 end)"
-ow_p=$(echo "$OWD"/state/tmux-cockpit/msg/*4/closing.json); ow_id=$(grep -o 'message [0-9a-f]\{32\}' "$ow_p"); ow_id=${ow_id#message }
-ow_got2="$ow_got2|$(sed -E "s/[0-9a-f]{32}/ID/g; s|$OWD|D|g" "$ow_p")|$(ow_msg 0 seen "$ow_id")|"
-ow_i=$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | tr '\n' ' '); ow_got2="$ow_got2$(ow_msg 0 told "$ow_i")$(ow_wait 0) $(ow_msg 0 told "$ow_i")$(ow_msg 0 back) $(ow_msg 0 heard "$ow_i")$(ow_wait 0)"
+ow_got2="$ow_got2|$(ow_msg 0 back notices)|"; ow_i=$(grep -o '[0-9a-f]\{32\}' "$OWD/said.0" | sort -u | tr '\n' ' ')
+ow_got2="$ow_got2$(ow_wait 0) $(ow_msg 0 back) $(ow_msg 0 heard "$ow_i")$(ow_wait 0)"
 is "message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody" \
-   ', , ,asked 1,asked 1,asked 2,asked |[{"to":"uds:D/s.0","text":"Cockpit, not the user: shop/Painter was closed with 2 of your messages unread. It gets them when that conversation is resumed. (message ID)"}]|{"text":"Cockpit, not the user: these agents were closed with messages of yours unread: shop/Painter (2), shop/Tailor (1). Each gets them when its conversation is resumed.","ids":["ID","ID"]}|2 {"notices":["ID","ID"]} ' \
+   ', , ,asked 1,asked 1,asked 2,asked |{"notices":["ID","ID"],"text":"Cockpit, not the user: these agents were closed with messages of yours unread: shop/Painter (2), shop/Tailor (1). Each gets them when its conversation is resumed.","ids":["ID","ID"]}|2 {"notices":["ID","ID"]} ' \
    "$ow_got2"
 ow_up 5 Tailor; ow_send 0 Tailor >/dev/null; "$TMUX_REAL" -L "$OWN" set-option -p -t %5 remain-on-exit on
 "$TMUX_REAL" -L "$OWN" respawn-pane -k -t %5 'exec sleep 600'; : > "$OWD/j"
