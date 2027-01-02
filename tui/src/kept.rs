@@ -82,8 +82,8 @@ fn waited_out(path: &Path) -> bool {
 /// rule for the board's box and for a hidden panel. They waited [`WAIT`], and no pane runs the conversation: `runs`
 /// has those that do, and is none when tmux did not say, so nothing goes then. Words for a conversation that runs
 /// stay, however old, until its pane takes them.
-pub fn aged(path: &Path, id: &str, runs: Option<&[&str]>) -> bool {
-    runs.is_some_and(|runs| !runs.contains(&id)) && waited_out(path)
+pub fn aged(path: &Path, id: &str, runs: Option<&[String]>) -> bool {
+    runs.is_some_and(|runs| runs.iter().all(|r| r != id)) && waited_out(path)
 }
 
 /// What the board calls an agent that words wait for when their file has no name for it.
@@ -93,7 +93,7 @@ const UNNAMED: &str = "an agent with no name";
 /// agents with one name are two. `named` reads the conversation and the agent's name from a message's file, and none
 /// when the agent has its words. A hidden panel's file has no name, so its agent is called by the last part of its
 /// folder, and one with no folder is "an agent with no name". It only reads, under no lock.
-pub fn waiting(dir: &Path, mine: &str, runs: &[&str], named: impl Fn(&Path, &str) -> Option<(String, String)>) -> Vec<String> {
+pub fn waiting(dir: &Path, mine: &str, runs: &[String], named: impl Fn(&Path, &str) -> Option<(String, String)>) -> Vec<String> {
     let mut all = std::collections::BTreeMap::new();
     for f in left_over(dir, mine) {
         let Ok(text) = std::fs::read_to_string(&f.path) else { continue };
@@ -110,7 +110,7 @@ pub fn waiting(dir: &Path, mine: &str, runs: &[&str], named: impl Fn(&Path, &str
     }
     let mut names: Vec<String> = all
         .into_iter()
-        .filter(|(id, _)| !runs.contains(&id.as_str()))
+        .filter(|(id, _)| !runs.contains(id))
         .map(|(_, name)| if name.trim().is_empty() { UNNAMED.into() } else { name })
         .collect();
     names.sort();
@@ -320,8 +320,7 @@ fn tidy(dir: &Path, mine: &str, pane: &str) -> Option<String> {
         note = Some(PASTED.to_string());
     }
     // after the pane took what is its own: the conversations that run, for the files that wait for another
-    let runs = crate::data::tmux(&["list-panes", "-a", "-F", "#{@cockpit_session}"]);
-    let runs: Option<Vec<&str>> = runs.as_deref().map(|all| all.lines().collect());
+    let runs = crate::data::conversations();
     for f in left_over(dir, mine) {
         if f.pane("kept").is_none() && !f.rest.ends_with(".unsent") {
             continue;
