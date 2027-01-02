@@ -197,6 +197,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         ("@cockpit_role", "api"),
         // longer than a claude can give one now: a save from before still comes back whole
         ("@cockpit_desc", "Builds the cart and its page, then waits for the review"),
+        ("@cockpit_numbers", &format!("{ID} acme/shop 3429 acme/api#7")),
         ("@cockpit_resume_dir", &s_s),
     ] {
         r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
@@ -297,8 +298,11 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert!(windows[1].starts_with("1 ") && windows[1].ends_with(" 1"), "{windows:?}");
     let pane = |t: &str, f: &str| r.tmux(&["display-message", "-p", "-t", t, f]);
     assert_eq!(
-        pane("=w:0.0", "#{pane_current_path}|#{@cockpit_role}|#{@cockpit_desc}"),
-        format!("{s_s}|api|Builds the cart and its page, then waits for the review")
+        pane(
+            "=w:0.0",
+            "#{pane_current_path}|#{@cockpit_role}|#{@cockpit_desc}|#{@cockpit_numbers}"
+        ),
+        format!("{s_s}|api|Builds the cart and its page, then waits for the review|{ID} acme/shop 3429 acme/api#7")
     );
     fake::folders(&r.sock, "=w");
     assert_eq!(

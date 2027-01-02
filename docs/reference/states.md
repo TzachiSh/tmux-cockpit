@@ -1385,6 +1385,20 @@ that cannot be read and a reftable repo count as no change. The new branch is st
 after the line is printed, so a hook that ends between the two says it once more at the next prompt. An
 agent that works in another worktree than its pane's folder gets no line for its branch.
 
+**PR and issue numbers.** After the description the command takes up to 4 of them (#3439), in digits or as `owner/repo#12`. Each call
+states all of them, and none given means none. They are kept in `@cockpit_numbers`, and the [board](../board.md) shows them. Cockpit
+checks the form alone and never asks GitHub. In a project with a remote `origin` the line above ends with words on them:
+which ones the claude named, that they are optional, and that it should look none up. With no such remote it has no word on them.
+Besides the command's own answer, no other text for an agent names them.
+
+They belong to the conversation that named them, so its id is kept with them:
+
+| Start | The numbers |
+|---|---|
+| `/clear`, a fork, `/resume` into another conversation | go, and do not come back with the first one |
+| a compaction, a restart by R or an account switch, a layout restore | stay |
+| another claude in the pane, or the end of this one | go with the description |
+
 ### A session has its pane's name
 
 Claude Code calls a session by a title of its own in its messages and its list of sessions. Cockpit gives it the

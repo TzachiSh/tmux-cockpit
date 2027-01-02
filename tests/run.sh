@@ -6490,6 +6490,8 @@ mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x","permission_mode":"auto"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
     [ "\$c" = ask ] && { hk session UserPromptSubmit ",\"prompt\":\"x\",\"permission_mode\":\"\${d:-auto}\"" 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = line ] && { hk session UserPromptSubmit ',"prompt":"x","permission_mode":"auto"' 2>/dev/null | jq -r .hookSpecificOutput.additionalContext > "$OWD/out.\$n"; continue; }
+    [ "\$c" = nums ] && { CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") name Potter 'Draws the cart' \$d 2>&1 | tr '\n' + > "$OWD/out.\$n"; continue; }
     v=
     [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d > "$OWD/said.\$n" 2>&1
         r=\$(grep -o 'sessionTitle":"[^"]*' "$OWD/said.\$n" || echo '":"-'); grep -q '"systemMessage":"cockpit: ' "$OWD/said.\$n" && r="\$r!"
@@ -6676,6 +6678,29 @@ ow_got2="$ow_got2|$("$TMUX_REAL" -L "$OWN" display-message -p -t %4 '#{@panestat
 ow_tell() { printf '{"notices":["ID"],"text":"Cockpit, not the user: %s was closed with %s of your messages unread. It gets them when that conversation is resumed.","ids":["ID"]}' "$1" "$2"; }
 is "message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board" \
    "1 $(ow_tell shop/Tailor 2)|[] 0 [idle] |[] 3 [] 1 $(ow_tell shop/Painter 3)|done done|[] 3 [] 1 $(ow_tell w/Painter 4)" "$ow_got2"
+# #3439: 8 names numbers, in a project with no remote first. Its branch's pull request, 99, is in no line
+"$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
+ow_kept() { "$TMUX_REAL" -L "$OWN" show-options -pqv -t %8 @cockpit_numbers | cut -d' ' -f2-; }
+ow_due() { "$TMUX_REAL" -L "$OWN" set-option -pu -t %8 @cockpit_desc_at; ow_say 8 line; }
+ow_far() { git -C "$OWD/w" remote "$@"; }
+ow_far add origin git@github.com:acme/shop.git; ow_say 8 ask >/dev/null; ow_fill="$(ow_say 8 ask)$(ow_say 8 line)"; ow_far remove origin
+ow_old="Cockpit: check this pane's description: \"Draws the cart\". If it no longer says what you do, run \`$DIR/scripts/cockpit-msg name Potter \"<what you do now>\"\`, one plain sentence of up to 45 characters. Keep the name."
+ow_fill="$ow_fill|$(ow_say 8 nums)$(ow_due)"; "$TMUX_REAL" -L "$OWN" set-option -p -t %8 @cockpit_pr "pr 99 acme/shop a b 1"
+ow_fill="$ow_fill|$(ow_say 8 nums 3429 3406)$(ow_kept) $(ow_due)"; ow_far add origin git@github.com:acme/shop.git
+ow_fill="$ow_fill|$(ow_due)|$(ow_say 8 nums 12 up)$(ow_say 8 nums 0)$(ow_say 8 nums 1 2 3 4 5)$(ow_kept)|$(ow_say 8 nums)$(ow_kept)|$(ow_due)"
+is "a claude's line on its description has the numbers it named and no other, no word on numbers in a project with no remote, and a word that is no number or a fifth one sets nothing" \
+   "0|Potter+Draws the cart+$ow_old|Potter+Draws the cart+3429 3406+- 3429 3406 $ow_old|$ow_old Optional, in digits after the closing quote: PR or issue numbers you already know, now 3429 3406. Without them, none. Look none up.|$(
+    printf 'cockpit-tui: name: Nothing was set: after the description come only PR or issue numbers, as digits or owner/repo#digits+%.0s' 1 2)cockpit-tui: name: Nothing was set: up to 4 numbers fit+- 3429 3406|Potter+Draws the cart+|$ow_old Optional, in digits after the closing quote: PR or issue numbers you already know. Look none up." "$ow_fill"
+# a compaction, a restart, which takes the id off the pane and marks what the claude set, a /clear, the first conversation again, and the end
+ow_say 8 nums acme/api#7 12 >/dev/null; ow_say 8 note >/dev/null; ow_fill="$(ow_kept)"
+"$TMUX_REAL" -L "$OWN" set-option -p -t %8 @cockpit_desc_by kept \; set-option -pu -t %8 @cockpit_session \; set-option -pu -t %8 @cockpit_claude_pid
+ow_say 8 title8 SessionStart ',"source":"resume"' >/dev/null; ow_fill="$ow_fill|$(ow_kept)"
+ow_say 8 title9 SessionStart ',"source":"clear"' >/dev/null; ow_fill="$ow_fill|$(ow_kept)"
+ow_say 8 title8 SessionStart ',"source":"resume"' >/dev/null; ow_fill="$ow_fill|$(ow_kept)|$(ow_say 8 nums 5)$(ow_kept)"
+ow_say 8 end >/dev/null
+is "the numbers a claude named stay through a compaction and a restart, and go at a /clear, for good, and with the claude" \
+   "acme/shop acme/api#7 12|acme/shop acme/api#7 12|||Potter+Draws the cart+5+acme/shop 5|" "$ow_fill|$(ow_kept)"
+unset -f ow_kept ow_due ow_far
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \

@@ -5,7 +5,7 @@
 #   cockpit-msg list --session <id>
 #   cockpit-msg read --session <id> <msg_id>
 #   cockpit-msg send --session <id> <to> <summary>, with the body on stdin
-#   cockpit-msg name <Name> "<description>"
+#   cockpit-msg name <Name> "<description>" [<PR or issue number>...]
 # The cockpit-events mod runs it too, with the verbs call, back, seen, told, heard and full
 # (docs/mod.md, "Message tool").
 # It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run, gives no
