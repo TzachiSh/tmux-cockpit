@@ -3,6 +3,7 @@
 //! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
+use crate::data::numbers::Numbers;
 use crate::data::{LayoutPane, Reread, Runs, Unlisted, WriteError, cut_words};
 use crate::refused::Refused;
 use serde_json::Value;
@@ -38,6 +39,8 @@ pub(super) struct PanePlan {
     /// The saved description by its one rule ([`described`](crate::name::described)), as anyone can edit
     /// a save. None for one that breaks it.
     pub desc: Option<String>,
+    /// The numbers saved with it, by their own rule
+    pub numbers: Option<Numbers>,
     pub run: Run,
     pub fate: PaneFate,
     /// True once [`pane_fate`] chose your home folder for it, no folder being saved (#2689).
@@ -1108,7 +1111,7 @@ fn name_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Vec<String> {
         .as_ref()
         .filter(|_| matches!(p.fate, PaneFate::Restore { .. }))
         .and_then(|d| {
-            let e = w.describe_pane(id, d).err()?;
+            let e = w.describe_pane(id, d, p.numbers.as_ref()).err()?;
             Some(e.named_as(&format!("the description of {id}"), |s| {
                 format!("the description of {id} not set: {s}")
             }))
@@ -1676,6 +1679,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
         role: text(&p["role"])?,
         role_agent: p["role_agent"] == true,
         desc: p["desc"].as_str().and_then(|d| crate::name::described(d).ok()),
+        numbers: p["numbers"].as_str().and_then(Numbers::parse),
         run,
         fate: PaneFate::There { missing: None },
         home: false,

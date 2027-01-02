@@ -156,6 +156,8 @@ impl Plugin for Session {
                     .map(|desc| crate::msg::Reminder {
                         named,
                         desc,
+                        numbers: session::numbers(&seen, &had),
+                        dir: session::folder(&seen, &had),
                         moved,
                         now: cx.now,
                     });

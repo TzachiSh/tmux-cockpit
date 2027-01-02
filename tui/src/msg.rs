@@ -1359,11 +1359,14 @@ pub struct Note {
 /// What a prompt is told of its pane, whose name it holds for the command, and its description `desc`: once, that
 /// the branch changed since that was written (#3064), with `moved` the marks of the two branches
 /// ([`branch_mark`](crate::name::branch_mark)), or that it is old. `now` is the hook's second. No prompt asks for a name: one a claude did not give is
-/// cockpit's, from the session's title (#3230).
+/// cockpit's, from the session's title (#3230). `numbers` are those the claude named in this conversation, and `dir` is its folder,
+/// whose remote says whether the line has words on numbers (#3439).
 #[derive(Debug, PartialEq)]
 pub struct Reminder {
     pub named: crate::name::Named,
     pub desc: String,
+    pub numbers: Option<crate::data::numbers::Numbers>,
+    pub dir: String,
     pub moved: Option<(String, String)>,
     pub now: u64,
 }
@@ -1374,7 +1377,10 @@ impl Reminder {
     pub(crate) fn line(&self, launcher: Option<&str>) -> Result<Value, String> {
         let launcher = launcher.ok_or("COCKPIT_MSG is not set, so the reminder of the description cannot name cockpit-msg")?;
         let cmd = launcher_word(launcher)?;
-        let text = self.named.remind(&cmd, &self.desc, self.moved.is_some());
+        let mut text = self.named.remind(&cmd, &self.desc, self.moved.is_some());
+        if crate::panel::changes::origin(&self.dir).is_some() {
+            text.push_str(&crate::name::numbers_words(self.numbers.as_ref()));
+        }
         Ok(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     }
 

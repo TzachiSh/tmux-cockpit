@@ -476,7 +476,8 @@ replaces cockpit's. Such a name goes when that Claude ends. To have a Claude nam
 give it the command yourself. A name you typed is never replaced by one,
 and an empty name typed here lets the agent name the pane again. The description says what it does
 now, and the border and the board show it after the name, in place of the session's name. The
-agent can describe a pane you named too.
+agent can describe a pane you named too. After the description it can name up to 4 PR or issue numbers, which
+[the board](board.md) shows.
 
 Cockpit asks a Claude for a new description when the one it wrote is 30 minutes old or the branch has changed, but only
 at a prompt in auto mode or with permissions bypassed (#3404). In Claude Code's other modes the command would stop the
