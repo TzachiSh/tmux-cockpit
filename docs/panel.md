@@ -1460,7 +1460,8 @@ pane brings it back. After tmux restarts, the pane that runs the same conversati
 The panel saves that work while it is open too: 300 ms after the last key or click, at the latest 2 s after the
 first change that is not saved, and each time it closes. So a power cut, a crash or a `kill -9` loses at most the
 last two seconds, and the next `prefix f` on the pane has the rest. Each save is flushed to the disk before the
-file takes its name. A panel with nothing in it has no file. If the file is not as the panel last saw it, the
+file takes its name. A save that the disk refused is tried again within 2 s, with no new key, and a close from
+outside waits until the last write is done. A panel with nothing in it has no file. If the file is not as the panel last saw it, the
 panel says `Not saved while you type: another panel saved words for this pane. esc puts yours in tmux's paste
 list`, leaves that file alone, and its own work goes to a tmux buffer when it closes. One pane opens one panel, so
 that takes a second `cockpit-panel` started by hand.

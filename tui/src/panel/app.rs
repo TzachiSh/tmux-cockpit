@@ -925,7 +925,7 @@ pub struct App {
     pub press: Press,
     /// Whether the pane's border names the view ([`crate::chrome::named`]), so the first row does not.
     pub named: bool,
-    /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
+    /// The files that brought work back, until [`App::unhid_held`] deletes them. The pane's own kept file stays.
     unhid: Vec<PathBuf>,
     /// The last key or tap asked for the settings popup.
     popped: bool,
@@ -1178,13 +1178,13 @@ impl App {
     fn comes_back(&mut self, back: &Path, now: u64, action: &Path) -> Result<(), String> {
         let read = super::action::read_hidden(back, &self.pane, now).map(|h| self.unhide_in(h, None));
         self.note = None;
-        let kept = self.kept_file.clone().filter(|f| f.exists());
+        // the kept file is this panel's only when it is still the one that the run before had as its own, which
+        // that run wrote beside the send. Any other is another panel's, and is neither taken nor read
+        let knew = std::fs::read_to_string(action.with_extension("mine")).unwrap_or_default();
+        let _ = std::fs::remove_file(action.with_extension("mine"));
+        let kept = self.kept_file.clone().filter(|f| super::save::same(f, &knew));
         match (&read, kept) {
-            (Ok(()), Some(kept)) => {
-                if super::action::read_kept(&kept, &self.pane, now).0.is_ok() {
-                    super::save::took(&kept);
-                }
-            }
+            (Ok(()), Some(kept)) => super::save::took(&kept),
             (Ok(()), None) => {}
             (Err(e), kept) => {
                 let f = back.display();

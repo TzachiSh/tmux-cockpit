@@ -285,7 +285,7 @@ popups the border says it, and there is no such row. The row lit and how many th
 `3 of 12`. A path too long for its row is cut in the middle.
 On every screen the names of agents, sessions, accounts, templates, skills and MCP servers are cut at the
 end, and branches, models and paths keep both ends. So does a setting's value, as it
-may be a path. The dim part of a title goes by [what it is](#the-frame-of-popups-and-menus). The one exception is the branch in a pane's border, which is cut at its end.
+may be a path. The dim part of a title goes by [what it is](#the-frame-of-popups-and-menus). There are two exceptions. The branch in a pane's border is cut at its end, and on the board sessions that would look the same when cut keep both ends.
 
 The filter is a case-insensitive substring over the display text, never the key.
 The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`

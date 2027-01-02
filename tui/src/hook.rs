@@ -86,8 +86,9 @@ pub(crate) use review::queued;
 /// `@cockpit_rl_from` for a new session, so its limits count from the first answer (#3238), and 28 until
 /// it read `@cockpit_numbers` and its reminder had words on them (#3439). It was 29 until `needs-input` waited for the board's
 /// answer to a finished plan too (#3467), and 30 until `msg back`, which the mod calls, marked what it names as told,
-/// `msg untold` took that back, and SessionEnd left no wakes (#3473).
-pub const ABI: u32 = 31;
+/// `msg untold` took that back, and SessionEnd left no wakes (#3473). It was 31 until a full
+/// `@cockpit_behind` kept its newest tasks (#3478).
+pub const ABI: u32 = 32;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -89,7 +89,7 @@ pub const ACTS: [Act; 12] = [
     act(&["Web"], "⌕⊛", "/#", "Web: searches the web"),
     act(&["Page"], "⊛", "#", "Page: opens a web page"),
     act(&["Run"], ">_", ">_", "Run: runs a command now"),
-    act(&[BACKGROUND], ">", ">", "a command still runs in the background, with its own time"),
+    act(&[BACKGROUND], ">", ">", "a command still runs in the background"),
     act(&["Skill"], "★", "s", "Skill: uses a skill"),
     act(&["MCP"], "⇄", "%", "MCP: uses a tool of an MCP server"),
     act(&["Message"], "✉→", "m>", "Message: writes to another agent"),
@@ -97,7 +97,7 @@ pub const ACTS: [Act; 12] = [
     act(&["Thinks"], "✻", "t", "Thinks: between two actions"),
 ];
 
-/// The seconds after which the circle of what still runs is half, and then empty, from the lines of
+/// The seconds after the end of a turn at which the circle of an agent that left something running is half, and then empty, from the lines of
 /// scripts/lib/statusbar.conf that the tabs and borders go by. The board's test fails
 /// when a line there has another form.
 pub static SINCE: LazyLock<[u64; 2]> = LazyLock::new(|| {
@@ -290,7 +290,7 @@ impl Theme {
     }
 
     /// The sign of an agent's state and its color, the same in every list. What still runs behind a
-    /// turn empties its circle with `since`, the seconds since the oldest known start: empty for none.
+    /// turn empties its circle with `since`, the seconds the agent is quiet ([`crate::data::Pane::began`]).
     pub fn sign(&self, state: State, since: Option<u64>) -> (&'static str, Color) {
         match state {
             State::Behind => (
@@ -334,7 +334,7 @@ pub struct Glyphs {
     pub needs: &'static str,
     pub error: &'static str,
     pub running: &'static str,
-    /// What still runs behind a turn, by its age ([`SINCE`]).
+    /// What still runs behind a turn, by how long the agent is quiet ([`SINCE`]).
     pub since: [&'static str; 3],
     pub done: &'static str,
     pub idle: &'static str,
@@ -637,7 +637,7 @@ impl Glyphs {
 
 /// Longest prefix whose display width fits `w`, measured on the whole prefix:
 /// `⌨` is 1 and U+FE0F is 0, but the pair is 2. O(w²), fine for a title.
-fn head(s: &str, w: usize) -> String {
+pub(crate) fn head(s: &str, w: usize) -> String {
     let mut end = 0;
     for (i, c) in s.char_indices() {
         let next = i + c.len_utf8();

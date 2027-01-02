@@ -1298,7 +1298,7 @@ impl Drop for ReadPass {
 /// A part of the board (#3281), in the order they stand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Part {
-    /// who waits for you, or failed
+    /// who waits for you, who failed, and whose empty circle blinks
     Needs,
     #[default]
     Running,
@@ -1381,6 +1381,9 @@ pub struct Pane {
     pub title: String,
     pub msg: String,
     pub sess: String,
+    /// The conversation that the pane's claude runs, also behind another program ([`conversation`]), or with no
+    /// claude named, that of a row that has not ended (`sess`). Empty with none.
+    pub holds: String,
     /// `@cockpit_claude_pid`, the claude its hooks named ([`agents::named_now`])
     pub claude: String,
     /// `@cockpit_agent_cmd`, the command tmux named the pane by when the hooks named that claude
@@ -1482,8 +1485,8 @@ pub struct Pane {
     /// its claude pays with a key or token of its own (#3408)
     pub own_key: bool,
     /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
-    pub turn: Option<(u64, Option<u64>)>,
-    /// What still runs behind a turn that ended, the oldest known start first. While a turn runs or waits for you, what it
+    pub turn: (Option<u64>, Option<u64>),
+    /// What still runs behind a turn that ended, the newest first ([`crate::behind::sort`]). While a turn runs or waits for you, what it
     /// runs in the background, without its agents. Empty in any other state
     pub behind: Vec<crate::behind::Behind>,
     /// When a running turn that is quiet did something last ([`crate::behind::QUIET`])
@@ -1815,6 +1818,8 @@ impl Hash for Pane {
             title,
             msg,
             sess,
+            // nothing on a row shows it: the message box reads it at its own pace
+            holds: _,
             claude,
             claude_cmd: _,
             path,
@@ -1996,15 +2001,17 @@ impl Pane {
         th.sign(self.state, self.began().map(|(t, _)| now.saturating_sub(t)))
     }
 
-    /// Since when what still runs behind the ended turn does, the oldest of it, and whether that is only when cockpit first
-    /// saw it. With nothing listed, as when it has ended and the next turn has not begun, it is the turn's end. None in any
-    /// state but [`State::Behind`].
+    /// The second from which an agent in [`State::Behind`] counts: the end of its turn, as it may work again and again beside a
+    /// task that is meant never to end. It is the start of the newest task where that is later, as for a teammate that you wake
+    /// yourself, or where the end isn't known, and whether cockpit only saw it then. None in any other state. `@cockpit_since_pane` in statusbar.conf has the same for the tabs and the borders.
     pub fn began(&self) -> Option<(u64, bool)> {
         if self.state != State::Behind {
             return None;
         }
-        let first = self.behind.first().and_then(|b| b.start.map(|t| (t, b.seen)));
-        first.or_else(|| self.turn?.1.map(|end| (end, true)))
+        let newest = self.behind.iter().find_map(|b| b.start.map(|t| (t, b.seen)));
+        newest
+            .filter(|(t, _)| Some(*t) > self.turn.1)
+            .or(self.turn.1.map(|end| (end, false)))
     }
 
     /// The command of its task `b`, when it is known.
@@ -2326,6 +2333,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     }
     if !p.behind.is_empty() {
         p.tasks = fold::commands(&path, &p.id, &mut p.behind, sessions::now());
+        // it may have found the start of one
+        crate::behind::sort(&mut p.behind);
     }
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
@@ -3421,7 +3430,7 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
 /// `named` is whether its hooks named its session.
 fn said_now(p: &Pane, named: bool, f: &[&str], roots: &[std::path::PathBuf]) -> Option<String> {
     match transcript::locate(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
-        Some(t) => fold::said_since(&t.to_string_lossy(), p.turn.map(|t| t.0), TAIL_MAX),
+        Some(t) => fold::said_since(&t.to_string_lossy(), p.turn.0, TAIL_MAX),
         // one that never got a prompt has no turn and no transcript yet
         None => (named && f[Field::Turn.i()].is_empty()).then(String::new),
     }
@@ -3438,6 +3447,25 @@ fn name_messages(ps: &mut [Pane]) {
         };
         ps[i].doing = words::named(&ps[i].doing, &p.called());
     }
+}
+
+/// The conversation that the claude which the hooks of FIELDS row `f` named still runs: the pane's
+/// @cockpit_session while that claude has not ended ([`agents::claude_ended`]), also when another program is in
+/// front of it. SessionEnd keeps the id and unsets the claude, so such a pane runs none. The one rule for words
+/// that wait for a conversation ([`crate::kept::aged`]): the board's ([`Pane::holds`]) and the panel's
+/// ([`conversations`]).
+fn conversation(f: &[&str]) -> Option<String> {
+    let (id, named) = (unsentinel(f[Field::Sess.i()]), f[Field::ClaudePid.i()]);
+    let runs = !named.is_empty() && !agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]);
+    (runs && crate::board::is_session_id(&id)).then_some(id)
+}
+
+/// The conversations that run in any pane ([`conversation`]), off the one pane listing, which reads a cut answer
+/// again. None, with a log line, when tmux gave no whole listing: nobody can say then what runs.
+pub(crate) fn conversations() -> Option<Vec<String>> {
+    let rows = pane_listing("conversations", FIELDS, SEP).map_err(|e| log(&listing_why(e))).ok()?;
+    let rows = rows.iter().map(|l| l.split(SEP).collect::<Vec<_>>());
+    Some(rows.filter(|f| f.len() >= FIELDS_N).filter_map(|f| conversation(&f)).collect())
 }
 
 /// What [`row_pane`] returns: the Pane and what found the agent.
@@ -3490,6 +3518,13 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     let msg = unsentinel(f[Field::Msg.i()]);
     // what the claude's hooks wrote, which is not another agent's
     let own = |s: String| if other { String::new() } else { s };
+    // #448: a viewer bound to a background job runs no hook, so it has no session
+    // of its own; the job's, which the poller records, finds the job's transcript
+    let sess = match own(unsentinel(f[Field::Sess.i()])) {
+        s if s.is_empty() => f[Field::JobSess.i()].to_string(),
+        s => s,
+    };
+    let gone = want_ended && ended(&raw, live, listed == Some(true));
     let p = Pane {
         id: f[Field::Id.i()].into(),
         wher: f[Field::Wher.i()].into(),
@@ -3502,12 +3537,10 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             State::NeedsInput if other && !msg.is_empty() => format!("claude, stopped behind it: {msg}"),
             _ => own(msg),
         },
-        // #448: a viewer bound to a background job runs no hook, so it has no session
-        // of its own; the job's, which the poller records, finds the job's transcript
-        sess: match own(unsentinel(f[Field::Sess.i()])) {
-            s if s.is_empty() => f[Field::JobSess.i()].to_string(),
-            s => s,
-        },
+        // an agent with none of cockpit's hooks names no claude, and a job is seen through its viewer: the row's
+        // own session stands for them while the row has not ended
+        holds: conversation(f).unwrap_or_else(|| if gone { String::new() } else { sess.clone() }),
+        sess,
         claude: agents::named_now(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]).into(),
         claude_cmd: f[Field::AgentCmd.i()].into(),
         path: f[Field::Path.i()].into(),
@@ -3516,7 +3549,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         panel: f[Field::Panel.i()].into(),
         queued: unsentinel(f[Field::Queued.i()]),
         win: f[Field::Win.i()].into(),
-        ended: want_ended && ended(&raw, live, listed == Some(true)),
+        ended: gone,
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[Field::Job.i()]).trim().to_string(),
         // the title and the folder the hooks wrote are the claude's
@@ -3529,12 +3562,14 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         desc: crate::pick::clean(f[Field::Desc.i()]).trim().to_string(),
         turn: crate::behind::turn(&own(f[Field::Turn.i()].into())),
         behind: match state {
-            State::Behind => crate::behind::parse(f[Field::Behind.i()]),
+            State::Behind => crate::behind::newest(f[Field::Behind.i()]),
             State::Running | State::NeedsInput => {
                 use crate::behind::Kind;
-                let mut all = crate::behind::parse(&own(f[Field::Behind.i()].into()));
-                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow));
-                all.sort_by_key(|b| b.start.unwrap_or(u64::MAX));
+                let mut all = crate::behind::newest(&own(f[Field::Behind.i()].into()));
+                all.retain(|b| matches!(b.kind, Kind::Shell | Kind::Monitor | Kind::Workflow | Kind::More));
+                if all.first().is_some_and(|b| b.kind == Kind::More) {
+                    all.clear();
+                }
                 all
             }
             _ => Vec::new(),
