@@ -4693,7 +4693,7 @@ else
     bad "the next run on the pane brings the draft back, in Compose" \
         "back where you left it ... keep this draft" "$(ph_cap)"
 fi
-is "the run that holds the words deletes the file" "" "$([ -e "$PHF" ] && echo there)"
+is "the run that holds the words keeps the file, which it writes as it goes (#3428)" "there" "$([ -e "$PHF" ] && echo there)"
 # #2900: the popup killed from outside, the draft it shows is kept, and the next run brings it back
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 ph_gone "$PHB"
@@ -4704,6 +4704,18 @@ if until_cap "$PH" "$PHB" '*back where you left it*keep this draft*'; then
 else
     bad "#2900: a panel killed from outside keeps its draft, and the next run brings it back" \
         "back where you left it ... keep this draft" "$(ph_cap)"
+fi
+# #3428: the panel saves while you type, so its program killed with no chance to write loses nothing
+"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l ' and more'
+until_out y sh -c "grep -aq 'and more' '$PHF' && echo y" >/dev/null
+pkill -9 -P "$("$TMUX_REAL" -L "$PH" display -p -t "$PHB" '#{pane_pid}')" cockpit-tui
+ph_gone "$PHB"
+ph_open "$PHA"
+if until_cap "$PH" "$PHB" '*back where you left it*keep this draft and more*'; then
+    ok "#3428: words typed into a panel whose program is killed with -9 are there at the next run"
+else
+    bad "#3428: words typed into a panel whose program is killed with -9 are there at the next run" \
+        "back where you left it ... keep this draft and more" "$(ph_cap)"
 fi
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 ph_gone "$PHB"
@@ -4732,7 +4744,7 @@ PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHA"
 ph_open "$PHB"
 until_cap "$PH" "$PHB" '*in tmux buffer cockpit-unsent-*'
-is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft" \
+is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft and more" \
     "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' | grep '^cockpit-unsent-' |
         xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "${PHF%/*}")"
 unset -f ph_open ph_new ph_gone ph_cap
