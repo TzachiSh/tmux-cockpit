@@ -63,8 +63,7 @@ let hasPerson = false
 // come twice and never gets lost. A reload starts an empty list (waits). A prompt of the person's with no
 // line stands here too, with no ids: if the same words are sent twice, its turn must not take the other's line.
 let given = []
-// How many prompts with no line are remembered. One that went into a running turn begins none, and stays until
-// a later prompt of the person's begins its turn.
+// How many prompts with no line are remembered. One that went into a running turn begins none and stays.
 const PLAIN = 20
 const inTurn = step => {
   const run = queue.then(step)
@@ -179,7 +178,7 @@ export function comeBack($, rest = []) {
     const { text, ids } = await waits($, rest)
     if (text === undefined) return
     // Claude Code puts the mod's words into a frame
-    const one = give(ids, t => t.includes(text), true)
+    const one = give(ids, t => t.includes(text))
     const done = await $.prompt.submit({ text, wait: false }).catch(() => ({ drop: 'it failed' }))
     if (done.drop !== undefined) return takeBack($, [one])
     await woken($, key, n)
@@ -198,8 +197,8 @@ async function waits($, rest) {
   return { text, ids }
 }
 
-function give(ids, is, isMine = false) {
-  const one = { ids, is, isMine }
+function give(ids, is) {
+  const one = { ids, is }
   given = [...given, one]
   return one
 }
@@ -268,11 +267,8 @@ function notTold($, ids) {
 // A main turn began, from register.js's turn.start hook. Its text is all that ties it to its prompt: "The
 // user's text as the turn proceeds with it" (API types, TurnStartInput).
 export function turnStarted(e) {
-  const at = given.findIndex(g => g.turn === undefined && g.is(e.text))
-  if (at < 0) return
-  given[at].turn = e.turnId
-  // the person's prompts go in the order they were sent, so those before this one begin no turn any more
-  if (!given[at].isMine) given = given.filter((g, i) => i >= at || g.ids.length > 0)
+  const one = given.find(g => g.turn === undefined && g.is(e.text))
+  if (one !== undefined) one.turn = e.turnId
 }
 
 // A main turn ended, from register.js's turn.complete hook, which does not wait for this. With an answer
