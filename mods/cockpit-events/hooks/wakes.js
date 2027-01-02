@@ -189,6 +189,13 @@ function unsaid($, err) {
 // fails or LINE_MS is over. A line that comes later counts as not told.
 async function beside($, pane) {
   let isLate = false
+  let timer
+  const late = new Promise(done => {
+    timer = $.clock.after(LINE_MS, () => {
+      isLate = true
+      done(NONE)
+    })
+  })
   const line = pane.then(({ isWaiting }) =>
     isWaiting
       ? inTurn(async () => {
@@ -199,14 +206,14 @@ async function beside($, pane) {
           return NONE
         })
       : NONE)
-  const late = $.clock.sleep(LINE_MS).catch(() => {}).then(() => {
-    isLate = true
-    return NONE
-  })
-  return Promise.race([line, late]).catch(err => {
+  try {
+    return await Promise.race([line, late])
+  } catch (err) {
     unsaid($, err)
     return NONE
-  })
+  } finally {
+    timer.cancel()
+  }
 }
 
 // What the pane says of this session, in one tmux read. It never rejects: nothing waits where tmux does
