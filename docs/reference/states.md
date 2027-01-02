@@ -583,8 +583,11 @@ the board. It is written only while the pane is `behind`. The board and the tabs
 pane. The `unseen` plugin of the hooks writes it at the `Stop` (`tui/src/hook/plugins/unseen.rs`). It goes when
 
 - someone opens the pane, comes back to a terminal that has it in front, or closes the board over it (`@cockpit_seen_mark` in cockpit.tmux)
+- someone marks it on the board, or has the agent's screen there for 2 seconds (`Looked` in tui/src/board.rs)
 - the person sends a prompt
 - a new session starts in the pane, but not when an old one goes on
+
+The board brings the agent up by it 5 hours after its last turn (`Pane::calls_back` in tui/src/data.rs).
 
 It is not written when the person looks as the turn ends: the pane is in front in a terminal with the focus, where they
 pressed a key in the last 10 minutes. It is not written either for a turn that is another agent's work. `@cockpit_asked` is

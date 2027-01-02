@@ -1298,7 +1298,7 @@ impl Drop for ReadPass {
 /// A part of the board (#3281), in the order they stand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Part {
-    /// who waits for you, who failed, and whose empty circle blinks
+    /// who waits for you, who failed, whose empty circle blinks, and whose answer you have not seen
     Needs,
     #[default]
     Running,
@@ -1493,6 +1493,8 @@ pub struct Pane {
     pub quiet_at: Option<u64>,
     /// When a client last opened the pane while something still ran behind its turn ([`crate::behind::OPENED`])
     pub opened: Option<u64>,
+    /// When the person's turn ended whose answer they have not looked at since ([`crate::hook::plugins::unseen::UNSEEN`])
+    pub unseen: Option<u64>,
     /// How many messages of other agents it has not read, and whether its mod is the one that wakes it for them
     pub unread: usize,
     pub wakes: bool,
@@ -1873,6 +1875,7 @@ impl Hash for Pane {
             behind,
             quiet_at,
             opened,
+            unseen,
             unread,
             wakes,
             here,
@@ -1921,7 +1924,7 @@ impl Hash for Pane {
         (pr, numbers, github, own_key, permit).hash(h);
         (state_from_transcript, spent, other, work, doing_runs, said_now).hash(h);
         (commands, tasks).hash(h);
-        (turn, behind, quiet_at, opened, here, unread, wakes).hash(h);
+        (turn, behind, quiet_at, opened, unseen, here, unread, wakes).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`.
@@ -1998,7 +2001,23 @@ impl Pane {
 
     /// The sign of its state and its color at `now` ([`crate::theme::Theme::sign`]).
     pub fn sign(&self, th: &crate::theme::Theme, now: u64) -> (&'static str, ratatui::style::Color) {
+        if self.calls_back(now) {
+            return (th.g.done, th.running);
+        }
         th.sign(self.state, self.began().map(|(t, _)| now.saturating_sub(t)))
+    }
+
+    /// Whether it finished with an answer that the person has not looked at.
+    pub fn not_seen(&self) -> bool {
+        // idle is what a claude that cockpit restarted reads, and it still has the answer
+        self.unseen.is_some() && !self.ended && matches!(self.state, State::Done | State::Unknown)
+    }
+
+    /// Whether the board brings it up for that (#3482): it took no turn since for as long as a yellow sign takes to blink
+    /// like the `!`.
+    pub fn calls_back(&self, now: u64) -> bool {
+        let over = self.unseen.max(self.turn.1);
+        self.not_seen() && over.is_some_and(|t| now.saturating_sub(t) >= crate::theme::SINCE[1])
     }
 
     /// The second from which an agent in [`State::Behind`] counts: the end of its turn, as it may work again and again beside a
@@ -3129,6 +3148,8 @@ const FIELDS: &str = concat!(
     concat!("\u{1f}", clean_option!("@cockpit_behind")),
     concat!("\u{1f}", clean_option!("@cockpit_quiet")),
     concat!("\u{1f}", clean_option!("@cockpit_opened")),
+    // Unseen the end of the person's turn whose answer they have not looked at (#3482)
+    concat!("\u{1f}", clean_option!("@cockpit_unseen")),
     // how many messages of other agents wait unread, and whether the claude there now has a mod that takes wakes (crate::msg)
     concat!("\u{1f}", clean_option!("@cockpit_unread")),
     "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:#{@cockpit_claude_pid} *,#{@cockpit_mail}}},1,0}",
@@ -3206,6 +3227,7 @@ pub enum Field {
     Behind,
     Quiet,
     Opened,
+    Unseen,
     Unread,
     Mail,
     SessionNum,
@@ -3576,6 +3598,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
         opened: f[Field::Opened.i()].parse().ok(),
+        unseen: f[Field::Unseen.i()].parse().ok(),
         unread: f[Field::Unread.i()].parse().unwrap_or(0),
         wakes: f[Field::Mail.i()] == "1",
         session_num: f[Field::SessionNum.i()].parse().ok(),

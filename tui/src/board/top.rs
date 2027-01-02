@@ -121,6 +121,7 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         time,
     };
     let runs = p.state == State::Running && !p.ended;
+    let rests = if p.calls_back(at) { th.running } else { th.meta };
     match p.state {
         _ if needs(p) => match &p.question {
             Some(q) => Says {
@@ -166,8 +167,8 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
                 ..of(word, th.behind, c.map_or(&what, |c| &c.desc), "", time)
             }
         }
-        _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
-        _ => of("Said", th.meta, &p.said_all, "", age(p.since)),
+        _ if p.said_all.is_empty() => of(pane_word(p), rests, "", "", age(p.since)),
+        _ => of("Said", rests, &p.said_all, "", age(p.since)),
     }
 }
 
@@ -559,15 +560,15 @@ fn numbers(p: &Pane, shown: Option<&Pull>, now: u64) -> Vec<Vec<String>> {
     }
 }
 
-/// The first line: the sign, the name, whether it waits for you, and at the right `word`, or the account and the branch with
+/// The first line: the sign, the name, whether it waits for you or you have not seen its answer, and at the right `word`, or the account and the branch with
 /// its pull request, and that pull request where it has room. The branch is cut first, then the pull request goes.
 pub(super) fn first<'a>(p: &'a Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> (Line<'static>, Option<&'a Pull>) {
     let g = &th.g;
     let (sign, sign_c) = row_sign(th, p, now);
-    let waits = if needs(p) {
-        format!(" {} waits for you", g.dot)
-    } else {
-        String::new()
+    let (waits, waits_c) = match () {
+        _ if needs(p) => (format!(" {} waits for you", g.dot), th.needs),
+        _ if p.calls_back(now) => (format!(" {} done, not seen", g.dot), th.running),
+        _ => (String::new(), th.meta),
     };
     let account = super::account(p).filter(|_| word.is_none()).unwrap_or_default();
     let account = g.trunc(&account, crate::fleet::accounts_pick::NAME_MAX);
@@ -600,12 +601,12 @@ pub(super) fn first<'a>(p: &'a Pane, now: u64, w: usize, word: Option<&str>, th:
         ("", _) | (_, "") => account + &branch,
         _ => format!("{account}  {branch}"),
     };
-    let name_c = if dimmed(p) { th.meta } else { th.value };
+    let name_c = if dimmed(p) && !p.calls_back(now) { th.meta } else { th.value };
     let line = ends(
         vec![
             Span::styled(format!("{sign} "), sign_c),
             Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
-            Span::styled(waits, Style::new().fg(th.needs)),
+            Span::styled(waits, Style::new().fg(waits_c)),
         ],
         vec![Span::styled(branch, Style::new().fg(th.meta))],
         w,

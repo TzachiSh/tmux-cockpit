@@ -273,8 +273,15 @@ sessions have the same one. A pane with no name shows its description there, els
 
 **Order.** The list has four parts with an empty row between them: the ones that need you, the ones that work, the ones that finished but left something running, and the ones under the done line.
 On top of those that need you stand the agents that wait for you, then the ones that failed, then the ones whose empty circle blinks like the `!`. Such an agent goes back to the others with something
-running at the next sort after you opened its pane. Each part is sorted by session name, then by window. The done line counts what stands under it: how many are done and how many of those wait for a
+running at the next sort after you opened its pane. Last stand the finished agents whose answer you have not seen (below). Each part is sorted by session name, then by window. The done line counts what stands under it: how many are done and how many of those wait for a
 review, and how many are idle or ended, when there are any.
+
+**An answer you have not seen.** An agent that finishes goes under the done line at once. If it then takes no turn for 5 hours, and you have
+not looked at it since, it comes up once, with a green `✓` that doesn't blink and `done, not seen` over the frame. One with changes for you to review comes up too and keeps its
+`◆`. It goes back under the done line at the next sort after you opened its pane in any terminal, or had its screen on the board (`w`) for 2 seconds,
+or pressed `s` on its row. `S` marks all of them. Then it doesn't come up again until it has worked again. An agent whose pane you looked at as it finished never
+comes up, and neither does one that worked for another agent. [states.md](reference/states.md#what-still-runs) says how cockpit tells. Agents that were done
+before tmux started again count as seen.
 
 The agents under the done line are hidden at first. `d`, or a click anywhere on the line, shows them below it, one
 row each, and hides them again. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to wait for you or to work comes in above the line. Find
@@ -295,8 +302,8 @@ place is selected.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
 `↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. The done line counts those with waiting messages too, as `1 with messages`. Who waits comes first, then who
-failed and whose empty circle blinks: `↑ 2 wait for you · 1 failed · 1 quiet for 5h · 3 more`. Where that is too long the
-done ones go first, then the count of the others, and then the words get short: `↑ 2 wait · 1 failed · 1 quiet 5h`. A list of two or three rows has one such line, and
+failed, whose empty circle blinks and whose answer you have not seen: `↑ 2 wait for you · 1 failed · 1 quiet for 5h · 2 not seen · 3 more`. Where that is too long the
+done ones go first, then the count of the others, and then the words get short: `↑ 2 wait · 1 failed · 1 quiet 5h · 2 ✓`. The green count goes last. A list of two or three rows has one such line, and
 `↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
 on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
 `↑` or beside it scrolls up, and one on the rest scrolls down.
@@ -583,6 +590,7 @@ Inside the board, the list (the default layout):
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `d` | show or hide the agents that are done |
 | `w` | show or hide the [agent's screen](#the-agents-screen-w) |
+| `s` `S` | mark this finished agent as seen, or all of them |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -922,6 +930,7 @@ signs
 ○         the same for 5 hours or more. It blinks like the ! until you open the pane,
           in the tabs and borders too
 ✓         done
+✓         in green: done for 5 hours or more, and you have not seen its answer
 ·         idle
 82%       in a tab: the agent's context is that full, from 80%
 –         ended
@@ -963,6 +972,8 @@ a         answer / ask this agent
 r         review its diff
 f         panel for this pane
 i         all details of the agent, with each subagent
+s         mark this finished agent as seen
+S         mark all finished agents as seen
 
 view
 d         show / hide the agents that are done
