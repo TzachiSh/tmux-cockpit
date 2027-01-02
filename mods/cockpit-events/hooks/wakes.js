@@ -85,19 +85,20 @@ export const wakes = on => {
   // Control bridge (a phone or web client)", and of 'slack-ping' "The session's owner pinging it
   // from Slack." (PromptOrigin). One hook takes the three: at `origin` a matcher gives "one
   // MatcherOne, or an array of them matched as one-of" (API types, MatcherValue), and "an array is
-  // any-of" (API types, Matcher). It enters at once: the reset joins the queue and nothing waits
+  // any-of" (API types, Matcher). The reset joins the queue and nothing waits
   // for it, as turn.complete does not wait for its push. What waits goes along as context, which the
   // model reads and the person doesn't see: "A hook attaches on the way down" (API types,
-  // PromptSubmitInput). Nothing but that line is waited for, and at most LINE_MS. A line that did not get
-  // in counts as not told. A command takes none, as its text is the engine's: what waits then comes as
-  // a prompt of its own, as at a start.
+  // PromptSubmitInput). The prompt waits for that line alone, and at most LINE_MS. A line that did not get
+  // in counts as not told. A command takes none, as its text is the engine's, nor does a prompt sent during
+  // a turn: the person can take it back out of Claude Code's queue, and the line with it. The turn's end
+  // (turnEnded) or the next prompt at rest tells then.
   on('prompt.submit',
     { origin: PERSON },
     async ($, e, next) => {
       void inTurn(() => reset($))
+      if (e.command !== undefined || e.turnId !== undefined) return next(e)
       const pane = look($)
-      const isCommand = e.command !== undefined
-      const line = isCommand ? NONE : await beside($, pane)
+      const line = await beside($, pane)
       let isIn = false
       try {
         const done = await next(line.text === undefined ? e : { ...e, context: [...(e.context ?? []), line.text] })
@@ -106,7 +107,7 @@ export const wakes = on => {
       } finally {
         if (isIn) show(line)
         else notTold($, line.ids)
-        void pane.then(({ isWaiting, isOpen }) => (isWaiting ? isCommand : !isOpen) && comeBack($))
+        void pane.then(({ isWaiting, isOpen }) => !isWaiting && !isOpen && comeBack($))
       }
     })
   // A /clear, a /resume, a /branch or a rewind swaps the conversation, and no session.start fires
@@ -240,14 +241,17 @@ function notTold($, ids) {
 // A main turn ended, from register.js's turn.complete hook, which does not wait for this. An answer
 // means that the turn took the lines shown before it, so their notices are read. One that was stopped or
 // failed may not have, so they count as not told. After an answer a notice that waits is told, so an agent
-// that nobody types to hears too. A message is not: its wake may be one that the person refused.
+// that nobody types to hears too. A message is not: its wake may be one that the person refused. A pane
+// that doesn't say that it takes wakes was at the limit, or its start failed: that is as a start, which says
+// so and tells of all that waits, or finds the count still at the limit.
 export function turnEnded($, e) {
   const ids = [...shown]
   shown = new Set()
   if (e.reason !== 'answer') return notTold($, ids)
   if (ids.length > 0) void inTurn(() => ask($, 'heard', ids)).catch(err => unsaid($, err))
   if (!hasPerson) return
-  void inTurn(() => look($)).then(({ isWaiting, isOpen }) => isWaiting && isOpen && comeBack($, ['notices']))
+  void inTurn(() => look($)).then(({ isWaiting, isOpen }) =>
+    isOpen ? isWaiting && comeBack($, ['notices']) : comeBack($))
 }
 
 // One wake more than `n`. The senders hear of the last one.

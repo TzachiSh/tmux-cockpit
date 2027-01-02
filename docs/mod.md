@@ -136,11 +136,11 @@ runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
   user-initiated but not typed this turn". A prompt typed at the terminal
   writes no count where there is none (test "a typed prompt writes no count
   where there is none").
-- A prompt that resets the count enters at once. Its reset joins the queue
-  and nothing waits for it, so a wake that holds the queue never holds the
-  person's prompt, and the reset waits behind a wake in flight, so it is never
-  written over (test "a typed prompt enters while a wake waits, and its reset
-  waits behind it", with a prompt typed at the terminal).
+- The reset holds no prompt. It joins the queue and nothing waits for it, and
+  it waits behind a wake in flight, so it is never written over. Only the line
+  for messages that wait can hold a prompt, for one second at most
+  ([When an agent is told](#when-an-agent-is-told)). The reset's place is held by test "a typed prompt enters while a wake waits, and its reset
+  waits behind it", with a prompt typed at the terminal.
 - A reset that fails keeps the count it could not set back to 0, and the
   prompt enters all the same. It says so in the debug log alone with `the wake
   count could not be set back to 0`, through `$.ui.log` with `to` set to
@@ -446,8 +446,9 @@ An agent with messages that it was not told of gets one line for all of them:
 |---|---|---|
 | it starts, or after a `/clear` or a resume | all that waits | a prompt of the mod's, which counts as a wake |
 | its person sends a prompt, also from a phone | all that waits | beside that prompt, where the person doesn't see it. No turn more, and no wake |
-| its person runs a command such as `/review` | all that waits | a prompt of the mod's after it, as a command's text is Claude Code's |
+| its person runs a command such as `/review`, or sends a prompt during a turn | nothing yet | the end of the turn or the next prompt at rest tells. The person can take a queued prompt back, and the line with it |
 | a turn of it ends with an answer | notices of closed agents alone | a prompt of the mod's, which counts as a wake. At the limit of 3 it waits for the person |
+| such a turn ends, and its person typed during it after the limit | all that waits | the same, and its senders can wake it again |
 
 A `/reload-plugins` counts as a start only when the mod changed or is new there, as Claude Code keeps an unchanged one
 running. At the end of a turn messages are left out, as the person may have refused the wake of one. Not measured: whether a

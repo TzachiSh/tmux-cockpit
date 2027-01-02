@@ -297,7 +297,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `message: a line dropped after Esc counts as not told and comes with the next prompt` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: what waits goes along with the prompt of its person, told once, and with nothing there no program runs` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: a prompt waits for the line one second at most, and the line then counts as not told` | mods/cockpit-events/tests/wakes.test.ts |
-| messages between claudes | `message: a command takes no line, and what waits comes as a prompt after it` | mods/cockpit-events/tests/wakes.test.ts |
+| messages between claudes | `message: a command and a prompt sent during a turn take no line, and the end of the turn tells` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: the end of a turn tells of a notice alone, below the limit, and never in a session with no person` | mods/cockpit-events/tests/wakes.test.ts |
 | messages between claudes | `message: an agent closed with unread messages tells each writer once, and a /clear, a restart and an end with none tell nobody` | tests/run.sh |
 | messages between claudes | `message: a claude that is gone with no SessionEnd, or that cockpit's restart did not bring back, leaves the notice too, for the board` | tests/run.sh |

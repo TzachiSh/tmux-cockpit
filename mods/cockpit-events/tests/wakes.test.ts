@@ -182,7 +182,7 @@ function world($: Engine, on: On, start?: unknown) {
   on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? board.pane : undefined }))
   const wake = (more: Partial<SessionReceiveInput> = {}) =>
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
-  const typed = (origin: PromptOrigin = { kind: 'composer' }, more: { command?: { name: string; args: string } } = {}) =>
+  const typed = (origin: PromptOrigin = { kind: 'composer' }, more: { command?: { name: string; args: string }; turnId?: string } = {}) =>
     $.prompt.submit({ text: 'go on', wait: false, origin, ...more })
   const letGo = () => release()
   // The kit raises no session.start of its own: a test that needs one raises it here.
@@ -814,13 +814,22 @@ test('message: a prompt waits for the line one second at most, and the line then
   expect(w.board.runs).toEqual(['back', `untold ${MSG}`])
 })
 
-test('message: a command takes no line, and what waits comes as a prompt after it', async ($, on) => {
+// A queued prompt can be taken back, and a line beside it would be gone with it.
+test('message: a command and a prompt sent during a turn take no line, and the end of the turn tells', async ($, on) => {
   const w = world($, on, 0)
   const clock = mock.clock(on)
-  Object.assign(w.board, { pane: '%1', look: '1 1', back: JSON.stringify({ text: WAITING, ids: [MSG] }) })
-  await w.typed({ kind: 'composer' }, { command: { name: 'review', args: '' } })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  w.board.pane = '%1'
+  await w.started()
   await clock.settle()
-  expect([w.prompts, w.context]).toEqual([['go on', WAITING], [undefined, undefined]])
+  Object.assign(w.board, { look: '1 1', back: JSON.stringify({ text: WAITING, ids: [MSG], notices: [MSG] }) })
+  await w.typed({ kind: 'composer' }, { command: { name: 'cost', args: '' } })
+  await w.typed({ kind: 'composer' }, { turnId: 't' })
+  await clock.settle()
+  expect([w.context, w.board.runs]).toEqual([[undefined, undefined], ['back']])
+  await $.turn.complete({ reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 't' })
+  await clock.settle()
+  expect([w.prompts, w.board.runs]).toEqual([['go on', 'go on', WAITING], ['back', 'back notices']])
 })
 
 test('message: the end of a turn tells of a notice alone, below the limit, and never in a session with no person',
@@ -843,9 +852,14 @@ test('message: the end of a turn tells of a notice alone, below the limit, and n
     expect([w.prompts, w.store.get(KEY)]).toEqual([[WAITING], 1])
     w.board.look = '0 1'
     await turn()
+    expect(w.board.runs.slice(2)).toEqual([`heard ${MSG}`])
+    // at the limit nothing is told. Once the person typed, the end of a turn is as a start
+    w.store.set(KEY, 3)
     w.board.look = '1 0'
     await turn()
-    expect(w.board.runs.slice(2)).toEqual([`heard ${MSG}`])
+    w.store.set(KEY, 0)
+    await turn()
+    expect(w.board.runs.slice(3)).toEqual(['full', 'back'])
   })
 
 test('message: a line dropped after Esc counts as not told and comes with the next prompt', async ($, on) => {
