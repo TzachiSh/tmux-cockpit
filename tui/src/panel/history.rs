@@ -152,6 +152,8 @@ pub struct Entry {
     /// The name its window had. Empty for a window with no name, and for an entry written before
     /// #3029, which holds none.
     pub window: String,
+    /// What made it: `write`, or another run or a template.
+    pub flow: String,
     pub request: String,
     /// Each question the panel asked, with its answer.
     pub answers: Vec<(String, String)>,
@@ -214,6 +216,7 @@ fn parse(body: &str) -> Result<Entry, String> {
         dir: text(&v, "dir")?,
         repo: v["repo"].as_str().map(String::from),
         window: v["window"].as_str().map(sanitize).unwrap_or_default(),
+        flow: text(&v, "flow")?,
         request: text(&v, "request")?,
         answers: list("answers")
             .iter()

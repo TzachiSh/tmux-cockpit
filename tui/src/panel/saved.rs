@@ -18,6 +18,9 @@ const REST_MIN: usize = 12;
 /// The most characters of an entry's first line that a row keeps, more than a screen is wide.
 const LINE_MAX: usize = 500;
 
+/// The label of a prompt.
+pub const PROMPT: &str = "Your prompt";
+
 /// What a row stands for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Key {
@@ -233,6 +236,33 @@ impl List {
         };
         l.filter();
         l
+    }
+
+    /// The earlier prompts alone.
+    pub fn earlier(kept: Result<Vec<Kept>, String>, here: Project, now: u64) -> Self {
+        let mut l = Self::new(Ok(vec![]), kept, here, None, now);
+        l.notes[0].clear();
+        l
+    }
+
+    /// The newest prompt that the panel wrote in the project `here`. An answer's has the same label.
+    pub fn last(&self, here: Project) -> Option<Key> {
+        let wrote = |e: &Entry| of(e).same(here) && e.flow == "write" && e.label == PROMPT;
+        let of_row = |r: &&Row| matches!(&r.item, Item::Entry(Kept { entry: Ok(e), .. }) if wrote(e));
+        self.rows.iter().find(of_row).map(|r| r.item.key())
+    }
+
+    /// Looks for `words`, and keeps the picked row while they are the same.
+    pub fn search(&mut self, words: &str) {
+        if self.find != words {
+            self.find = words.into();
+            self.filter();
+        }
+    }
+
+    /// The rows that the search leaves.
+    pub fn found(&self) -> &[usize] {
+        &self.shown
     }
 
     fn filter(&mut self) {

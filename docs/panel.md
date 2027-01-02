@@ -27,7 +27,7 @@ file and the answer to a private temp file for the paste.
   `⇥` goes to "More", which has the rest. Your words stay in the box while you look:
   - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote before.
   - "Ask about this screen" is Explain. It and "Saved prompts" are not there on words that "Edit it here" made
-    from an answer, as `esc` goes back to that answer.
+    from an answer, as `esc` goes back to that answer. The commands `/explain` and `/templates` open both from there.
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
   - "What to write" lists the kinds: a prompt, a shell command and a message for a person.
     Where Claude picks the kind, that is the first in the list. The one you pick holds until its
@@ -61,12 +61,20 @@ file and the answer to a private temp file for the paste.
   What you typed for the old one, also an answer you gave, is then in a tmux buffer that the panel names, each
   under its question when there are more. Options you picked are gone. "Last answer" is a row in More meanwhile.
 - **Commands**: `/` in the empty box opens a list of them under the line. `/explain` opens the questions about this
-  screen, and `/templates` the saved prompts. Opening one is free. What you type after the `/` leaves the commands that
-  begin so, and with none left the line is text.
+  screen, `/templates` the saved prompts, and `/last` the newest prompt that the panel wrote in this project. Opening one
+  is free. What you type after the `/` leaves the commands that begin so.
+  - `/history` lists the earlier prompts as the saved prompts do, and the words after it search in them. `esc` from one that
+    is open goes back to the list, and from the last prompt to the box.
+  - Any other word is a command of Claude's. On a Claude pane its list has one row, "Put my words in as they are", which
+    puts the line in Claude's box and does not send it. File references stay in the basket. After a whole command
+    of cockpit's that row stands second. A first word with a second `/` in it is a path, so the line is text, and on
+    a shell so is any word that is no command of cockpit's.
   - `↑` and `↓` light a row, and `Enter` or "Open" runs it. A tap on another row only lights it, and a second tap on it runs it.
+  - `^O` closes the list and opens the pane's last lines. "More" is there again then.
   - `esc` empties the line, and `^Z` brings it back as text. With words after the command `esc` only closes the list.
   - A paste opens no list. `Enter` on a line that begins with a command, or is the start of one, opens its list, and never
-    starts a paid write. Such a line with no words after it is never kept when the panel ends.
+    starts a paid write. So does one that begins with a command of Claude's. A line that only looks for one of cockpit's
+    commands is never kept when the panel ends.
   - Words after the command stay in the box, also when the command has opened. "Write prompt" stands beside "Open" then,
     for a prompt that begins so. A blank before the `/` makes the line text too.
   - A box over an answer has the commands too. When one opens, that answer stays as "Last answer". The pane's last lines

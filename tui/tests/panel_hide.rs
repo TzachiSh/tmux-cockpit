@@ -6,6 +6,7 @@ use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{Keep, hand_over, held, hide_body, keep_once, keep_set, left, read_hidden, write_text};
 use cockpit_tui::panel::app::{App, Asked, Do, InputKind, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
+use cockpit_tui::panel::commands::Row;
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::fill::Here;
 use cockpit_tui::panel::parse::Step;
@@ -1975,17 +1976,22 @@ fn came(a: &mut App, code: KeyCode, at: &mut u64, how: Came) {
     a.key_at(KeyEvent::from(code), *at, how);
 }
 
+/// The rows that `/` has under the box, the one that puts the line in the pane as "as is".
+fn names(a: &App) -> Option<Vec<&'static str>> {
+    let name = |r: &Row| if let Row::Command(c) = r { c.name } else { "as is" };
+    a.commands().map(|(_, all)| all.iter().map(name).collect())
+}
+
 /// #3310: `/` in the empty box lists the commands. None starts a paid write, no words are lost, and what
 /// only looked for a command is not kept as text.
 #[test]
 fn a_command_line_opens_its_list_and_never_a_paid_write() {
     let mut at = 1000;
     let typed = |a: &mut App, at: &mut u64, s: &str| s.chars().for_each(|c| came(a, KeyCode::Char(c), at, Came::Alone));
-    let names = |a: &App| a.commands().map(|(_, all)| all.iter().map(|c| c.name).collect::<Vec<_>>());
 
     let mut a = app("claude");
     typed(&mut a, &mut at, "/");
-    assert_eq!(names(&a).unwrap(), ["/explain", "/templates"]);
+    assert_eq!(names(&a).unwrap(), ["/explain", "/templates", "/last", "/history"]);
     typed(&mut a, &mut at, "te");
     assert_eq!(names(&a).unwrap(), ["/templates"]);
     assert_eq!(held(&a).draft, "", "half a command is no text to keep");
@@ -2005,7 +2011,7 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
         }
         assert_eq!(names(&a), None);
         came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
-        assert_eq!((names(&a).unwrap(), a.pending), (vec!["/templates"], false));
+        assert_eq!((names(&a).unwrap(), a.pending), (vec!["/templates", "as is"], false));
         assert_eq!(held(&a).draft, "/templates are broken");
         came(&mut a, KeyCode::Enter, &mut at, Came::After);
         assert!(
@@ -2030,7 +2036,7 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
         a.paste(text);
         assert_eq!((names(&a), held(&a).draft.as_str()), (None, ""), "{text}");
         came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
-        assert_eq!((names(&a).unwrap(), a.pending), (vec!["/templates"], false), "{text}");
+        assert_eq!((names(&a).unwrap()[0], a.pending), ("/templates", false), "{text}");
     }
 
     // the box over an answer has them too, and the answer can be opened again
@@ -2042,7 +2048,7 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
     ctrl(&mut a, 'u');
     a.paste("/templates");
     came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
-    assert_eq!((names(&a), &a.view), (Some(vec!["/templates"]), &View::Compose));
+    assert_eq!((names(&a), &a.view), (Some(vec!["/templates", "as is"]), &View::Compose));
     came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
     came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
     act(&mut a, Do::Reopen);
@@ -2056,4 +2062,68 @@ fn a_command_line_opens_its_list_and_never_a_paid_write() {
         came(&mut a, KeyCode::Enter, &mut at, Came::Alone);
         assert!(a.pending, "{text}");
     }
+}
+
+/// #3311: a command of Claude's goes in its box as it was typed and is not sent. `/last` and `/history` open what the
+/// saved prompts have, and lead back to the line in the box.
+#[test]
+fn a_command_of_claudes_goes_as_it_is_and_an_earlier_prompt_leads_back() {
+    let mut at = 1000;
+    let enter = |a: &mut App, at: &mut u64| came(a, KeyCode::Enter, at, Came::Alone);
+    for (text, rows) in [
+        ("/review the  last commit ", vec!["as is"]),
+        ("/explain", vec!["/explain", "as is"]),
+    ] {
+        let mut a = app("claude");
+        a.paste(text);
+        enter(&mut a, &mut at);
+        assert_eq!((names(&a).unwrap(), a.pending), (rows.clone(), false), "{text}");
+        (1..rows.len()).for_each(|_| came(&mut a, KeyCode::Down, &mut at, Came::Alone));
+        enter(&mut a, &mut at);
+        let went = a.action.as_ref().map(|x| (x.verb, x.text.as_str()));
+        assert_eq!(went, Some(("paste", text)));
+    }
+    let mut a = app("bash");
+    a.paste("/review it");
+    enter(&mut a, &mut at);
+    assert!(a.pending, "on a shell it is text");
+
+    let d = Scratch::fresh(std::env::temp_dir().join(format!("cockpit-history-{}", std::process::id())));
+    std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let entries = [
+        ("/home/u/proj", "write", "the cart is slow"),
+        ("/home/u/proj", "explain", "look at the cart"),
+        ("/home/u/other", "write", "the cart of another project"),
+    ];
+    for (i, (dir, flow, text)) in entries.iter().enumerate() {
+        let e = serde_json::json!({"schema_version": 1, "dir": dir, "window": "w", "flow": flow, "request": "r",
+            "answers": [], "label": "Your prompt", "text": text, "steps": null});
+        std::fs::write(d.join(format!("180000000000{i}-7.json")), e.to_string()).unwrap();
+    }
+    let text = |a: &App| match &a.view {
+        View::Result { text, .. } => text.clone(),
+        v => panic!("{v:?}"),
+    };
+    let mut a = app("claude");
+    a.history = Some(Ok(d.to_path_buf()));
+    a.paste("/last");
+    enter(&mut a, &mut at);
+    enter(&mut a, &mut at);
+    assert_eq!(text(&a), "the cart is slow");
+    came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
+    assert_eq!((&a.view, a.draft.as_str(), a.lists()), (&View::Compose, "", false));
+
+    a.paste("/history cart");
+    enter(&mut a, &mut at);
+    assert_eq!((a.found.as_ref().unwrap().found().len(), names(&a)), (3, None));
+    "slow".chars().for_each(|c| came(&mut a, KeyCode::Char(c), &mut at, Came::Alone));
+    assert!(a.found.as_ref().unwrap().found().is_empty());
+    enter(&mut a, &mut at);
+    assert!(a.lists() && !a.pending, "with nothing found Enter does nothing");
+    (0..4).for_each(|_| came(&mut a, KeyCode::Backspace, &mut at, Came::Alone));
+    came(&mut a, KeyCode::Down, &mut at, Came::Alone);
+    enter(&mut a, &mut at);
+    assert_eq!(text(&a), "the cart is slow");
+    came(&mut a, KeyCode::Esc, &mut at, Came::Alone);
+    assert_eq!((a.draft.as_str(), a.lists(), a.pending), ("/history cart", true, false));
 }
