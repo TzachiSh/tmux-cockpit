@@ -87,8 +87,8 @@ pub(crate) use review::queued;
 /// it read `@cockpit_numbers` and its reminder had words on them (#3439). It was 29 until `needs-input` waited for the board's
 /// answer to a finished plan too (#3467), and 30 until `msg back`, which the mod calls, marked what it names as told,
 /// `msg untold` took that back, and SessionEnd left no wakes (#3473). It was 31 until a full
-/// `@cockpit_behind` kept its newest tasks (#3478).
-pub const ABI: u32 = 32;
+/// `@cockpit_behind` kept its newest tasks (#3478), and 32 until `tool-batch` came and `@panestate_ask` kept a list (#3477).
+pub const ABI: u32 = 33;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,13 +154,14 @@ pub enum Verb {
     /// folder and transcript as the pane's options (#1624, #2112), and in a pane a SessionStart's
     /// off and a prompt's running. A UserPromptExpansion writes a typed skill's name to the session's `used/` file alone (#3238).
     Session,
-    /// PreToolUse: running on the pane, with its own part, and a waiting ask with a key ends only on
-    /// a call of the agent that asked (#1403, #2112).
+    /// PreToolUse: running on the pane, with its own part. It ends no ask (#1403, #2112).
     PreTool,
     /// PostToolUse: running on the pane, with its own part, a file tool's file in the session's list
     /// (#1658), a skill's or an MCP server's first use in its `used/` file (#3238), and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
-    /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
+    /// PostToolBatch: an agent's calls of one batch are all over, and so are its asks (#3477).
+    ToolBatch,
+    /// PermissionRequest: needs-input on the pane, after the ask joins the open ones, with its own part,
     /// in one call (#1330, #1403, #2112). For an AskUserQuestion or a finished plan it then waits for the board's answer
     /// ([`crate::ask::answer`], #1507, #3467).
     NeedsInput,
@@ -187,6 +188,7 @@ impl Verb {
             "session" => Verb::Session,
             "pre-tool" => Verb::PreTool,
             "post-tool" => Verb::PostTool,
+            "tool-batch" => Verb::ToolBatch,
             "needs-input" => Verb::NeedsInput,
             "error" => Verb::Error,
             "notify" => Verb::Notify,

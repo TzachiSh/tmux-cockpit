@@ -555,6 +555,11 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     } else {
         None
     };
+    let more = row
+        .as_ref()
+        .ok()
+        .and_then(|r| r.as_ref())
+        .map_or_else(String::new, |(p, _)| p.and_more());
     // #1355: the folder by pane_work's rule (#2467), so the screen, `info --json` and `workdir
     // --source` name one folder and one source: an agent's off the board's candidates in the row
     // read above, any other pane's, or an agent's whose folder is not on disk, its @cockpit_dir
@@ -567,6 +572,9 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     // #453: the hook's text is generic; an open question says what is owed
     if let Some((q, choices)) = ask.filter(|_| x.state == "needs-input") {
         (x.msg, x.choices) = (q, choices);
+    }
+    if x.state == "needs-input" && !x.msg.is_empty() {
+        x.msg += &more;
     }
     // #500: root, base and the review dir follow the work dir, as `prefix r` does
     // once it reads `cockpit-tui workdir` (#499). No dir at all: git_root("") would

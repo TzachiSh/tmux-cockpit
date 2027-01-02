@@ -12,22 +12,21 @@
 //!   prompt, failed, or holds a review mark keeps it.
 //! - UserPromptSubmit: a turn starts, running, with its start ([`Req::Prompt`]).
 //! - SubagentStart and SubagentStop: the agent goes into the record of what runs beside the turn, or leaves it
-//!   ([`crate::behind`]). A start also gives the pane its state again, but an ask with a key waits for the agent that
-//!   asked ([`Req::SubagentStart`], [`Req::AgentEnded`], #1403).
-//! - PreToolUse under `pre-tool` and PostToolUse under `post-tool`: running for the main thread, and an ask with a
-//!   key ends only on the asking agent's call, of the asked tool for PostToolUse ([`Req::PreTool`],
-//!   [`Req::PostTool`], #1403, #1487, #1489). The record gets the shell a call left running, and loses the task a
+//!   ([`crate::behind`]). A start also gives the pane its state again, and ends no ask. An end ends the agent's own
+//!   ([`Req::SubagentStart`], [`Req::AgentEnded`], #1403).
+//! - PreToolUse under `pre-tool`, PostToolUse under `post-tool` and PostToolBatch under `tool-batch`: running for the
+//!   main thread. The first ends no ask, the second the one of its call, and the last all of its agent's
+//!   ([`Req::PreTool`], [`Req::PostTool`], [`Req::Batch`], #1403, #3477). The record gets the shell a call left running, and loses the task a
 //!   TaskStop ended.
-//! - PermissionRequest under `needs-input`: needs-input after the ask ([`Req::Asked`]), which names
-//!   the tool, for Bash its program alone ([`program`], #1330, #1334), and keys it by the asking
-//!   agent and tool (#1403, #1487, #1489).
+//! - PermissionRequest under `needs-input`: needs-input after the ask joins the open ones ([`Req::Asked`]), with the
+//!   asking agent and the tool, for Bash its program alone ([`asked`], #1330, #1334, #1403).
 //! - PostToolUseFailure under `error`: PostToolUse's running, as a tool's failure is not the turn's
 //!   (#1331), and nothing for a tool the person stopped with Esc (#1330).
 //! - StopFailure under `error`: the turn's error with auto mode's account-auto ([`Req::Failed`],
 //!   #1604), and nothing for a subagent's failed call, which fires it on the parent session and
 //!   names that agent, or an `agent_id` the plain rule refuses (#1704).
 //! - Stop under `sub-reconcile`: the turn's end. With something it started still running, behind with the record of
-//!   it ([`Req::Behind`], #310, #313, #1561), by [`subs::held`]. With nothing, done with auto mode's account-auto
+//!   it ([`Req::Behind`], #310, #313, #1561), by [`subs::held`]. It ends the asks that are over with the turn ([`subs::over`], #3477). With nothing, done with auto mode's account-auto
 //!   ([`Req::Stopped`], #1604).
 //! - SessionStart under `session`: a new session, off with the review marks and the counts dropped
 //!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
@@ -46,11 +45,13 @@
 //!   pane as the view's, unless `@cockpit_bg_poll` is off, and agent_needs_input writes needs-input
 //!   with its text, with no own part ([`Req::Relayed`], #174). The dispatcher then starts the
 //!   poller for the pane's config dir.
-use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
+use crate::behind::Kind;
+use crate::hook::event::{Began, Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
-use crate::hook::subs::{self, plain_tool, program};
+use crate::hook::subs::{self, asked};
 use crate::panestate::{Ask, Caller, End, Msg, Req, Task, ask_text};
+use serde_json::value::RawValue;
 
 const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
 
@@ -62,6 +63,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::SubagentStop, matcher: None, caps: STATE },
     Grant { event: Event::PreToolUse, matcher: None, caps: STATE },
     Grant { event: Event::PostToolUse, matcher: None, caps: STATE },
+    Grant { event: Event::PostToolBatch, matcher: None, caps: STATE },
     Grant { event: Event::PermissionRequest, matcher: None, caps: STATE },
     Grant { event: Event::PostToolUseFailure, matcher: None, caps: STATE },
     Grant { event: Event::StopFailure, matcher: None, caps: STATE },
@@ -75,8 +77,11 @@ static GRANTS: &[Grant] = &[
 /// record a SessionEnd puts back (#323).
 const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}";
 
-/// A Stop's pane read: the pane's id, then its record of the turn, whose words hold no control character.
-const STOP_READ: &str = "#{pane_id}\u{1f}#{@cockpit_behind}";
+/// A Stop's pane read: the pane's id, then what [`subs::over`] reads.
+const ASKS_READ: &str = concat!("#{pane_id}\u{1f}", subs::asks_read!());
+
+/// A prompt's: [`ASKS_READ`]'s, with whether cockpit's mod is loaded after the pane's id.
+const PROMPT_READ: &str = concat!("#{pane_id}\u{1f}", crate::msg::mod_loaded!(), "\u{1f}", subs::asks_read!());
 
 /// A SessionStart's and a SessionEnd's pane read: [`READ`]'s, with the buffer a review queued for
 /// the pane waits in after the pane's id, which off deletes (#2112).
@@ -105,7 +110,8 @@ impl Plugin for PaneState {
     fn reads(&self, event: Event) -> Option<&'static str> {
         Some(match event {
             Event::Notification => NOTICE,
-            Event::Stop => STOP_READ,
+            Event::Stop => ASKS_READ,
+            Event::UserPromptSubmit => PROMPT_READ,
             Event::SessionStart | Event::SessionEnd => OFF_READ,
             _ => READ,
         })
@@ -120,7 +126,16 @@ impl Plugin for PaneState {
         let queued = || crate::hook::review::queued_named(pane, buffer);
         let r = match &ev.body {
             Body::TeammateIdle(e) => Req::Wake(e.agent_id.map(String::from)),
-            Body::UserPromptSubmit(e) => Req::Prompt(e.woken()),
+            Body::UserPromptSubmit(e) => match e.began() {
+                // typed, or a turn that begins on its own. A loaded mod says which was typed ([`Req::Typed`])
+                Began::NoFrame => {
+                    let (loaded, asks) = rest.split_once('\u{1f}').unwrap_or_default();
+                    let others = if loaded == "1" { Vec::new() } else { subs::over(asks, None) };
+                    Req::Prompt(false, [String::new()].into_iter().chain(others).collect())
+                }
+                // what others send may come while an ask is open
+                who => Req::Prompt(matches!(who, Began::Task(_)), Vec::new()),
+            },
             Body::SubagentStart(e) => {
                 let word = |w: Option<&str>| w.unwrap_or_default().to_string();
                 Req::SubagentStart(word(e.agent_id), word(e.agent_type))
@@ -130,19 +145,33 @@ impl Plugin for PaneState {
                 None => return Ok(Effects::default()),
             },
             Body::PreToolUse(e) => Req::PreTool(e.caller.clone()),
-            Body::PostToolUse(e) => post_tool(&e.caller, e.tool_name, task(e, cx.now)),
+            Body::PostToolUse(e) => {
+                let command = e.tool_input.as_ref().and_then(|i| i.command);
+                post_tool(&e.caller, e.tool_name, command, task(e, cx.now))
+            }
+            Body::PostToolBatch(e) => Req::Batch(e.caller.clone()),
             Body::PermissionRequest(e) => Req::Asked(ask(e)),
-            Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name, Task::Same),
+            Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => {
+                let command = e.tool_input.as_ref().and_then(|i| i.command);
+                post_tool(&e.caller, e.tool_name, command, Task::Same)
+            }
             Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
             // its turn is over, and no SubagentStop may follow
             Body::StopFailure(e) => match &e.caller {
                 Caller::Agent(id) => Req::AgentEnded(id.clone()),
                 _ => return Ok(Effects::default()),
             },
-            Body::Stop(e) => match subs::held(e, &rest, cx.now) {
-                h if h.record.is_empty() => Req::Stopped,
-                h => Req::Behind(h.subs, h.record),
-            },
+            Body::Stop(e) => {
+                let mut read = rest.splitn(3, '\u{1f}').skip(1);
+                let (mates, was) = (read.next().unwrap_or(""), read.next().unwrap_or(""));
+                let h = subs::held(e, was, mates, cx.now);
+                let over = subs::over(&rest, Some(&h.agents));
+                if h.record.is_empty() {
+                    Req::Stopped(over)
+                } else {
+                    Req::Behind(h.subs, h.record, over)
+                }
+            }
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off(queued()),
             Body::SessionStart(_) => Req::Own,
             Body::SessionEnd(e) => {
@@ -227,11 +256,10 @@ fn msg_of(e: &Notification) -> Msg {
     if text.is_empty() { Msg::Unset } else { Msg::Set(text) }
 }
 
-/// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends a
-/// waiting ask with a key only for `caller`'s call of the asked tool, named by [`plain_tool`] and
-/// empty for a name it refuses (#1331, #1403, #1489).
-fn post_tool(caller: &Caller, tool: Option<&str>, task: Task) -> Req {
-    Req::PostTool(caller.clone(), tool.and_then(plain_tool).unwrap_or_default().to_string(), task)
+/// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends the ask that `caller` made
+/// for this call, by the same words ([`asked`]), none for a name that rule refuses (#1331, #1403, #1489).
+fn post_tool(caller: &Caller, tool: Option<&str>, command: Option<&RawValue>, task: Task) -> Req {
+    Req::PostTool(caller.clone(), tool.and_then(|t| asked(t, command)).unwrap_or_default(), task)
 }
 
 /// What the call of `e` did to the tasks beside the turn.
@@ -240,6 +268,12 @@ fn task(e: &PostToolUse, now: u64) -> Task {
         return Task::Began(b);
     }
     if let Some((id, kind)) = subs::agent(e) {
+        // only the main thread's own agents are in a Stop's list
+        let kind = if e.caller == Caller::Main || kind != Kind::Agent {
+            kind
+        } else {
+            Kind::Child
+        };
         return Task::Named(id, kind);
     }
     let ended = e
@@ -250,19 +284,12 @@ fn task(e: &PostToolUse, now: u64) -> Task {
     ended.map_or(Task::Same, |id| Task::Ended(id.to_string()))
 }
 
-/// The ask of a PermissionRequest: its tool by [`plain_tool`], none for a name it refuses, and the
-/// text, the tool's name, or for Bash the word Bash, a colon and its [`program`] when it names one.
+/// The ask of a PermissionRequest, none for a tool whose name [`asked`] refuses.
 fn ask(e: &PermissionRequest) -> Option<Ask> {
-    let tool = e.tool_name.and_then(plain_tool)?;
-    let prog = if tool == "Bash" {
-        program(e.tool_input.as_ref().and_then(|i| i.command))
-    } else {
-        None
-    };
+    let command = e.tool_input.as_ref().and_then(|i| i.command);
     Some(Ask {
         caller: e.caller.clone(),
-        tool: tool.to_string(),
-        text: prog.map_or_else(|| tool.to_string(), |p| format!("Bash: {p}")),
+        text: asked(e.tool_name?, command)?,
     })
 }
 

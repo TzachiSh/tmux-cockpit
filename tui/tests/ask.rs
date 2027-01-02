@@ -78,8 +78,8 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     let asks = model::parse("toolu_new", &input).unwrap();
     let mut window = Popup::open(asks, "%none", "Lead", Some(file.clone()), None);
     window.on = true;
-    // typed and picked, and not one Enter too many: the second question has nothing picked at the second
-    for k in "$(id)\n\n13Fig\n".chars() {
+    // typed and picked, and no Enter by habit answers: no question has an answer lit before a key goes to one
+    for k in "\n\n$(id)\n\n 13Fig\n".chars() {
         let code = if k == '\n' { KeyCode::Enter } else { KeyCode::Char(k) };
         let step = window.key(&th, code.into(), Rect::new(0, 0, 97, 48), None);
         assert!(matches!(step, Step::Chose | Step::Next | Step::Stay), "{k:?}: {step:?}");
